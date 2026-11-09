@@ -23,6 +23,7 @@ using Shotgun.Core.Time;
 using Shotgun.Platform.Windows;
 using Shotgun.Platform.Windows.Capture;
 using Shotgun.Rendering;
+using Shotgun.Tools;
 
 namespace Shotgun.App;
 
@@ -89,6 +90,11 @@ internal sealed class AppHost : IDisposable
     public CapturePipeline Pipeline { get; private set; } = null!;
 
     public ICaptureBackend CaptureBackend { get; private set; } = null!;
+
+    /// <summary>The one renderer (screen and export) and the encoder, shared by the pipeline and the harness.</summary>
+    public SkiaImageRenderer Renderer { get; private set; } = null!;
+
+    public PngEncoder Encoder { get; private set; } = null!;
 
     public void Start()
     {
@@ -158,6 +164,8 @@ internal sealed class AppHost : IDisposable
             if (Options.IdleMeasureSeconds is { } idle) _ = IdleMeasure.RunAsync(this, idle);
             else if (Options.SelfTest) _ = SelfTest.RunAsync(this);
             else if (Options.SelfTestDpi) _ = DpiSelfTest.RunAsync(this);
+            else if (Options.SelfTestWysiwyg) _ = WysiwygSelfTest.RunAsync(this);
+            else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
             else
             {
                 if (Options.OpenSettings) ShowSettings();
@@ -177,11 +185,15 @@ internal sealed class AppHost : IDisposable
             var b => throw new InvalidOperationException($"unknown capture backend {b}"),
         };
 #pragma warning restore CA1859
+        if (Options.SyntheticFrame) backend = new SyntheticCaptureBackend();
         CaptureBackend = backend;
-        Log.Info($"capture backend: {backend.Name} (requested {Options.CaptureBackend})");
+        Log.Info($"capture backend: {backend.Name} (requested {Options.CaptureBackend}{(Options.SyntheticFrame ? ", --synthetic-frame" : "")})");
 
-        var renderer = new SkiaImageRenderer();
+        var text = new TextEngine();
+        var renderer = new SkiaImageRenderer(text);
         var encoder = new PngEncoder();
+        Renderer = renderer;
+        Encoder = encoder;
 
         CaptureSource = new RegionCaptureSource(backend, Overlays, () => Accent, SystemClock.Instance, hold =>
         {
@@ -189,9 +201,21 @@ internal sealed class AppHost : IDisposable
             else Hotkeys.Unregister(EscapeHotkeyId);
         });
 
-        // Editor tools (seam 2): phase 2 registers the V1.md 1.4 tools here.
+        // Editor tools (seam 2), in toolbar order. The first is the default for a fresh process (Rectangle is
+        // preferred by the editor when present); the last one used is remembered for the next capture.
         var tools = new EditorToolRegistry();
-        Log.Info($"editor tools registered: {tools.Tools.Count}");
+        tools.Register(new SelectTool());
+        tools.Register(new RectangleTool());
+        tools.Register(new EllipseTool());
+        tools.Register(new LineTool());
+        tools.Register(new ArrowTool());
+        tools.Register(new PenTool());
+        tools.Register(new HighlighterTool());
+        tools.Register(new TextTool());
+        tools.Register(new StepTool());
+        tools.Register(new PixelateTool());
+        tools.Register(new CropTool());
+        Log.Info($"editor tools registered: {tools.Tools.Count} ({string.Join(", ", tools.Tools.Select(t => $"{t.Shortcut} {t.Id}"))}); text font {text.PrimaryFamilyName}");
 
         // Output destinations (seam 3), clipboard before folder.
         Folder = new FolderDestination(() => Settings, Profile, PhysicalFileSystem.Instance);
@@ -200,8 +224,44 @@ internal sealed class AppHost : IDisposable
             Folder,
         ]);
 
-        Editor = new EditorHost(() => CurrentMonitors, renderer, encoder, Options.IsAutomated);
+        Editor = new EditorHost(() => CurrentMonitors, renderer, encoder, tools, text, () => Accent,
+            () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle, Options.IsAutomated);
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
+    }
+
+    /// <summary>Remembers the editor's colour and stroke size across sessions (V1.md 1.4), written off the UI thread.</summary>
+    private void SaveEditorStyle(string color, StrokeSize stroke)
+    {
+        if (Settings.Editor.DefaultColor == color && Settings.Editor.DefaultStroke == stroke) return;
+        Settings = Settings with { Editor = Settings.Editor with { DefaultColor = color, DefaultStroke = stroke } };
+        var snapshot = Settings;
+        var store = SettingsStore;
+        lock (_settingsSaveLock)
+        {
+            _settingsSave = _settingsSave.ContinueWith(_ =>
+            {
+                try
+                {
+                    store.Save(snapshot);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("settings: could not save the editor style", ex);
+                }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    private readonly object _settingsSaveLock = new();
+    private Task _settingsSave = Task.CompletedTask;
+
+    /// <summary>Completes when every settings write queued so far has finished (tests).</summary>
+    public Task SettingsSaved
+    {
+        get
+        {
+            lock (_settingsSaveLock) return _settingsSave;
+        }
     }
 
     /// <summary>Memory diagnostics: commit (private bytes), resident private memory, and the GC's share of commit.</summary>

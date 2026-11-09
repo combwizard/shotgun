@@ -38,7 +38,7 @@ public sealed class CapturedFrame : IDisposable
         Bounds.Contains(new PxPoint(x, y)) && !Pixels.IsDisposed ? Pixels.GetPixel(x - Bounds.X, y - Bounds.Y) & 0x00FFFFFFu : 0u;
 
     /// <summary>Copies a virtual-screen region (must lie inside <see cref="Bounds"/>) into a new opaque buffer.</summary>
-    public PixelBuffer CopyRegion(PxRect virtualRect) => Pixels.Copy(ToLocal(virtualRect));
+    public PixelBuffer CopyRegion(PxRect virtualRect, bool trackGcPressure = true) => Pixels.Copy(ToLocal(virtualRect), trackGcPressure);
 
     public void Dispose() => Pixels.Dispose();
 }

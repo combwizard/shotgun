@@ -15,35 +15,40 @@ public sealed unsafe class PixelBuffer : IDisposable
     private readonly long _length;
     private Action? _release; // external memory: how to give it back (null = NativeMemory)
 
-    private PixelBuffer(int width, int height, bool clear)
+    private PixelBuffer(int width, int height, bool clear, bool trackGcPressure = true)
     {
         Width = width;
         Height = height;
         _length = (long)width * height * 4;
         _pixels = (byte*)(clear ? NativeMemory.AllocZeroed((nuint)_length) : NativeMemory.Alloc((nuint)_length));
-        GC.AddMemoryPressure(_length);
+        _pressure = trackGcPressure;
+        if (_pressure) GC.AddMemoryPressure(_length);
     }
 
-    private PixelBuffer(int width, int height, byte* pixels, Action release)
+    private readonly bool _pressure;
+
+    private PixelBuffer(int width, int height, byte* pixels, Action release, bool trackGcPressure)
     {
         Width = width;
         Height = height;
         _length = (long)width * height * 4;
         _pixels = pixels;
         _release = release;
-        GC.AddMemoryPressure(_length);
+        _pressure = trackGcPressure;
+        if (_pressure) GC.AddMemoryPressure(_length);
     }
 
     /// <summary>
     /// Wraps memory owned elsewhere (e.g. a mapped section that GDI wrote into), tightly packed BGRA of
     /// <paramref name="size"/>. <paramref name="release"/> runs exactly once, on Dispose (or finalization).
     /// </summary>
-    public static PixelBuffer FromExternal(nint pixels, PxSize size, Action release)
+    /// <param name="trackGcPressure">See <see cref="Allocate"/>.</param>
+    public static PixelBuffer FromExternal(nint pixels, PxSize size, Action release, bool trackGcPressure = true)
     {
         ArgumentNullException.ThrowIfNull(release);
         if (pixels == 0) throw new ArgumentNullException(nameof(pixels));
         if (size.Width <= 0 || size.Height <= 0) throw new ArgumentOutOfRangeException(nameof(size), size, "size must be positive");
-        return new PixelBuffer(size.Width, size.Height, (byte*)pixels, release);
+        return new PixelBuffer(size.Width, size.Height, (byte*)pixels, release, trackGcPressure);
     }
 
     public int Width { get; }
@@ -76,11 +81,13 @@ public sealed unsafe class PixelBuffer : IDisposable
     }
 
     /// <summary>Allocates a buffer. <paramref name="clear"/> = false leaves the contents undefined (caller fills it).</summary>
-    public static PixelBuffer Allocate(PxSize size, bool clear = true)
+    /// <param name="trackGcPressure">Report the native memory to the GC (default). Owners that always dispose the
+    /// buffer deterministically may pass false so the allocation never triggers a collection (latency-critical paths).</param>
+    public static PixelBuffer Allocate(PxSize size, bool clear = true, bool trackGcPressure = true)
     {
         if (size.Width <= 0 || size.Height <= 0) throw new ArgumentOutOfRangeException(nameof(size), size, "size must be positive");
         if ((long)size.Width * size.Height * 4 > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(size), size, "image too large");
-        return new PixelBuffer(size.Width, size.Height, clear);
+        return new PixelBuffer(size.Width, size.Height, clear, trackGcPressure);
     }
 
     /// <summary>Copies tightly packed BGRA bytes into a new buffer.</summary>
@@ -117,10 +124,11 @@ public sealed unsafe class PixelBuffer : IDisposable
     }
 
     /// <summary>Copies <paramref name="region"/> (buffer coordinates, must lie inside) into a new buffer.</summary>
-    public PixelBuffer Copy(PxRect region)
+    /// <param name="trackGcPressure">See <see cref="Allocate"/>.</param>
+    public PixelBuffer Copy(PxRect region, bool trackGcPressure = true)
     {
         if (!new PxRect(0, 0, Width, Height).Contains(region)) throw new ArgumentOutOfRangeException(nameof(region), region, $"outside {Size}");
-        var dst = Allocate(region.Size, clear: false);
+        var dst = Allocate(region.Size, clear: false, trackGcPressure);
         CopyTo(region, dst, PxPoint.Origin);
         dst.IsOpaque = IsOpaque;
         return dst;
@@ -192,7 +200,7 @@ public sealed unsafe class PixelBuffer : IDisposable
         var release = Interlocked.Exchange(ref _release, null);
         if (release != null) release();
         else NativeMemory.Free(p);
-        GC.RemoveMemoryPressure(_length);
+        if (_pressure) GC.RemoveMemoryPressure(_length);
     }
 
     public override string ToString() => $"PixelBuffer {Size}{(IsOpaque ? " opaque" : "")}";

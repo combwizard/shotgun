@@ -5,6 +5,7 @@ using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
 using Shotgun.Core.Imaging;
 using Shotgun.Core.Output;
+using Shotgun.Core.Settings;
 
 namespace Shotgun.App.Editor;
 
@@ -17,17 +18,30 @@ internal sealed class EditorHost : IEditorHost
     private readonly Func<IReadOnlyList<MonitorInfo>> _monitors;
     private readonly IImageRenderer _renderer;
     private readonly IImageEncoder _encoder;
+    private readonly EditorToolRegistry _tools;
+    private readonly ITextMeasurer _text;
+    private readonly Func<Avalonia.Media.Color> _accent;
+    private readonly Func<(string, StrokeSize)> _loadStyle;
+    private readonly Action<string, StrokeSize> _saveStyle;
     private readonly bool _automated;
     private EditorWindow? _window;
 
     /// <param name="automated">Harness process: the editor is created topmost (see <see cref="EditorWindow"/>).</param>
-    public EditorHost(Func<IReadOnlyList<MonitorInfo>> monitors, IImageRenderer renderer, IImageEncoder encoder, bool automated)
+    public EditorHost(Func<IReadOnlyList<MonitorInfo>> monitors, IImageRenderer renderer, IImageEncoder encoder, EditorToolRegistry tools,
+        ITextMeasurer text, Func<Avalonia.Media.Color> accent, Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool automated)
     {
         _monitors = monitors;
         _automated = automated;
         _renderer = renderer;
         _encoder = encoder;
+        _tools = tools;
+        _text = text;
+        _accent = accent;
+        _loadStyle = loadStyle;
+        _saveStyle = saveStyle;
     }
+
+    public EditorToolRegistry Tools => _tools;
 
     /// <summary>The editor window, created on first use (or by <see cref="Prewarm"/>).</summary>
     public EditorWindow Window => _window ??= Create();
@@ -45,7 +59,7 @@ internal sealed class EditorHost : IEditorHost
     private EditorWindow Create()
     {
         long t0 = Timing.Now;
-        var w = new EditorWindow(_monitors, topmost: _automated);
+        var w = new EditorWindow(_monitors, _tools, _text, _accent, _loadStyle, _saveStyle, topmost: _automated);
         w.FirstFramePresented += (rendered, visible) => EditorPresented?.Invoke(rendered, visible);
         Log.Info($"editor window pre-created (hidden) in {Timing.Ms(t0, Timing.Now):F1} ms");
         return w;
@@ -100,6 +114,9 @@ internal sealed class EditorHost : IEditorHost
         {
             window.Open(session, monitor, t0, activate: false, silent: true);
             await Task.WhenAny(shown.Task, Task.Delay(3000));
+            // Draw one of every annotation through the tools, so the first real use of each pays no JIT, Skia shader
+            // or HarfBuzz face set-up. Nothing is visible (the window stays cloaked); the session is discarded.
+            WarmTools(window);
             // Also warm the encoder (first PNG encode pays Skia / zlib start-up).
             await session.EncodeAsync();
         }
@@ -113,6 +130,31 @@ internal sealed class EditorHost : IEditorHost
             window.EndSession(EditorOutcome.Closed);
         }
         Log.Info($"editor warm-up (cloaked, nothing visible) took {Timing.Ms(t0, Timing.Now):F1} ms");
+    }
+
+    private void WarmTools(EditorWindow window)
+    {
+        var c = window.Controller;
+        if (c == null) return;
+        long t0 = Timing.Now;
+        foreach (var tool in _tools.Tools)
+        {
+            c.SelectTool(tool);
+            var a = new ToolPointer(40, 40, ToolModifiers.None);
+            var b = new ToolPointer(120, 90, ToolModifiers.Shift);
+            c.PointerDown(a);
+            c.PointerMove(new ToolPointer(80, 60, ToolModifiers.None));
+            c.PointerMove(b);
+            c.PointerUp(b);
+            if (c.TextEdit != null)
+            {
+                c.TextInput("Aa 1");
+                c.KeyDown(EditorKey.Enter, ToolModifiers.None);
+            }
+        }
+        c.Undo();
+        c.Redo();
+        Log.Info($"editor tools warmed ({_tools.Tools.Count} tools, {c.Document.Annotations.Count} annotations) in {Timing.Ms(t0, Timing.Now):F1} ms");
     }
 
     public void CloseForReal() => _window?.CloseForReal();

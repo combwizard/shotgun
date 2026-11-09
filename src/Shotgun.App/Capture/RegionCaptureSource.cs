@@ -34,7 +34,17 @@ internal sealed class RegionCaptureSource : ICaptureSource
         _accent = accent;
         _clock = clock;
         _holdEscapeHotkey = holdEscapeHotkey;
+        _overlays.OverlayPresented += (_, _) => SettleGc();
     }
+
+    /// <summary>
+    /// FRICTION P2-17: Avalonia reports bitmap memory as GC pressure (the overlay slices, the editor's bitmap), and .NET
+    /// induces a blocking gen-2 collection once a few MB of new pressure have accumulated since the last gen-2. Left
+    /// alone, that collection (~5 ms, compacting) landed on the confirm -> editor path. Once the overlay is on screen
+    /// the user is choosing a region and the UI thread is idle, so a background (non-blocking) gen-2 is started there;
+    /// the editor's allocations after confirm then stay under the threshold.
+    /// </summary>
+    private static void SettleGc() => GC.Collect(2, GCCollectionMode.Forced, blocking: false, compacting: false);
 
     public string Id => "region";
 
@@ -115,7 +125,8 @@ internal sealed class RegionCaptureSource : ICaptureSource
                     MemoryTrim.Schedule();
                     return null;
                 }
-                var pixels = frame.CopyRegion(r);
+                // The capture result owns the crop and the editor session disposes it: no GC pressure (FRICTION P2-17).
+                var pixels = frame.CopyRegion(r, trackGcPressure: false);
                 _overlays.End();
                 var monitor = MonitorLayout.FromPoint(monitors, r.Center) ?? MonitorLayout.Nearest(monitors, r.Center);
                 Log.Info($"selection confirmed: {r} on {monitor.ShortName}; crop + overlays hidden in {Timing.Ms(tConfirm, Timing.Now):F2} ms");

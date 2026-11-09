@@ -22,6 +22,12 @@
           <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorDark2}" />
           <SolidColorBrush x:Key="TextOnAccent" Color="#FFFFFF" />
           <SolidColorBrush x:Key="ErrorText" Color="#C42B1C" />
+          <SolidColorBrush x:Key="SubtleSelected" Color="#12000000" />
+          <SolidColorBrush x:Key="SubtleSelectedHover" Color="#1A000000" />
+          <SolidColorBrush x:Key="AccentText" Color="{DynamicResource SystemAccentColorDark1}" />
+          <SolidColorBrush x:Key="SwatchStroke" Color="#38000000" />
+          <SolidColorBrush x:Key="EditorBackdrop" Color="#E8E8E8" />
+          <SolidColorBrush x:Key="BannerBackground" Color="#F9F9F9" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="CardBackground" Color="#0DFFFFFF" />
@@ -38,6 +44,12 @@
           <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorLight1}" />
           <SolidColorBrush x:Key="TextOnAccent" Color="#000000" />
           <SolidColorBrush x:Key="ErrorText" Color="#FF99A4" />
+          <SolidColorBrush x:Key="SubtleSelected" Color="#15FFFFFF" />
+          <SolidColorBrush x:Key="SubtleSelectedHover" Color="#1FFFFFFF" />
+          <SolidColorBrush x:Key="AccentText" Color="{DynamicResource SystemAccentColorLight2}" />
+          <SolidColorBrush x:Key="SwatchStroke" Color="#5CFFFFFF" />
+          <SolidColorBrush x:Key="EditorBackdrop" Color="#1C1C1C" />
+          <SolidColorBrush x:Key="BannerBackground" Color="#2C2C2C" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 
@@ -97,6 +109,71 @@
     </Style>
     <Style Selector="Button.tool.primary TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+    </Style>
+
+    <!-- Toggle tools (tools, stroke sizes): selected = subtle fill + accent glyph, like a WinUI selected command -->
+    <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleSelected}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="ToggleButton.tool:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleSelectedHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="ToggleButton.tool:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtlePressed}" />
+    </Style>
+    <Style Selector="ToggleButton.tool TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="ToggleButton.tool:checked TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="ToggleButton.tool Ellipse">
+      <Setter Property="Fill" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="ToggleButton.tool:checked Ellipse">
+      <Setter Property="Fill" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="ToggleButton.tool Border">
+      <Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="ToggleButton.tool:checked Border">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector=":is(Button).tool:disabled">
+      <Setter Property="Opacity" Value="0.38" />
+    </Style>
+    <Style Selector=":is(Button).tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.swatch">
+      <Setter Property="Width" Value="27" />
+    </Style>
+    <Style Selector="ToggleButton.stroke">
+      <Setter Property="Width" Value="32" />
+    </Style>
+    <Style Selector="Button.zoom">
+      <Setter Property="Width" Value="50" />
+    </Style>
+    <Style Selector="Rectangle.divider">
+      <Setter Property="Width" Value="1" />
+      <Setter Property="Height" Value="20" />
+      <Setter Property="Margin" Value="5,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Fill" Value="{DynamicResource Divider}" />
+    </Style>
+    <Style Selector="Border.keycap">
+      <Setter Property="Background" Value="{DynamicResource SubtleHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Padding" Value="5,0,5,1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.tiphint">
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="FontSize" Value="12" />
     </Style>
   </Application.Styles>
 </Application>

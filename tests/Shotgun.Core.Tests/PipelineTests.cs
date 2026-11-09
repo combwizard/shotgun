@@ -4,6 +4,7 @@ using Shotgun.Core.Geometry;
 using Shotgun.Core.Imaging;
 using Shotgun.Core.Output;
 using Shotgun.Core.Pipeline;
+using Shotgun.Core.Settings;
 
 namespace Shotgun.Core.Tests;
 
@@ -31,16 +32,22 @@ public sealed class PipelineTests
         }
     }
 
-    /// <summary>Copies the crop (the real renderer does the same for an un-annotated image).</summary>
+    /// <summary>Copies the source (the real renderer does the same for an un-annotated image).</summary>
     private sealed class CopyRenderer : IImageRenderer
     {
         public int Calls { get; private set; }
 
-        public PixelBuffer Render(RenderRequest request)
+        public void RenderRegion(RenderScene scene, PixelBuffer canvas, PxRect region)
         {
             Calls++;
-            return request.Source.Copy(request.Crop);
+            scene.Source.CopyTo(region, canvas, region.TopLeft);
         }
+
+        public IReadOnlyList<PxRect> Footprint(Annotation annotation, double unitScale) => [new PxRect(0, 0, 4, 3)];
+
+        public IReadOnlyList<PxRect>? ChangeFootprint(Annotation before, Annotation after, double unitScale) => null;
+
+        public int TileSize => 64;
     }
 
     private sealed class CountingEncoder : IImageEncoder
@@ -196,7 +203,7 @@ public sealed class PipelineTests
         var rig = Build(new ScriptedEditor(async s =>
         {
             await s.DeliverAsync(OutputSelection.Only("clipboard"), CancellationToken.None);
-            s.MarkChanged(); // phase 2: an annotation was added
+            s.History.Push(s.Document.Put(new RectangleAnnotation(1, new AnnotationStyle(new Argb(0xFFFF0000), StrokeSize.Small), new RectD(0, 0, 2, 2))), "Rectangle");
             return EditorOutcome.Done;
         }));
         await rig.Pipeline.RunAsync(Request(), openEditor: true, Ct);

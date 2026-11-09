@@ -70,9 +70,11 @@ public sealed record AppSettings
             list.Add($"folder timeout {output.FolderTimeoutSeconds} s out of range, using {clamped} s");
             output = output with { FolderTimeoutSeconds = clamped };
         }
-        if (string.IsNullOrWhiteSpace(editor.DefaultColor))
+        var color = global::Shotgun.Core.Editor.EditorPalette.Normalize(editor.DefaultColor);
+        if (color != editor.DefaultColor)
         {
-            editor = editor with { DefaultColor = EditorSettings.AccentColor };
+            if (!string.IsNullOrWhiteSpace(editor.DefaultColor)) list.Add($"invalid editor colour '{editor.DefaultColor}', using {color}");
+            editor = editor with { DefaultColor = color };
         }
         if (!Enum.IsDefined(editor.DefaultStroke))
         {
@@ -120,9 +122,10 @@ public sealed record EditorSettings
 {
     public const string AccentColor = "accent";
 
-    /// <summary>"accent" (system accent colour) or "#RRGGBB".</summary>
+    /// <summary>"accent" (system accent colour) or "#RRGGBB". The editor remembers the last colour picked here.</summary>
     public string DefaultColor { get; set; } = AccentColor;
 
+    /// <summary>The editor remembers the last stroke size picked here.</summary>
     public StrokeSize DefaultStroke { get; set; } = StrokeSize.Medium;
 }
 

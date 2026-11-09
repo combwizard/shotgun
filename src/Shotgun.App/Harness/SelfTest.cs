@@ -2,6 +2,7 @@ using Avalonia.Input;
 using Shotgun.App.Editor;
 using Shotgun.App.Output;
 using Shotgun.Core.Diagnostics;
+using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
 using Shotgun.Core.Pipeline;
 using Shotgun.Core.Settings;
@@ -21,6 +22,11 @@ namespace Shotgun.App.Harness;
 /// byte for byte, Esc closes.</item>
 /// <item>Esc in the overlay cancels; right-click in the overlay cancels.</item>
 /// <item>Enter confirms the hovered snap rect; Enter in the editor runs the pipeline (clipboard + folder) and closes.</item>
+/// <item>Phase 2, inside cycle 1: one of every annotation tool through the editor's own handlers (Shift constraints,
+/// steps, text with Shift+Enter, IME composition, pixelate), select + Delete with step renumbering, Ctrl+Z / Ctrl+Y /
+/// Ctrl+Shift+Z, move, resize, restyle, double-click text edit, crop, zoom keys; the canvas equals a full render;
+/// Copy + Save of the annotated image (one encode, same bytes, decoded == the canvas crop); the picked style is
+/// persisted; Esc asks inline once and the second Esc closes.</item>
 /// </list>
 /// </summary>
 internal static class SelfTest
@@ -191,11 +197,133 @@ internal static class SelfTest
         }
         Log.Info($"selftest: saved PNG == clipboard PNG == frozen-frame crop ({rect.Size}, {fileBytes.Length} bytes)");
 
-        // ---- Esc closes the editor without output
+        // ---- phase 2: one of every tool, undo / redo, restyle, move, resize, text edit, crop, zoom, copy + save
+        await AnnotationTourAsync(host, r, editor, rect);
+
+        // ---- Esc with edits asks once, inline; the second Esc closes without output
         Require(editor.HandleKey(Key.Escape, KeyModifiers.None), "Esc not handled by the editor");
+        Require(editor.IsConfirmShown && host.Editor.Open != null, "Esc with annotations should ask inline first, not close");
+        Require(editor.HandleKey(Key.Escape, KeyModifiers.None), "second Esc not handled");
         var result = await WithTimeout(cap.Run, 5000, "pipeline end after Esc");
         Require(result.Status == PipelineStatus.EditorClosed, $"pipeline ended {result.Status}, expected EditorClosed");
+        r["esc_asks_then_closes"] = "ok";
         r["cycle1"] = "ok";
+    }
+
+    /// <summary>
+    /// Every annotation tool through the editor's own handlers, then the editing operations, then Copy and Save of the
+    /// annotated image: saved PNG bytes == clipboard PNG bytes, decoded == the canvas crop (what the editor shows).
+    /// </summary>
+    private static async Task AnnotationTourAsync(AppHost host, HarnessResult r, EditorWindow editor, PxRect rect)
+    {
+        var d = new EditorDriver(editor);
+        var s = d.C.Session;
+        int encodesBefore = s.EncodeCount;
+        long t0 = Timing.Now;
+        var kinds = d.DrawEverything();
+        r["tools_drawn"] = string.Join(", ", kinds.Select(k => $"{k.Key} x{k.Value}"));
+        Require(kinds["step"] == 3, $"expected 3 steps, got {kinds["step"]}");
+        Require(d.CanvasDifferenceFromFullRender() == 0, "canvas != full render after drawing (incremental rendering not exact)");
+        Log.Info($"selftest: drew one of every annotation type in {Timing.Ms(t0, Timing.Now):F0} ms");
+
+        // Shift constraints held.
+        var circle = d.Doc.Annotations.OfType<EllipseAnnotation>().Single();
+        Require(circle.Rect.Width == circle.Rect.Height, $"Shift+ellipse is not a circle: {circle.Rect}");
+        var line = d.Doc.Annotations.OfType<LineAnnotation>().Single();
+        var dl = line.Tip - line.Tail;
+        Require(Math.Abs(Math.Abs(dl.X) - Math.Abs(dl.Y)) < 1e-6 || Math.Abs(dl.X) < 1e-6 || Math.Abs(dl.Y) < 1e-6, $"Shift+line not on 45 degrees: {line.Tail} -> {line.Tip}");
+
+        // Select a step and delete it: the remaining steps renumber 1, 2.
+        var firstStep = d.Doc.Annotations.OfType<StepAnnotation>().First();
+        d.Tool('V');
+        d.Click(firstStep.Center.X, firstStep.Center.Y);
+        Require(d.C.Selection == firstStep.Id, "click on a step did not select it");
+        Require(d.Key(Key.Delete), "Delete not handled");
+        var numbers = StepNumbering.Compute(d.Doc.Annotations);
+        Require(numbers.Count == 2 && numbers.Values.Order().SequenceEqual([1, 2]), "steps did not renumber after delete");
+
+        // Undo / redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z).
+        var afterDelete = d.Doc;
+        Require(d.Key(Key.Z, KeyModifiers.Control) && d.Doc.Find(firstStep.Id) != null, "Ctrl+Z did not restore the step");
+        Require(d.Key(Key.Y, KeyModifiers.Control) && ReferenceEquals(d.Doc, afterDelete), "Ctrl+Y did not redo the delete");
+        d.Key(Key.Z, KeyModifiers.Control);
+        Require(d.Key(Key.Z, KeyModifiers.Control | KeyModifiers.Shift) && ReferenceEquals(d.Doc, afterDelete), "Ctrl+Shift+Z did not redo");
+
+        // Move the circle, resize the rectangle by its south-east handle, restyle it.
+        d.Click(circle.Rect.Center.X, circle.Rect.Center.Y);
+        d.Drag(circle.Rect.Center.X, circle.Rect.Center.Y, circle.Rect.Center.X + 20, circle.Rect.Center.Y + 10);
+        var moved = (EllipseAnnotation)d.Doc.Find(circle.Id)!;
+        Require(moved.Rect == circle.Rect.Offset(20, 10), $"move: {moved.Rect}, expected {circle.Rect.Offset(20, 10)}");
+        var rectA = d.Doc.Annotations.OfType<RectangleAnnotation>().Single();
+        d.Click(rectA.Rect.X, rectA.Rect.Center.Y);
+        Require(d.C.Selection == rectA.Id, "click on the rectangle's edge did not select it");
+        d.Drag(rectA.Rect.Right, rectA.Rect.Bottom, rectA.Rect.Right + 30, rectA.Rect.Bottom + 15);
+        var resized = (RectangleAnnotation)d.Doc.Find(rectA.Id)!;
+        Require(resized.Rect == new RectD(rectA.Rect.X, rectA.Rect.Y, rectA.Rect.Width + 30, rectA.Rect.Height + 15), $"resize: {resized.Rect}");
+        editor.PickColor("#16C60C");
+        editor.PickStroke(Core.Settings.StrokeSize.Large);
+        var restyled = d.Doc.Find(rectA.Id)!;
+        Require(restyled.Style.Color == new Argb(0xFF16C60C) && restyled.Style.Size == Core.Settings.StrokeSize.Large, $"restyle: {restyled.Style}");
+
+        // Double-click the text with Select to edit it.
+        var text = d.Doc.Annotations.OfType<TextAnnotation>().Single();
+        d.Click(text.Origin.X + 4, text.Origin.Y + 6);
+        d.Click(text.Origin.X + 4, text.Origin.Y + 6, clicks: 2);
+        Require(d.C.TextEdit != null, "double-click on text did not start editing");
+        d.Key(Key.Down);
+        d.Key(Key.End);
+        d.Type("!");
+        // IME: a composition is shown through the renderer, then committed as text.
+        d.C.SetPreedit("にほん", 3);
+        d.C.SetPreedit(null, null);
+        d.Type("日本");
+        d.Key(Key.Enter);
+        var edited = (TextAnnotation)d.Doc.Find(text.Id)!;
+        Require(edited.Text == text.Text + "!日本", $"text edit: '{edited.Text}'");
+
+        // Crop (applied on export).
+        d.Tool('C');
+        var crop = new PxRect(10, 8, rect.Width - 30, rect.Height - 24);
+        d.Drag(crop.X, crop.Y, crop.Right, crop.Bottom);
+        Require(d.Doc.Crop == PxRect.FromEdges(crop.X, crop.Y, crop.Right + 1, crop.Bottom + 1) || d.Doc.Crop == crop, $"crop: {d.Doc.Crop}, dragged {crop}");
+        d.Tool('V');
+        d.C.ClearSelection();
+
+        // Zoom: Ctrl+wheel step in, Ctrl+0 fit (1:1 here, the image fits), Ctrl+1 100 %.
+        d.View.ZoomStep(1, d.View.ViewFromImage(new PointD(100, 100)));
+        Require(d.View.DevicePixelsPerImagePixel > 1, "Ctrl+wheel zoom did not zoom in");
+        Require(d.Key(Key.D0, KeyModifiers.Control) && d.View.IsOneToOne, "Ctrl+0 did not fit (1:1 for an image that fits)");
+        d.View.ZoomStep(-1);
+        Require(d.Key(Key.D1, KeyModifiers.Control) && d.View.IsOneToOne, "Ctrl+1 did not return to 100 %");
+        Require(d.CanvasDifferenceFromFullRender() == 0, "canvas != full render after editing (incremental rendering not exact)");
+        r["editing"] = $"ok: {d.Doc.Annotations.Count} annotations, undo depth {s.History.UndoDepth}, crop {d.Doc.Crop}";
+
+        // Copy and Save the annotated image: one encode, same bytes, and exactly the canvas crop the editor shows.
+        var copy = await WithTimeout(editor.ExecuteAsync(EditorCommand.Copy), 5000, "copy (annotated)") ?? throw new HarnessException("copy returned no report");
+        Require(copy.For(OutputIds.Clipboard) is { Success: true }, "annotated copy failed");
+        var clipPng = ClipboardReader.GetPng(host.MessageHwnd) ?? throw new HarnessException("no PNG on the clipboard");
+        var save = await WithTimeout(editor.ExecuteAsync(EditorCommand.Save), 15000, "save (annotated)") ?? throw new HarnessException("save returned no report");
+        var path = save.For(OutputIds.Folder)?.Location ?? throw new HarnessException("annotated save failed: " + save.For(OutputIds.Folder)?.Error);
+        RequireInsideProfile(host, path);
+        var fileBytes = await File.ReadAllBytesAsync(path);
+        Require(fileBytes.AsSpan().SequenceEqual(clipPng), "annotated: saved PNG bytes differ from the clipboard PNG bytes");
+        Require(s.EncodeCount == encodesBefore + 1, $"annotated image encoded {s.EncodeCount - encodesBefore} times (expected once)");
+        using (var decoded = PngDecoder.Decode(fileBytes))
+        using (var shown = s.Canvas.Copy(d.Doc.Crop))
+        {
+            Require(decoded.Size == d.Doc.Crop.Size, $"annotated PNG is {decoded.Size}, crop is {d.Doc.Crop.Size}");
+            long diff = decoded.CountDifferentPixels(shown);
+            r["annotated_png_vs_canvas_differing_pixels"] = diff;
+            Require(diff == 0, $"annotated PNG differs from the editor canvas in {diff} pixels");
+        }
+        r["annotated_saved_bytes"] = fileBytes.Length;
+
+        // The colour and stroke picked above are remembered (settings.json in the isolated profile).
+        await WithTimeout(host.SettingsSaved, 5000, "settings write");
+        var stored = host.SettingsStore.Load().Settings.Editor;
+        Require(stored.DefaultColor == "#16C60C" && stored.DefaultStroke == Core.Settings.StrokeSize.Large, $"style not persisted: {stored.DefaultColor} {stored.DefaultStroke}");
+        r["style_persisted"] = $"{stored.DefaultColor} {stored.DefaultStroke}";
+        Log.Info($"selftest: annotated PNG ({d.Doc.Crop.Size}, {fileBytes.Length} bytes) == clipboard == canvas crop; style persisted");
     }
 
     private static async Task OverlayEscCancelsAsync(AppHost host, HarnessResult r)

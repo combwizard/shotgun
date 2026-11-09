@@ -23,6 +23,7 @@ GetWindowThreadProcessId
 GetClassName
 GetWindowText
 GetWindowLong
+SetWindowLong
 WINDOW_EX_STYLE
 // DWM and window placement (our own windows only)
 DwmGetWindowAttribute

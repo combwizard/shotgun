@@ -4,30 +4,30 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
-using Avalonia.Platform;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Shotgun.App.Output;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
+using Shotgun.Core.Imaging;
 using Shotgun.Core.Output;
+using Shotgun.Core.Settings;
 using Shotgun.Platform.Windows;
 
 namespace Shotgun.App.Editor;
 
 /// <summary>
-/// Borderless editor (V1.md 1.4, phase-1 subset): DWM rounded corners + DWM shadow (BorderOnly decorations with the
-/// client area extended over the frame), the renderer's output shown 1:1 in physical pixels (fitted, never
-/// resampled in the output, if it exceeds 80 % of the monitor), centred on the selection's monitor, with an
-/// attached floating toolbar (Copy, Save, Done, Close). Keys: Enter = Done, Ctrl+C = Copy, Ctrl+S = Save,
-/// Esc = Close.
+/// Borderless editor (V1.md 1.4): DWM rounded corners + DWM shadow (BorderOnly decorations with the client area
+/// extended over the frame), the session's canvas shown 1:1 in physical pixels (fitted, never resampled in the
+/// output, if it exceeds 80 % of the monitor), centred on the selection's monitor, with the attached floating
+/// toolbar. Keys: Enter = Done, Ctrl+C = Copy, Ctrl+S = Save, Esc = close (asks inline first when there are edits),
+/// Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z = undo / redo, Ctrl+0 / Ctrl+1 = fit / 100 %, tool letters, 1 / 2 / 3 = stroke size.
 ///
 /// The window and its toolbar are created once and re-used (creating an Avalonia window costs ~60 ms). Each open
 /// is shown DWM-cloaked and uncloaked once its first frame has rendered, so a re-used window never flashes the
-/// previous capture. Ported from the spike.
+/// previous capture.
 /// </summary>
 internal sealed class EditorWindow : Window
 {
@@ -35,12 +35,20 @@ internal sealed class EditorWindow : Window
     private readonly EditorToolbar _toolbar;
     private readonly Border _toast;
     private readonly TextBlock _toastText;
+    private readonly Border _banner;
     private readonly Func<IReadOnlyList<MonitorInfo>> _monitors;
+    private readonly EditorToolRegistry _tools;
+    private readonly ITextMeasurer _text;
+    private readonly Func<Color> _accent;
+    private readonly Func<(string Color, StrokeSize Stroke)> _loadStyle;
+    private readonly Action<string, StrokeSize> _saveStyle;
     private readonly List<Task> _pending = [];
     private DispatcherTimer? _toastTimer;
+    private string _lastToolId;
 
     // Per-session state.
     private EditorSession? _session;
+    private EditorController? _controller;
     private MonitorInfo? _monitor;
     private long _confirmTs;
     private PxRect _target;
@@ -50,11 +58,20 @@ internal sealed class EditorWindow : Window
     /// <param name="topmost">Harness processes only: they never activate windows (no focus stealing), and Windows
     /// does not let a non-activated window rise above the user's foreground window, so the editor would open behind it
     /// and screen read-back checks would see the other window. Set once here, never toggled.</param>
-    public EditorWindow(Func<IReadOnlyList<MonitorInfo>> monitors, bool topmost = false)
+    public EditorWindow(Func<IReadOnlyList<MonitorInfo>> monitors, EditorToolRegistry tools, ITextMeasurer text, Func<Color> accent,
+        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool topmost = false)
     {
+        ArgumentNullException.ThrowIfNull(tools);
         _monitors = monitors;
+        _tools = tools;
+        _text = text;
+        _accent = accent;
+        _loadStyle = loadStyle;
+        _saveStyle = saveStyle;
+        _lastToolId = tools.ById("rectangle")?.Id ?? tools.Tools[0].Id;
         Topmost = topmost;
         Title = "Shotgun editor";
+        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         Icon = TrayIconRenderer.AppIcon;
         WindowDecorations = WindowDecorations.BorderOnly;
         ExtendClientAreaToDecorationsHint = true;
@@ -66,13 +83,13 @@ internal sealed class EditorWindow : Window
         // re-shown window with no visible content (spike FRICTION #11).
         ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Background = new ImmutableSolidColorBrush(Color.FromRgb(32, 32, 32));
         // The toolbar is owned by the editor; do not route our Close() through it (spike FRICTION #10).
         ClosingBehavior = WindowClosingBehavior.OwnerWindowOnly;
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
 
-        _view = new EditorView();
+        _view = new EditorView { Accent = accent };
         _view.FirstFramePresented += OnViewFirstFrame;
+        _view.ZoomChanged += _ => RefreshToolbar();
         _toastText = new TextBlock { Foreground = Brushes.White, FontSize = 12, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI") };
         _toast = new Border
         {
@@ -89,20 +106,34 @@ internal sealed class EditorWindow : Window
             Child = _toastText,
             Transitions = [new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) }],
         };
-        Content = new Panel { Children = { _view, _toast } };
+        _banner = BuildBanner();
+        Content = new Panel { Children = { _view, _toast, _banner } };
 
-        _toolbar = new EditorToolbar { OwnerPosition = () => Position };
+        _toolbar = new EditorToolbar(tools) { OwnerPosition = () => Position };
         _toolbar.CommandInvoked += cmd => _ = ExecuteAsync(cmd);
+        _toolbar.ToolPicked += PickTool;
+        _toolbar.ColorPicked += PickColor;
+        _toolbar.StrokePicked += PickStroke;
+        _toolbar.UndoRequested += () => WithController(c => c.Undo());
+        _toolbar.RedoRequested += () => WithController(c => c.Redo());
+        _toolbar.ZoomToggleRequested += ToggleZoom;
         _toolbar.KeyForwarded += e =>
         {
-            if (!e.Handled && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
+            if (!e.Handled && IsInteractive && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
+        };
+        _toolbar.TextForwarded += e =>
+        {
+            if (!e.Handled && IsInteractive && e.Text is { } t && HandleTextInput(t)) e.Handled = true;
         };
         _toolbar.MoveRequested += p => Position = p;
 
         Hwnd = TryGetPlatformHandle()?.Handle ?? 0;
         ToolbarHwnd = _toolbar.TryGetPlatformHandle()?.Handle ?? 0;
         PositionChanged += (_, _) => PlaceToolbar();
-        ActualThemeVariantChanged += (_, _) => ApplyTitleBarTheme();
+        // A parked toolbar coming back onto a monitor with another DPI is rescaled after it was placed.
+        _toolbar.SizeChanged += (_, _) => PlaceToolbar();
+        ActualThemeVariantChanged += (_, _) => ApplyTheme();
+        ApplyTheme();
     }
 
     public nint Hwnd { get; }
@@ -115,13 +146,41 @@ internal sealed class EditorWindow : Window
 
     public EditorSession? Session => _session;
 
+    public EditorController? Controller => _controller;
+
     public bool IsSessionOpen => _session != null;
+
+    /// <summary>The inline "discard your edits?" question is showing.</summary>
+    public bool IsConfirmShown => _banner.IsVisible;
+
+    /// <summary>Real keyboard / pointer input applies (automated sessions ignore it: a user typing must not interfere with a test).</summary>
+    private bool IsInteractive => _session is { Capture.Request.Automated: false };
 
     /// <summary>(confirm -> first frame rendered, confirm -> uncloaked and composed) in ms.</summary>
     public event Action<double, double>? FirstFramePresented;
 
     /// <summary>Raised when the session ends (once per <see cref="Open"/>), with how it ended.</summary>
     public event Action<EditorSession, EditorOutcome>? SessionEnded;
+
+    /// <summary>Toolbar tool button (also the harness entry point).</summary>
+    public void PickTool(IEditorTool tool) => WithController(c => c.SelectTool(tool));
+
+    /// <summary>Toolbar swatch (also the harness entry point).</summary>
+    public void PickColor(string key) => WithController(c => c.SetColor(key));
+
+    /// <summary>Toolbar stroke size (also the harness entry point).</summary>
+    public void PickStroke(StrokeSize size) => WithController(c => c.SetStroke(size));
+
+    /// <summary>Toolbar zoom button: toggles fit and 100 %.</summary>
+    public void ToggleZoomCommand() => ToggleZoom();
+
+    private void WithController(Action<EditorController> action)
+    {
+        if (_controller == null) return;
+        HideBanner();
+        action(_controller);
+        RefreshToolbar();
+    }
 
     /// <summary>Starts an editor session and shows the window (cloaked until its first frame).</summary>
     /// <param name="activate">Take focus (interactive use). Automated runs pass false so tests never steal focus.</param>
@@ -136,16 +195,26 @@ internal sealed class EditorWindow : Window
         _confirmTs = confirmTs;
         _silent = silent;
         _toast.Opacity = 0;
+        HideBanner();
 
         // What the editor shows is exactly the renderer's output (WYSIWYG, V1.md 1.4).
         long r0 = Timing.Now;
-        var rendered = session.Render();
-        _view.SetImage(new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Opaque, rendered.Address,
-            new PixelSize(rendered.Width, rendered.Height), new Vector(96, 96), rendered.Stride));
+        int gc0 = GC.CollectionCount(0), gc2 = GC.CollectionCount(2);
+        session.ShowState(session.Document);
+        long ra = Timing.Now;
+        var (color, stroke) = _loadStyle();
+        var controller = new EditorController(session, _tools, _text, () => ToArgb(_accent()), color, stroke);
+        controller.SelectTool(_tools.ById(_lastToolId) ?? _tools.Tools[0]);
+        controller.StateChanged += RefreshToolbar;
+        controller.StyleChanged += _saveStyle;
+        _controller = controller;
+        long rb = Timing.Now;
+        _view.IgnoreRealInput = session.Capture.Request.Automated;
+        _view.Attach(controller);
         long r1 = Timing.Now;
 
         // Client area = the image at 1:1, or fitted into 80 % of the monitor (view scaled down, never up).
-        var size = rendered.Size;
+        var size = session.ImageSize;
         double s = Math.Min(1.0, Math.Min(monitor.Bounds.Width * 0.8 / size.Width, monitor.Bounds.Height * 0.8 / size.Height));
         int vw = Math.Max(1, (int)Math.Round(size.Width * s));
         int vh = Math.Max(1, (int)Math.Round(size.Height * s));
@@ -161,15 +230,22 @@ internal sealed class EditorWindow : Window
         Show();
         long o2 = Timing.Now;
         AlignClientToTarget();
-        ApplyTitleBarTheme();
+        ApplyTheme();
         Dwm.SetCornerPreference(Hwnd, CornerPreference.Round);
         long o3 = Timing.Now;
-        if (_toolbar.Owner == null) _toolbar.Show(this);
-        else _toolbar.Show();
+        // The toolbar is shown once and then parked between sessions (cloaked, off-screen) instead of hidden:
+        // re-showing a hidden window costs ~5 ms on the confirm -> editor path (FRICTION P1-29, P2-18). Avalonia hides
+        // (and un-owns) an owned window together with its owner, so the toolbar is owned at the Win32 level instead.
+        if (!_toolbar.IsVisible)
+        {
+            _toolbar.Show();
+            Dwm.SetOwner(ToolbarHwnd, Hwnd);
+        }
+        RefreshToolbar();
         PlaceToolbar();
         if (!silent)
         {
-            Log.Info($"editor open: render {Timing.Ms(r0, r1):F1} ms, setup {Timing.Ms(confirmTs, o1):F1} ms after confirm, Show {Timing.Ms(o1, o2):F1} ms, align {Timing.Ms(o2, o3):F1} ms, toolbar {Timing.Ms(o3, Timing.Now):F1} ms");
+            Log.Info($"editor open: canvas {Timing.Ms(r0, ra):F1} + controller {Timing.Ms(ra, rb):F1} + view {Timing.Ms(rb, r1):F1} ms, setup {Timing.Ms(confirmTs, o1):F1} ms after confirm, Show {Timing.Ms(o1, o2):F1} ms, align {Timing.Ms(o2, o3):F1} ms, toolbar {Timing.Ms(o3, Timing.Now):F1} ms; tool {controller.ActiveTool.Id}; GCs during open: gen0 +{GC.CollectionCount(0) - gc0}, gen2 +{GC.CollectionCount(2) - gc2}");
         }
         if (!silent && activate)
         {
@@ -178,6 +254,10 @@ internal sealed class EditorWindow : Window
         }
         _view.Focus();
     }
+
+    private static Argb ToArgb(Color c) => Argb.FromRgb(c.R, c.G, c.B);
+
+    private void RefreshToolbar() => _toolbar.Refresh(_controller, _view.DevicePixelsPerImagePixel, _accent());
 
     private void OnViewFirstFrame(long renderedTs)
     {
@@ -213,16 +293,22 @@ internal sealed class EditorWindow : Window
             wr.Width + (_target.Width - client.Width), wr.Height + (_target.Height - client.Height)), topmost: false);
     }
 
-    private void ApplyTitleBarTheme()
+    private void ApplyTheme()
     {
         bool dark = ActualThemeVariant == ThemeVariant.Dark;
         if (Hwnd != 0) Dwm.SetImmersiveDarkMode(Hwnd, dark);
         if (ToolbarHwnd != 0) Dwm.SetImmersiveDarkMode(ToolbarHwnd, dark);
+        if (this.TryFindResource("EditorBackdrop", ActualThemeVariant, out var b) && b is IBrush brush)
+        {
+            _view.Backdrop = brush;
+            Background = brush;
+            _view.InvalidateVisual();
+        }
     }
 
     private void PlaceToolbar()
     {
-        if (Hwnd == 0 || ToolbarHwnd == 0 || !_toolbar.IsVisible) return;
+        if (_session == null || Hwnd == 0 || ToolbarHwnd == 0 || !_toolbar.IsVisible) return;
         var ed = Dwm.GetFrameBounds(Hwnd);
         var tbFrame = Dwm.GetFrameBounds(ToolbarHwnd);
         var tbWin = Dwm.GetWindowRect(ToolbarHwnd);
@@ -238,26 +324,43 @@ internal sealed class EditorWindow : Window
         Dwm.SetBounds(ToolbarHwnd, new PxRect(x - ox, y - oy, tbWin.Width, tbWin.Height), topmost: false);
     }
 
+    /// <summary>Cloaks the toolbar and moves it off every monitor (no input can reach it); it stays "shown".</summary>
+    private void ParkToolbar()
+    {
+        if (ToolbarHwnd == 0 || !_toolbar.IsVisible)
+        {
+            _toolbar.Hide();
+            return;
+        }
+        Dwm.Cloak(ToolbarHwnd, true);
+        var wr = Dwm.GetWindowRect(ToolbarHwnd);
+        Dwm.SetBounds(ToolbarHwnd, new PxRect(-32000, -32000, wr.Width, wr.Height), topmost: false);
+    }
+
     // ---------------------------------------------------------------- commands
 
     /// <summary>
     /// Runs an editor command; also the harness entry point. Copy / Save return the delivery report; Done and Close
-    /// end the session (the pipeline then delivers for Done) and return null.
+    /// end the session (the pipeline then delivers for Done) and return null. Close asks first when there are edits.
     /// </summary>
     public async Task<OutputReport?> ExecuteAsync(EditorCommand command)
     {
         var session = _session;
         if (session == null) return null;
+        HideBanner();
         switch (command)
         {
             case EditorCommand.Done:
+                _controller?.EndInteraction();
                 EndSession(EditorOutcome.Done);
                 return null;
             case EditorCommand.Close:
-                EndSession(EditorOutcome.Closed);
+                RequestClose();
                 return null;
         }
 
+        // The image is exported as committed: a half-typed text is committed first, a drag is cancelled.
+        _controller?.EndInteraction();
         string id = command == EditorCommand.Copy ? OutputIds.Clipboard : OutputIds.Folder;
         var task = session.DeliverAsync(OutputSelection.Only(id), CancellationToken.None);
         _pending.Add(task);
@@ -278,33 +381,152 @@ internal sealed class EditorWindow : Window
         }
     }
 
+    /// <summary>Esc / Close: closes when there is nothing to lose, otherwise asks once, inline (a second Esc discards).</summary>
+    private void RequestClose()
+    {
+        if (_controller is { HasEdits: true } && !_banner.IsVisible)
+        {
+            ShowBanner();
+            return;
+        }
+        EndSession(EditorOutcome.Closed);
+    }
+
     /// <summary>Deliveries started from the editor that have not finished yet (the host waits for them).</summary>
     public Task PendingDeliveries => Task.WhenAll(_pending.ToArray());
 
     /// <summary>Editor keyboard: shared by real key presses and the harness.</summary>
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
-        if (_session == null) return false;
-        bool ctrl = modifiers.HasFlag(KeyModifiers.Control);
-        EditorCommand? cmd = key switch
+        var c = _controller;
+        if (_session == null || c == null) return false;
+        bool ctrl = modifiers.HasFlag(KeyModifiers.Control), shift = modifiers.HasFlag(KeyModifiers.Shift), alt = modifiers.HasFlag(KeyModifiers.Alt);
+
+        if (_banner.IsVisible)
         {
-            Key.Enter when !ctrl => EditorCommand.Done,
-            Key.Escape => EditorCommand.Close,
-            Key.C when ctrl => EditorCommand.Copy,
-            Key.S when ctrl => EditorCommand.Save,
+            if (key == Key.Escape && !ctrl && !alt)
+            {
+                EndSession(EditorOutcome.Closed);
+                return true;
+            }
+            HideBanner();
+        }
+
+        if (ctrl && !alt)
+        {
+            switch (key)
+            {
+                case Key.Z:
+                    if (shift) c.Redo();
+                    else c.Undo();
+                    RefreshToolbar();
+                    return true;
+                case Key.Y:
+                    c.Redo();
+                    RefreshToolbar();
+                    return true;
+                case Key.C:
+                    _ = ExecuteAsync(EditorCommand.Copy);
+                    return true;
+                case Key.S:
+                    _ = ExecuteAsync(EditorCommand.Save);
+                    return true;
+                case Key.D0 or Key.NumPad0:
+                    _view.ZoomToFit();
+                    return true;
+                case Key.D1 or Key.NumPad1:
+                    _view.ZoomToActual();
+                    return true;
+                case Key.OemPlus or Key.Add:
+                    _view.ZoomStep(1);
+                    return true;
+                case Key.OemMinus or Key.Subtract:
+                    _view.ZoomStep(-1);
+                    return true;
+            }
+        }
+
+        EditorKey? ek = key switch
+        {
+            Key.Enter => EditorKey.Enter,
+            Key.Escape => EditorKey.Escape,
+            Key.Back => EditorKey.Backspace,
+            Key.Delete => EditorKey.Delete,
+            Key.Left => EditorKey.Left,
+            Key.Right => EditorKey.Right,
+            Key.Up => EditorKey.Up,
+            Key.Down => EditorKey.Down,
+            Key.Home => EditorKey.Home,
+            Key.End => EditorKey.End,
             _ => null,
         };
-        if (cmd == null) return false;
-        _ = ExecuteAsync(cmd.Value);
+        var tm = (shift ? ToolModifiers.Shift : 0) | (ctrl ? ToolModifiers.Control : 0) | (alt ? ToolModifiers.Alt : 0);
+        if (ek is { } k && c.KeyDown(k, tm))
+        {
+            RefreshToolbar();
+            return true;
+        }
+        if (c.TextEdit != null) return false; // characters arrive as text input
+
+        switch (key)
+        {
+            case Key.Enter when !ctrl && !alt:
+                _ = ExecuteAsync(EditorCommand.Done);
+                return true;
+            case Key.Escape:
+                RequestClose();
+                return true;
+        }
+        if (ctrl || alt) return false;
+        if (key is >= Key.A and <= Key.Z && _tools.ByShortcut((char)('A' + (key - Key.A))) is { } tool)
+        {
+            c.SelectTool(tool);
+            RefreshToolbar();
+            return true;
+        }
+        StrokeSize? stroke = key switch
+        {
+            Key.D1 or Key.NumPad1 => StrokeSize.Small,
+            Key.D2 or Key.NumPad2 => StrokeSize.Medium,
+            Key.D3 or Key.NumPad3 => StrokeSize.Large,
+            _ => null,
+        };
+        if (stroke is { } st)
+        {
+            c.SetStroke(st);
+            RefreshToolbar();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Typed characters (WM_CHAR, committed IME text); shared by real input and the harness.</summary>
+    public bool HandleTextInput(string text)
+    {
+        if (_controller == null || !_controller.TextInput(text)) return false;
+        HideBanner();
         return true;
+    }
+
+    private void ToggleZoom()
+    {
+        if (_view.IsOneToOne) _view.ZoomToFit();
+        else _view.ZoomToActual();
+        RefreshToolbar();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        // Automated sessions ignore the real keyboard (a user typing must not interfere with a test).
-        if (!e.Handled && _session is { Capture.Request.Automated: false } && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
+        if (!e.Handled && IsInteractive && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
         base.OnKeyDown(e);
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (!e.Handled && IsInteractive && e.Text is { } t && HandleTextInput(t)) e.Handled = true;
+        base.OnTextInput(e);
     }
 
     private void ShowToast(string text)
@@ -321,6 +543,48 @@ internal sealed class EditorWindow : Window
         _toastTimer.Start();
     }
 
+    // ---------------------------------------------------------------- inline "discard?" banner (not a modal dialog)
+
+    private Border BuildBanner()
+    {
+        var discard = new Button { Content = "Discard", Classes = { "accent" }, Padding = new Thickness(12, 4), MinWidth = 72, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var keep = new Button { Content = "Keep editing", Padding = new Thickness(12, 4), HorizontalContentAlignment = HorizontalAlignment.Center };
+        discard.Click += (_, _) => EndSession(EditorOutcome.Closed);
+        keep.Click += (_, _) =>
+        {
+            HideBanner();
+            _view.Focus();
+        };
+        var title = new TextBlock { Text = "Discard your edits?", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var hint = new TextBlock { Text = "Esc again to discard", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        title.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextPrimary"));
+        hint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextSecondary"));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { title, hint, keep, discard } };
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 8, 8, 8),
+            Margin = new Thickness(0, 12, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Top,
+            BoxShadow = BoxShadows.Parse("0 4 16 0 #40000000"),
+            IsVisible = false,
+            Child = row,
+        };
+        border.Bind(Border.BackgroundProperty, this.GetResourceObservable("BannerBackground"));
+        border.Bind(Border.BorderBrushProperty, this.GetResourceObservable("CardStroke"));
+        return border;
+    }
+
+    private void ShowBanner()
+    {
+        _banner.IsVisible = true;
+        Log.Info("editor: Esc with edits, asking inline before discarding");
+    }
+
+    private void HideBanner() => _banner.IsVisible = false;
+
     // ---------------------------------------------------------------- closing = hide + end session
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -329,7 +593,8 @@ internal sealed class EditorWindow : Window
         if (!_allowClose)
         {
             e.Cancel = true;
-            EndSession(EditorOutcome.Closed);
+            if (e.CloseReason == WindowCloseReason.WindowClosing) Dispatcher.UIThread.Post(RequestClose);
+            else EndSession(EditorOutcome.Closed);
         }
         base.OnClosing(e);
     }
@@ -340,12 +605,20 @@ internal sealed class EditorWindow : Window
         var session = _session;
         if (session == null) return;
         _session = null;
+        if (_controller is { } c)
+        {
+            c.StateChanged -= RefreshToolbar;
+            c.StyleChanged -= _saveStyle;
+            if (!_silent) _lastToolId = c.ActiveTool.Id;
+        }
+        _controller = null;
         _toastTimer?.Stop();
-        _toolbar.Hide();
+        HideBanner();
+        ParkToolbar();
         // Not parked like the overlays: the editor's swap chain is only image-sized; parking it saved no measurable
         // memory in the spike but added ~20 ms to confirm -> editor.
         Hide();
-        _view.SetImage(null);
+        _view.Detach();
         bool silent = _silent;
         _silent = false;
         if (!silent) Log.Info($"editor closed: {outcome}");
@@ -359,5 +632,6 @@ internal sealed class EditorWindow : Window
         _toolbar.AllowClose = true;
         _toolbar.Close();
         Close();
+        _view.Detach();
     }
 }

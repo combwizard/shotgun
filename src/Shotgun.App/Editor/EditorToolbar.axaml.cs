@@ -1,22 +1,48 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
+using Shotgun.Core.Editor;
+using Shotgun.Core.Settings;
 using Shotgun.Platform.Windows;
 
 namespace Shotgun.App.Editor;
 
-/// <summary>The floating toolbar attached to the editor (acrylic, Segoe Fluent Icons, tooltips with shortcuts).</summary>
+/// <summary>
+/// The floating toolbar attached to the editor (V1.md 1.4): acrylic, Segoe Fluent Icons, hover / pressed / selected
+/// states, tooltips with shortcuts. Tool buttons come from the <see cref="EditorToolRegistry"/>, the palette from
+/// <see cref="EditorPalette"/>. The window never takes activation (WS_EX_NOACTIVATE), so clicking it leaves focus,
+/// the IME and the text caret in the editor.
+/// </summary>
 public sealed partial class EditorToolbar : Window
 {
+    private readonly Dictionary<IEditorTool, ToggleButton> _toolButtons = [];
+    private readonly List<(string Key, Button Button, Ellipse Ring, Ellipse Fill)> _swatches = [];
+    private readonly List<(StrokeSize Size, ToggleButton Button)> _strokes = [];
     private Core.Geometry.PxPoint _gripStartCursor;
     private PixelPoint _gripStartWindow;
     private bool _gripping;
 
-    public EditorToolbar()
+    public EditorToolbar() : this(new EditorToolRegistry()) { }
+
+    internal EditorToolbar(EditorToolRegistry tools)
     {
+        ArgumentNullException.ThrowIfNull(tools);
         InitializeComponent();
+        foreach (var tool in tools.Tools) AddTool(tool);
+        for (int i = 0; i < EditorPalette.Keys.Count; i++) AddSwatch(EditorPalette.Keys[i], EditorPalette.Names[i]);
+        AddStroke(StrokeSize.Small, 4, "Thin (1)");
+        AddStroke(StrokeSize.Medium, 7, "Medium (2)");
+        AddStroke(StrokeSize.Large, 11, "Thick (3)");
+
+        UndoButton.Click += (_, _) => UndoRequested?.Invoke();
+        RedoButton.Click += (_, _) => RedoRequested?.Invoke();
+        ZoomButton.Click += (_, _) => ZoomToggleRequested?.Invoke();
         CopyButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Copy);
         SaveButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Save);
         DoneButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Done);
@@ -34,7 +60,21 @@ public sealed partial class EditorToolbar : Window
 
     internal event Action<EditorCommand>? CommandInvoked;
 
+    internal event Action<IEditorTool>? ToolPicked;
+
+    internal event Action<string>? ColorPicked;
+
+    internal event Action<StrokeSize>? StrokePicked;
+
+    internal event Action? UndoRequested;
+
+    internal event Action? RedoRequested;
+
+    internal event Action? ZoomToggleRequested;
+
     internal event Action<KeyEventArgs>? KeyForwarded;
+
+    internal event Action<TextInputEventArgs>? TextForwarded;
 
     /// <summary>Raised while dragging the grip, with the new top-left of the editor (physical px).</summary>
     internal event Action<PixelPoint>? MoveRequested;
@@ -42,6 +82,127 @@ public sealed partial class EditorToolbar : Window
     internal Func<PixelPoint>? OwnerPosition { get; set; }
 
     internal bool AllowClose { get; set; }
+
+    /// <summary>The button of a tool (harness and DPI checks).</summary>
+    internal ToggleButton? ButtonFor(IEditorTool tool) => _toolButtons.GetValueOrDefault(tool);
+
+    // ------------------------------------------------------------------ building
+
+    private void AddTool(IEditorTool tool)
+    {
+        Control content;
+        if (tool.Badge is { } badge)
+        {
+            var ring = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1.5),
+                Child = new TextBlock
+                {
+                    Text = badge,
+                    FontSize = 11,
+                    FontWeight = FontWeight.SemiBold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -1, 0, 0),
+                },
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            content = ring;
+        }
+        else
+        {
+            content = new TextBlock
+            {
+                Text = tool.Glyph,
+                Classes = { "glyph" },
+                RenderTransform = tool.GlyphRotation != 0 ? new RotateTransform(tool.GlyphRotation) : null,
+            };
+        }
+        var button = new ToggleButton { Classes = { "tool" }, Content = content };
+        ToolTip.SetTip(button, Tip($"{tool.DisplayName}", tool.Shortcut.ToString(), tool.Hint));
+        button.Click += (_, _) => ToolPicked?.Invoke(tool);
+        _toolButtons[tool] = button;
+        ToolsPanel.Children.Add(button);
+    }
+
+    private void AddSwatch(string key, string name)
+    {
+        var ring = new Ellipse { Width = 22, Height = 22, StrokeThickness = 2, IsVisible = false };
+        ring.Bind(Shape.StrokeProperty, this.GetResourceObservable("TextPrimary"));
+        var fill = new Ellipse { Width = 16, Height = 16, StrokeThickness = 1 };
+        fill.Bind(Shape.StrokeProperty, this.GetResourceObservable("SwatchStroke"));
+        if (key != EditorPalette.AccentKey && Core.Editor.Argb.TryParse(key, out var c))
+        {
+            fill.Fill = new SolidColorBrush(Color.FromUInt32(c.Value));
+        }
+        var button = new Button
+        {
+            Classes = { "tool", "swatch" },
+            Content = new Grid { Children = { ring, fill } },
+        };
+        ToolTip.SetTip(button, Tip(name, null, "Colour for new annotations and the selected one"));
+        button.Click += (_, _) => ColorPicked?.Invoke(key);
+        _swatches.Add((key, button, ring, fill));
+        SwatchPanel.Children.Add(button);
+    }
+
+    private void AddStroke(StrokeSize size, double dot, string name)
+    {
+        var e = new Ellipse { Width = dot, Height = dot, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var button = new ToggleButton { Classes = { "tool", "stroke" }, Content = e };
+        ToolTip.SetTip(button, Tip(name.Split(' ')[0], name.Split(' ')[1].Trim('(', ')'), "Line width, text size, step size, pixelate block"));
+        button.Click += (_, _) => StrokePicked?.Invoke(size);
+        _strokes.Add((size, button));
+        StrokePanel.Children.Add(button);
+    }
+
+    /// <summary>A Windows 11 style tooltip: name, shortcut in a key cap, and an optional hint line.</summary>
+    private static StackPanel Tip(string title, string? key, string? hint)
+    {
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        if (!string.IsNullOrEmpty(key))
+        {
+            head.Children.Add(new Border
+            {
+                Classes = { "keycap" },
+                Child = new TextBlock { Text = key, FontSize = 11 },
+            });
+        }
+        var panel = new StackPanel { Spacing = 2, MaxWidth = 280 };
+        panel.Children.Add(head);
+        if (!string.IsNullOrEmpty(hint)) panel.Children.Add(new TextBlock { Text = hint, Classes = { "tiphint" }, TextWrapping = TextWrapping.Wrap });
+        return panel;
+    }
+
+    // ------------------------------------------------------------------ state
+
+    /// <summary>Reflects the controller's tool, style, undo state and the zoom.</summary>
+    internal void Refresh(EditorController? c, double zoom, Color accent)
+    {
+        foreach (var (key, _, ring, fill) in _swatches)
+        {
+            if (key == EditorPalette.AccentKey) fill.Fill = new SolidColorBrush(accent);
+            ring.IsVisible = c != null && c.ColorKey == key;
+        }
+        ZoomText.Text = $"{Math.Round(zoom * 100):0}%";
+        if (c == null) return;
+        foreach (var (tool, button) in _toolButtons) button.IsChecked = ReferenceEquals(tool, c.ActiveTool);
+        foreach (var (size, button) in _strokes) button.IsChecked = size == c.Stroke;
+        UndoButton.IsEnabled = c.CanUndo;
+        RedoButton.IsEnabled = c.CanRedo;
+        // Style controls that do not apply to the active tool (and no selection or text is there to restyle) are dimmed, still usable.
+        var use = c.ActiveTool.StyleUse;
+        bool target = c.Selection != null || c.TextEdit != null;
+        SwatchPanel.Opacity = target || use.HasFlag(ToolStyleUse.Color) ? 1 : 0.45;
+        StrokePanel.Opacity = target || use.HasFlag(ToolStyleUse.Stroke) ? 1 : 0.45;
+    }
+
+    // ------------------------------------------------------------------ window
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
@@ -59,6 +220,12 @@ public sealed partial class EditorToolbar : Window
     {
         KeyForwarded?.Invoke(e);
         base.OnKeyDown(e);
+    }
+
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        TextForwarded?.Invoke(e);
+        base.OnTextInput(e);
     }
 
     private void OnGripPressed(object? sender, PointerPressedEventArgs e)
@@ -81,7 +248,11 @@ public sealed partial class EditorToolbar : Window
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
-        if (TryGetPlatformHandle()?.Handle is { } h && h != 0) Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+        if (TryGetPlatformHandle()?.Handle is { } h && h != 0)
+        {
+            Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+            Dwm.SetNoActivate(h);
+        }
     }
 }
 
@@ -96,6 +267,6 @@ internal enum EditorCommand
     /// <summary>Folder only; stay open. Ctrl+S.</summary>
     Save,
 
-    /// <summary>Close without output. Esc.</summary>
+    /// <summary>Close (asks first when there are edits). Esc.</summary>
     Close,
 }

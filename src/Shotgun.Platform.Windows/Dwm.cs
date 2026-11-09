@@ -108,7 +108,32 @@ public static unsafe class Dwm
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | (topmost ? 0 : SET_WINDOW_POS_FLAGS.SWP_NOZORDER));
     }
 
-/// <summary>Brings one of our windows to the foreground (interactive captures only; never in automated runs).</summary>
+    /// <summary>
+    /// Makes one of our windows a tool palette that never takes activation (WS_EX_NOACTIVATE): clicking it leaves
+    /// keyboard focus, IME and the caret in the editor.
+    /// </summary>
+    public static void SetNoActivate(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return;
+        var h = new HWND(hwnd);
+        var ex = (WINDOW_EX_STYLE)(uint)PInvoke.GetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        if (ex.HasFlag(WINDOW_EX_STYLE.WS_EX_NOACTIVATE)) return;
+        _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(uint)(ex | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
+    }
+
+    /// <summary>
+    /// Makes <paramref name="owner"/> the Win32 owner of <paramref name="hwnd"/> (both ours): the owned window stays
+    /// above its owner and out of the taskbar, and, unlike an Avalonia-owned window, is not hidden with its owner.
+    /// </summary>
+    public static void SetOwner(nint hwnd, nint owner)
+    {
+        if (!IsOwnWindow(hwnd) || !IsOwnWindow(owner)) return;
+        // SetWindowLongPtrW exists only in 64-bit user32 (CsWin32 cannot generate it for AnyCPU; FRICTION P2-18).
+        if (Environment.Is64BitProcess) _ = NativeOwner.SetWindowLongPtrW(hwnd, (int)WINDOW_LONG_PTR_INDEX.GWLP_HWNDPARENT, owner);
+        else _ = PInvoke.SetWindowLong(new HWND(hwnd), WINDOW_LONG_PTR_INDEX.GWLP_HWNDPARENT, (int)owner);
+    }
+
+    /// <summary>Brings one of our windows to the foreground (interactive captures only; never in automated runs).</summary>
     public static void ForceForeground(nint hwnd)
     {
         if (!IsOwnWindow(hwnd)) return;
@@ -123,4 +148,10 @@ public static unsafe class Dwm
         var h = PInvoke.WindowFromPoint(new System.Drawing.Point(p.X, p.Y));
         return (nint)PInvoke.GetAncestor(h, GET_ANCESTOR_FLAGS.GA_ROOT).Value;
     }
+}
+
+internal static partial class NativeOwner
+{
+    [System.Runtime.InteropServices.LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial nint SetWindowLongPtrW(nint hWnd, int nIndex, nint dwNewLong);
 }

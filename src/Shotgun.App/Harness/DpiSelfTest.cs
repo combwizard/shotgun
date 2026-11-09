@@ -262,6 +262,20 @@ internal static class DpiSelfTest
         double expectH = tb.Bounds.Height * hi.Scale;
         rep.Check("5", "toolbar chrome scales with the monitor", Math.Abs(tb.RenderScaling - hi.Scale) < 1e-6 && Math.Abs(tbFrame.Height - expectH) <= 3,
             $"toolbar RenderScaling {tb.RenderScaling}, {tb.Bounds.Width:F0}x{tb.Bounds.Height:F0} DIP -> frame {tbFrame.Width}x{tbFrame.Height} physical (expected ~{tb.Bounds.Width * hi.Scale:F0}x{expectH:F0})");
+        // Phase 2: the toolbar grew (tools, palette, stroke sizes); it must still fit and scale at high DPI.
+        var workArea = hi.WorkArea;
+        rep.Check("5", "toolbar fully inside the monitor's work area", workArea.Contains(tbFrame), $"toolbar {tbFrame}, work area {workArea}");
+        rep.Check("5", "toolbar does not cover the editor", !tbFrame.Intersects(frame), $"toolbar {tbFrame}, editor {frame}");
+        if (ed.Controller is { } c && tb.ButtonFor(c.ActiveTool) is { } button)
+        {
+            double phys = button.Bounds.Height * tb.RenderScaling;
+            rep.Check("5", "tool buttons 36 DIP high in physical px, active tool marked", Math.Abs(phys - 36 * hi.Scale) < 1 && button.IsChecked == true,
+                $"{c.ActiveTool.Id} button {button.Bounds.Width:F0}x{button.Bounds.Height:F0} DIP = {phys:F1} px (want {36 * hi.Scale:F1}), checked {button.IsChecked}");
+        }
+        else
+        {
+            rep.Check("5", "tool buttons 36 DIP high in physical px, active tool marked", false, "no active tool button");
+        }
         if (shots != null)
         {
             var all = frame.Union(tbFrame).Inflate(32);

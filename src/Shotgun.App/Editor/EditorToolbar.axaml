@@ -16,14 +16,38 @@
         TransparencyBackgroundFallback="{DynamicResource ToolbarBackground}"
         Background="{DynamicResource ToolbarTint}"
         FontFamily="{StaticResource UiFont}">
-  <!-- Phase 1: commands only. Phase 2 inserts the tool buttons (from the EditorToolRegistry) before the divider. -->
-  <Border Padding="6">
+  <!-- Tool buttons are generated from the EditorToolRegistry (seam 2); palette and stroke sizes from EditorPalette. -->
+  <Border Padding="6,6">
     <StackPanel Orientation="Horizontal" Spacing="2">
-      <Border x:Name="Grip" Width="18" Height="36" Background="Transparent" Cursor="SizeAll"
+      <Border x:Name="Grip" Width="16" Height="36" Background="Transparent" Cursor="SizeAll"
               ToolTip.Tip="Drag to move the editor">
-        <PathIcon Width="12" Height="16" Foreground="{DynamicResource TextSecondary}"
+        <PathIcon Width="10" Height="16" Foreground="{DynamicResource TextSecondary}"
                   Data="M4,3 h3 v3 h-3 z M10,3 h3 v3 h-3 z M4,10.5 h3 v3 h-3 z M10,10.5 h3 v3 h-3 z M4,18 h3 v3 h-3 z M10,18 h3 v3 h-3 z" />
       </Border>
+
+      <StackPanel x:Name="ToolsPanel" Orientation="Horizontal" Spacing="2" />
+
+      <Rectangle Classes="divider" />
+
+      <StackPanel x:Name="SwatchPanel" Orientation="Horizontal" Spacing="0" />
+
+      <Rectangle Classes="divider" />
+
+      <StackPanel x:Name="StrokePanel" Orientation="Horizontal" Spacing="2" />
+
+      <Rectangle Classes="divider" />
+
+      <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)">
+        <TextBlock Classes="glyph" Text="&#xE7A7;" />
+      </Button>
+      <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)">
+        <TextBlock Classes="glyph" Text="&#xE7A6;" />
+      </Button>
+      <Button x:Name="ZoomButton" Classes="tool zoom" ToolTip.Tip="Zoom: fit (Ctrl+0) or 100 % (Ctrl+1). Ctrl+wheel zooms">
+        <TextBlock x:Name="ZoomText" Text="100%" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Button>
+
+      <Rectangle Classes="divider" />
 
       <Button x:Name="CopyButton" Classes="tool" ToolTip.Tip="Copy to clipboard (Ctrl+C)">
         <TextBlock Classes="glyph" Text="&#xE8C8;" />
@@ -31,13 +55,10 @@
       <Button x:Name="SaveButton" Classes="tool" ToolTip.Tip="Save to folder (Ctrl+S)">
         <TextBlock Classes="glyph" Text="&#xE74E;" />
       </Button>
-
-      <Rectangle Width="1" Height="20" Margin="5,0" Fill="{DynamicResource Divider}" VerticalAlignment="Center" />
-
-      <Button x:Name="DoneButton" Classes="tool primary" ToolTip.Tip="Done: copy and save, then close (Enter)">
+      <Button x:Name="DoneButton" Classes="tool primary" Margin="4,0,0,0" ToolTip.Tip="Done: copy and save, then close (Enter)">
         <TextBlock Classes="glyph" Text="&#xE73E;" />
       </Button>
-      <Button x:Name="CloseButton" Classes="tool" ToolTip.Tip="Close without saving (Esc)">
+      <Button x:Name="CloseButton" Classes="tool" ToolTip.Tip="Close (Esc)">
         <TextBlock Classes="glyph" Text="&#xE711;" />
       </Button>
     </StackPanel>

@@ -34,6 +34,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />
     <ProjectReference Include="..\Shotgun.Rendering\Shotgun.Rendering.csproj" />
+    <ProjectReference Include="..\Shotgun.Tools\Shotgun.Tools.csproj" />
     <ProjectReference Include="..\Shotgun.Platform.Windows\Shotgun.Platform.Windows.csproj" />
   </ItemGroup>
 

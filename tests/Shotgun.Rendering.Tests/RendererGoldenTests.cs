@@ -34,11 +34,14 @@ public sealed class RendererGoldenTests
 
     private static readonly PxRect GoldenCrop = new(31, 17, 160, 120);
 
+    /// <summary>One renderer (and text engine) for the whole test class run.</summary>
+    internal static SkiaImageRenderer Renderer { get; } = new();
+
     [Fact]
     public void Crop_render_matches_the_golden_image()
     {
         using var source = SyntheticCard();
-        using var rendered = new SkiaImageRenderer().Render(new RenderRequest(source, GoldenCrop));
+        using var rendered = ImageComposer.RenderFinal(Renderer, new RenderScene(source, [], 1), GoldenCrop);
 
         // 1. Independent of any file: an un-annotated render is the source crop, bit for bit.
         using (var expected = source.Copy(GoldenCrop))
@@ -93,7 +96,7 @@ public sealed class RendererGoldenTests
         source.SetPixel(1, 1, 0xFF102030);
         source.SetPixel(2, 2, 0x80000000); // 50 % black, premultiplied
         source.IsOpaque = false;
-        using var r = new SkiaImageRenderer().Render(new RenderRequest(source, new PxRect(0, 0, 4, 4)));
+        using var r = ImageComposer.RenderFinal(Renderer, new RenderScene(source, [], 1), new PxRect(0, 0, 4, 4));
         Assert.Equal(0xFFFFFFFFu, r.GetPixel(0, 0));
         Assert.Equal(0xFF102030u, r.GetPixel(1, 1));
         uint mid = r.GetPixel(2, 2);
@@ -105,11 +108,11 @@ public sealed class RendererGoldenTests
     public void Crop_outside_the_source_is_rejected()
     {
         using var source = SyntheticCard(10, 10);
-        var r = new SkiaImageRenderer();
-        Assert.Throws<ArgumentException>(() => r.Render(new RenderRequest(source, new PxRect(5, 5, 6, 5))));
-        Assert.Throws<ArgumentException>(() => r.Render(new RenderRequest(source, PxRect.Empty)));
+        var scene = new RenderScene(source, [], 1);
+        Assert.Throws<ArgumentException>(() => ImageComposer.RenderFinal(Renderer, scene, new PxRect(5, 5, 6, 5)));
+        Assert.Throws<ArgumentException>(() => ImageComposer.RenderFinal(Renderer, scene, PxRect.Empty));
     }
 
-    private static string GoldenPath(string name, [CallerFilePath] string thisFile = "") =>
+    internal static string GoldenPath(string name, [CallerFilePath] string thisFile = "") =>
         Path.Combine(Path.GetDirectoryName(thisFile)!, "Golden", name);
 }

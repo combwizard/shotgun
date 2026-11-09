@@ -176,12 +176,15 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
                 byte* p = null;
                 view.SafeMemoryMappedViewHandle.AcquirePointer(ref p);
                 var v = view;
+                // Not reported as GC memory pressure: the frame lives for one capture and is always disposed by the
+                // capture source; reporting tens of MB per capture made the next allocation on the confirm -> editor
+                // path trigger a blocking gen-2 collection (FRICTION P2-17).
                 var pixels = PixelBuffer.FromExternal((nint)(p + view.PointerOffset), size, () =>
                 {
                     v.SafeMemoryMappedViewHandle.ReleasePointer();
                     v.Dispose();
                     file.Dispose();
-                });
+                }, trackGcPressure: false);
                 return new SharedFrame(file, pixels);
             }
             catch

@@ -24,6 +24,15 @@ internal sealed class AppOptions
     /// <summary>--selftest-dpi: the seven mixed-DPI checks; exit 0 if all pass.</summary>
     public bool SelfTestDpi { get; private set; }
 
+    /// <summary>--selftest-wysiwyg: editor on screen vs exported PNG, every annotation type, on the 100 % and the high-DPI monitor.</summary>
+    public bool SelfTestWysiwyg { get; private set; }
+
+    /// <summary>--bench-editor FILE: commit / redraw latency of the editor on a 4K synthetic capture, written as JSON.</summary>
+    public string? BenchEditorOut { get; private set; }
+
+    /// <summary>--synthetic-frame: replace the captured desktop with a deterministic test pattern (evidence images are then safe to commit).</summary>
+    public bool SyntheticFrame { get; private set; }
+
     /// <summary>--measure FILE: runs --selftest N times in fresh processes plus one idle process, writes JSON to FILE.</summary>
     public string? MeasureOut { get; private set; }
 
@@ -61,13 +70,15 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
         IdleMeasureSeconds != null ? "idle" :
         SelfTest ? (ChildResult != null ? "child" : "selftest") :
-        SelfTestDpi ? "dpi-test" : "app";
+        SelfTestDpi ? "dpi-test" :
+        SelfTestWysiwyg ? "wysiwyg-test" :
+        BenchEditorOut != null ? "bench-editor" : "app";
 
     public static AppOptions Parse(IReadOnlyList<string> args)
     {
@@ -85,6 +96,9 @@ internal sealed class AppOptions
                 case "--capture": o.Capture = true; break;
                 case "--selftest": o.SelfTest = true; break;
                 case "--selftest-dpi": o.SelfTestDpi = true; break;
+                case "--selftest-wysiwyg": o.SelfTestWysiwyg = true; break;
+                case "--bench-editor": o.BenchEditorOut = Next(); break;
+                case "--synthetic-frame": o.SyntheticFrame = true; break;
                 case "--measure": o.MeasureOut = Next(); break;
                 case "--runs": o.Runs = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                 case "--idle-seconds": o.IdleSeconds = Number(); break;

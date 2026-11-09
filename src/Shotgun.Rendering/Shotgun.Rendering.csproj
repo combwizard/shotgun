@@ -9,6 +9,8 @@
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+    <PackageReference Include="HarfBuzzSharp" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Win32" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />

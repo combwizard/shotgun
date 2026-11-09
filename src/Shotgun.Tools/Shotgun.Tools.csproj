@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The concrete editor tools (V1.md 1.4), plugged into seam 2 (IEditorTool) by the composition root. Depends on
+       Core only: no UI framework, no renderer, so every tool is unit-testable and Core never names a tool. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Shotgun.Tools</RootNamespace>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />
+  </ItemGroup>
+</Project>
