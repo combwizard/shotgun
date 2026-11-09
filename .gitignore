@@ -1,0 +1,21 @@
+# Rust
+target/
+Cargo.lock.bak
+
+# .NET
+bin/
+obj/
+*.user
+.vs/
+publish/
+
+# OS
+Thumbs.db
+desktop.ini
+
+# Screenshots show the real desktop (tabs, editor, window titles); keep them local only
+screenshots/
+*.png
+
+# Raw spike logs record window titles from the live desktop; keep them local only
+*.log
