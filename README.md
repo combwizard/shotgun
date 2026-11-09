@@ -75,7 +75,7 @@ overwritten).
 | `--exit-after N` | Hard exit after N seconds (automated modes default to 120). |
 | `--capture` | Start a capture after the startup warm-up, as if the hotkey was pressed. |
 | `--selftest` | Unattended end-to-end flow including one of every annotation tool, exit 0 on success (see Testing). |
-| `--selftest-dpi` | The seven mixed-DPI checks from `bakeoff/SPIKE.md`. Exit 0 = all pass on a mixed-DPI layout; 3 = all pass but no monitor is above 100 % (not verified); 1 = a check failed. `--shots-dir DIR` also saves `dpi_*.png` evidence (real desktop content: keep it local; `screenshots/` is gitignored). |
+| `--selftest-dpi` | The seven mixed-DPI checks. Exit 0 = all pass on a mixed-DPI layout; 3 = all pass but no monitor is above 100 % (not verified); 1 = a check failed. `--shots-dir DIR` also saves `dpi_*.png` evidence (real desktop content: keep it local; `screenshots/` is gitignored). |
 | `--selftest-wysiwyg` | Editor on screen vs exported PNG, every annotation type, on the 100 % primary and the high-DPI monitor (see Testing). Exit codes as for `--selftest-dpi`. `--shots-dir DIR` saves the screen grabs and exports, plus `ui_*.png` views of the toolbar and chrome (acrylic shows a blur of the desktop: keep those local). |
 | `--synthetic-frame` | Capture a deterministic test pattern instead of the desktop (`TestPattern` in Core). Everything downstream runs unchanged; runs are reproducible and their evidence images are safe to commit. |
 | `--bench-editor FILE` | Opens the editor on synthetic 800x500 and 3840x2160 captures and times preview / commit / undo updates and a full render; writes JSON. Visible: run it under the lock. |
@@ -225,5 +225,4 @@ docs/                          V1.md (spec), budgets.json, FRICTION.md
 Dependency direction: Core has no dependencies; Rendering, Tools and Platform.Windows depend on Core only; App
 composes all four. Core knows the annotation kinds (the model) but never a concrete tool. The pipeline is fixed
 (capture, optional editor, encode once, destinations with the clipboard before the folder); features plug into one
-of the three seams in `AppHost.Compose`. `bakeoff/` is the read-only stack bake-off
-the design came from; the root build files skip it.
+of the three seams in `AppHost.Compose`.

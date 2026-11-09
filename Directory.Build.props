@@ -1,11 +1,6 @@
 <Project>
-  <!-- Shared by every project under src/ and tests/. MSBuild also walks up from bakeoff/, which is read-only
-       reference material with its own settings, so everything here is skipped for projects under bakeoff\. -->
+  <!-- Shared by every project under src/ and tests/. -->
   <PropertyGroup>
-    <ShotgunIsBakeoff>$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('/', '\').Contains('\bakeoff\'))</ShotgunIsBakeoff>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(ShotgunIsBakeoff)' != 'true'">
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -209,7 +209,7 @@ public sealed partial class EditorToolbar : Window
         ArgumentNullException.ThrowIfNull(e);
         if (!AllowClose)
         {
-            // Re-used window. Alt+F4 on the toolbar closes the editor session (deferred, not re-entrant: spike FRICTION #10).
+            // Re-used window. Alt+F4 on the toolbar closes the editor session (deferred, not re-entrant).
             e.Cancel = true;
             if (e.CloseReason == WindowCloseReason.WindowClosing) Dispatcher.UIThread.Post(() => CommandInvoked?.Invoke(EditorCommand.Close));
         }

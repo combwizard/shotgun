@@ -80,7 +80,7 @@ public sealed class PxRectTests
 
 public sealed class MonitorLayoutTests
 {
-    /// <summary>The development machine's layout (bakeoff/SPIKE.md): DISPLAY1 at 150 % above the primary.</summary>
+    /// <summary>The development machine's layout: DISPLAY1 at 150 % above the primary.</summary>
     internal static readonly IReadOnlyList<MonitorInfo> Reference =
     [
         new(@"\\.\DISPLAY4", new PxRect(0, 0, 3440, 1440), new PxRect(0, 0, 3440, 1392), 96, true),

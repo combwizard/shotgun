@@ -157,7 +157,7 @@ internal static class WysiwygSelfTest
         try
         {
             // Pass 1, DWM corner rounding off on our editor window (a per-window attribute): DWM still draws its
-            // border over the outermost client pixel ring at 150 % (spike FRICTION #27); that ring is all we exclude.
+            // border over the outermost client pixel ring at 150 %; that ring is all we exclude.
             // Pass 2, as shipped (rounded), informational: DWM's corner treatment also touches pixels near the corners
             // (and, rarely, a stray pixel by one level further in, FRICTION P2-11); corner squares (two radii) are
             // excluded and everything is counted and reported, but only pass 1 decides the exit code.

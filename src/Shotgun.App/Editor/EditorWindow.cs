@@ -80,10 +80,10 @@ internal sealed class EditorWindow : Window
         CanMinimize = false;
         CanMaximize = false;
         // Never toggled between sessions: in Avalonia 12.1.6 changing ShowInTaskbar on a hidden window leaves the
-        // re-shown window with no visible content (spike FRICTION #11).
+        // re-shown window with no visible content.
         ShowInTaskbar = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        // The toolbar is owned by the editor; do not route our Close() through it (spike FRICTION #10).
+        // The toolbar is owned by the editor; do not route our Close() through it (its Closing handler would re-enter the session close).
         ClosingBehavior = WindowClosingBehavior.OwnerWindowOnly;
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
 
@@ -280,7 +280,7 @@ internal sealed class EditorWindow : Window
 
     /// <summary>
     /// Avalonia keeps a 1 px DWM border around an extended BorderOnly window; move/resize the window so the CLIENT
-    /// area is exactly the target rect (image 1:1, border outside the image). Spike FRICTION #9.
+    /// area is exactly the target rect (image 1:1, border outside the image).
     /// </summary>
     private void AlignClientToTarget()
     {

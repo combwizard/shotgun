@@ -1,13 +1,12 @@
 <Project>
   <!-- Central package management with exact pins ([x.y.z]). Transitive pinning makes the pins below win for
-       transitive references too, so there is exactly one SkiaSharp / HarfBuzzSharp in the graph.
-       Skipped for bakeoff\ (read-only spike with its own inline versions). -->
-  <PropertyGroup Condition="'$(ShotgunIsBakeoff)' != 'true'">
+       transitive references too, so there is exactly one SkiaSharp / HarfBuzzSharp in the graph. -->
+  <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(ShotgunIsBakeoff)' != 'true'">
+  <ItemGroup>
     <!-- UI: Win32 backend + Skia + HarfBuzz directly (Avalonia.Desktop would add the X11 and macOS backends). -->
     <PackageVersion Include="Avalonia" Version="[12.1.6]" />
     <PackageVersion Include="Avalonia.Win32" Version="[12.1.6]" />

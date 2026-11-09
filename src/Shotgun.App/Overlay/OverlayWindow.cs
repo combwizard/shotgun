@@ -76,7 +76,7 @@ internal sealed class OverlayWindow : Window
     {
         if (Hwnd == 0) return;
         // Keep Avalonia's logical size in sync with the physical size at the CURRENT scaling, or it re-applies a
-        // stale logical size on the next Show / DPI change (spike FRICTION #17: 2560 DIP at 150 % = 3840 px).
+        // stale logical size on the next Show / DPI change (e.g. 2560 DIP at 150 % = 3840 px).
         double s = RenderScaling;
         if (Math.Abs(Width * s - Monitor.Bounds.Width) > 0.5) Width = Monitor.Bounds.Width / s;
         if (Math.Abs(Height * s - Monitor.Bounds.Height) > 0.5) Height = Monitor.Bounds.Height / s;
@@ -91,7 +91,7 @@ internal sealed class OverlayWindow : Window
     }
 
     /// <summary>
-    /// Idle-memory fix (spike FRICTION #21): shrink the cloaked window to 16x16 so the next composition frame
+    /// Idle-memory fix: shrink the cloaked window to 16x16 so the next composition frame
     /// resizes its swap chain from full-monitor size to tiny; the manager hides it after that frame.
     /// </summary>
     /// <param name="size">Parked size in physical px (default 16x16; Windows enforces a small minimum). The startup
@@ -119,7 +119,7 @@ internal sealed class OverlayWindow : Window
     }
 
     /// <summary>
-    /// Mixed-DPI fix (spike FRICTION #16). The HWND is created on the primary and shown on its monitor while
+    /// Mixed-DPI fix. The HWND is created on the primary and shown on its monitor while
     /// cloaked; after every Hide/Show it reports 96 DPI and no WM_DPICHANGED arrives, so Avalonia renders at 1.0 on
     /// a 150 % monitor. Bouncing the still-cloaked window across a monitor of another DPI and back makes Windows
     /// send real WM_DPICHANGED messages. Invisible; 2-4 ms, only for windows on a non-100 % monitor.

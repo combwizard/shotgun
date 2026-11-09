@@ -24,7 +24,7 @@
 .NOTES
   App arguments go last, after the script's own parameters. Do not put a bare `--` before them under `pwsh -File`
   (PowerShell rejects it there); in-session `&` accepts both forms. Do not name a parameter $Args (automatic
-  variable) and do not pass a string[] through -File: both broke the spike's wrapper (bakeoff FRICTION #18).
+  variable) and do not pass a string[] through -File: both broke the spike's wrapper.
 #>
 # PositionalBinding off: otherwise PowerShell gives -TimeoutSec, -LockWaitSec... implicit positions and the first
 # app argument binds to one of them.

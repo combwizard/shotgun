@@ -20,7 +20,7 @@ public static unsafe class Monitors
             if (PInvoke.GetMonitorInfo(hmon, (MONITORINFO*)&mi))
             {
                 uint dpi = 96;
-                // GetDpiForMonitor is Windows 8.1+; the analyzer wants the marketing version (FRICTION: spike R5).
+                // GetDpiForMonitor is Windows 8.1+; the analyzer wants the marketing version.
                 if (OperatingSystem.IsWindowsVersionAtLeast(10) && PInvoke.GetDpiForMonitor(hmon, MONITOR_DPI_TYPE.MDT_EFFECTIVE_DPI, out var dx, out _).Succeeded) dpi = dx;
                 var r = mi.monitorInfo.rcMonitor;
                 var w = mi.monitorInfo.rcWork;

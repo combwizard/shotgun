@@ -15,7 +15,7 @@ using static Shotgun.App.Harness.Harness;
 namespace Shotgun.App.Harness;
 
 /// <summary>
-/// --selftest-dpi: the seven mixed-DPI checks of bakeoff/SPIKE.md, ported from the spike. In-process only:
+/// --selftest-dpi: the seven mixed-DPI checks, ported from the spike. In-process only:
 /// synthetic positions go to the overlay session's own handlers; results are verified by reading back the composed
 /// desktop and by decoding the saved PNGs. Exit 0 only if every check passes. Needs a monitor above 100 % (here
 /// DISPLAY1 at 150 %, directly above the primary, sharing its y = 0 edge).
@@ -242,7 +242,7 @@ internal static class DpiSelfTest
         rep.Check("5", "on-screen image rect == selection (physical)", client.Size == rect.Size,
             $"client {client}; view 1:1={ed.View.IsOneToOne}, k={ed.View.DevicePixelsPerImagePixel:F4}, view {ed.View.ViewRect}");
         // Pixel-exact: the composed editor client equals the frozen crop (inset 12 px skips the DWM-rounded corners
-        // and, at 150 %, the DWM border tint over the outermost client pixels: spike FRICTION #27).
+        // and, at 150 %, the DWM border tint over the outermost client pixels).
         const int inset = 12;
         using (var g = new ScreenSample(client))
         {

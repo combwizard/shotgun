@@ -13,7 +13,7 @@
     <!-- Publish (the RID is passed on the command line by tools/build.ps1). -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <!-- Self-contained only: trim (100 MB -> ~38 MB single file) and ReadyToRun (halves cold start to tray for
-         ~+20 MB; measured in the spike, bakeoff/avalonia/README.md). -->
+         ~+20 MB; measured in the spike). -->
     <PublishTrimmed Condition="'$(SelfContained)' == 'true'">true</PublishTrimmed>
     <PublishReadyToRun Condition="'$(SelfContained)' == 'true'">true</PublishReadyToRun>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
