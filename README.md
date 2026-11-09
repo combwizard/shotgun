@@ -3,6 +3,7 @@
 A minimal, fast screenshot tool for Windows 11, built to replace ShareX for one workflow: press a hotkey, select a
 region (or snap to a window), annotate, and get the image on the clipboard and into a folder. C# / .NET 10 +
 Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.md`](docs/V1.md).
+It is built with AI coding agents (Claude Code); the rules they work under are in [`CLAUDE.md`](CLAUDE.md).
 
 **Status: v1 phase 2 (editor).** Working end to end: tray app, Ctrl+PrtScn, frozen multi-monitor capture, overlay
 with window snap, magnifier and keyboard precision, the annotation editor (eleven tools, palette, stroke sizes,
