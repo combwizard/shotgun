@@ -1,0 +1,5 @@
+# Test projects only.
+[*.cs]
+# CA1707 (no underscores in member names): test names are sentences (Method_does_this_when_that).
+dotnet_diagnostic.CA1707.severity = none
+

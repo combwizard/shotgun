@@ -1,0 +1,32 @@
+root = true
+
+[*]
+charset = utf-8
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,slnx,xml,axaml,json,manifest}]
+indent_size = 2
+
+[*.cs]
+# Analyzer level is set in Directory.Build.props (latest-recommended). Every rule below that is relaxed has a reason.
+
+# CA1031 (catch general exception): the app must never die from a failing destination, log write or harness step;
+# those catch blocks log the exception. Narrow catches are used wherever the failure type is known.
+dotnet_diagnostic.CA1031.severity = none
+# CA2007 (ConfigureAwait): UI code must resume on the UI thread; library code sets ConfigureAwait explicitly where it matters.
+dotnet_diagnostic.CA2007.severity = none
+# CA1303 (localize literals): localization is out of scope for v1 (V1.md section 4).
+dotnet_diagnostic.CA1303.severity = none
+# CA1848 / CA1873 (LoggerMessage delegates): we do not use Microsoft.Extensions.Logging.
+dotnet_diagnostic.CA1848.severity = none
+# CA5392 (DefaultDllImportSearchPaths): CsWin32 generates the P/Invokes with the right attributes.
+dotnet_diagnostic.CA5392.severity = none
+
+# Code style enforced in build.
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_style_readonly_field = true:warning
+csharp_prefer_simple_using_statement = true:suggestion
+dotnet_style_prefer_conditional_expression_over_return = false

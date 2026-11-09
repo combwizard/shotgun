@@ -1,0 +1,135 @@
+namespace Shotgun.Core.Settings;
+
+public enum ThemePreference
+{
+    System,
+    Light,
+    Dark,
+}
+
+public enum StrokeSize
+{
+    Small,
+    Medium,
+    Large,
+}
+
+/// <summary>
+/// Everything persisted in settings.json (V1.md 1.6). Treat instances as immutable and change them with <c>with</c>.
+/// The accessors are <c>set</c>, not <c>init</c>, on purpose: the System.Text.Json source generator constructs
+/// init-only properties through an object initializer and so overwrites the defaults of members missing from the
+/// file with default(T) (FRICTION P1-11). Unknown JSON members are ignored and missing ones keep their defaults.
+/// </summary>
+public sealed record AppSettings
+{
+    public const int CurrentVersion = 1;
+
+    public int Version { get; set; } = CurrentVersion;
+
+    public CaptureSettings Capture { get; set; } = new();
+
+    public OutputSettings Output { get; set; } = new();
+
+    public EditorSettings Editor { get; set; } = new();
+
+    public GeneralSettings General { get; set; } = new();
+
+    /// <summary>
+    /// Replaces invalid or missing values with defaults. <paramref name="issues"/> lists what was fixed (logged
+    /// on load). A null section (e.g. <c>"capture": null</c>) is treated as missing.
+    /// </summary>
+    public AppSettings Normalize(out IReadOnlyList<string> issues)
+    {
+        var list = new List<string>();
+        var capture = Capture ?? new CaptureSettings();
+        var output = Output ?? new OutputSettings();
+        var editor = Editor ?? new EditorSettings();
+        var general = General ?? new GeneralSettings();
+        if (Capture == null) list.Add("capture section missing");
+        if (Output == null) list.Add("output section missing");
+        if (Editor == null) list.Add("editor section missing");
+        if (General == null) list.Add("general section missing");
+
+        if (!capture.Hotkey.IsValid)
+        {
+            list.Add($"invalid hotkey '{capture.Hotkey}', using {HotkeyChord.Default}");
+            capture = capture with { Hotkey = HotkeyChord.Default };
+        }
+        if (string.IsNullOrWhiteSpace(output.FileNamePattern))
+        {
+            list.Add("empty file name pattern, using the default");
+            output = output with { FileNamePattern = OutputSettings.DefaultFileNamePattern };
+        }
+        if (output.SaveFolder != null && string.IsNullOrWhiteSpace(output.SaveFolder))
+        {
+            output = output with { SaveFolder = null };
+        }
+        if (output.FolderTimeoutSeconds is < OutputSettings.MinTimeoutSeconds or > OutputSettings.MaxTimeoutSeconds)
+        {
+            int clamped = Math.Clamp(output.FolderTimeoutSeconds, OutputSettings.MinTimeoutSeconds, OutputSettings.MaxTimeoutSeconds);
+            list.Add($"folder timeout {output.FolderTimeoutSeconds} s out of range, using {clamped} s");
+            output = output with { FolderTimeoutSeconds = clamped };
+        }
+        if (string.IsNullOrWhiteSpace(editor.DefaultColor))
+        {
+            editor = editor with { DefaultColor = EditorSettings.AccentColor };
+        }
+        if (!Enum.IsDefined(editor.DefaultStroke))
+        {
+            list.Add($"invalid stroke size {(int)editor.DefaultStroke}");
+            editor = editor with { DefaultStroke = StrokeSize.Medium };
+        }
+        if (!Enum.IsDefined(general.Theme))
+        {
+            list.Add($"invalid theme {(int)general.Theme}");
+            general = general with { Theme = ThemePreference.System };
+        }
+
+        issues = list;
+        return this with { Version = CurrentVersion, Capture = capture, Output = output, Editor = editor, General = general };
+    }
+}
+
+public sealed record CaptureSettings
+{
+    public HotkeyChord Hotkey { get; set; } = HotkeyChord.Default;
+
+    public bool OpenEditorAfterCapture { get; set; } = true;
+}
+
+public sealed record OutputSettings
+{
+    public const string DefaultFileNamePattern = "{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}";
+    public const int MinTimeoutSeconds = 1;
+    public const int MaxTimeoutSeconds = 120;
+
+    public bool CopyToClipboard { get; set; } = true;
+
+    public bool SaveToFolder { get; set; } = true;
+
+    /// <summary>Target folder; null means the default (<c>Pictures\Shotgun</c>, or the profile's when isolated).</summary>
+    public string? SaveFolder { get; set; }
+
+    public string FileNamePattern { get; set; } = DefaultFileNamePattern;
+
+    /// <summary>Folder move timeout before an image stays in the spool (phase 3).</summary>
+    public int FolderTimeoutSeconds { get; set; } = 10;
+}
+
+public sealed record EditorSettings
+{
+    public const string AccentColor = "accent";
+
+    /// <summary>"accent" (system accent colour) or "#RRGGBB".</summary>
+    public string DefaultColor { get; set; } = AccentColor;
+
+    public StrokeSize DefaultStroke { get; set; } = StrokeSize.Medium;
+}
+
+public sealed record GeneralSettings
+{
+    /// <summary>HKCU Run key; off by default (V1.md 1.1).</summary>
+    public bool LaunchAtSignIn { get; set; }
+
+    public ThemePreference Theme { get; set; } = ThemePreference.System;
+}

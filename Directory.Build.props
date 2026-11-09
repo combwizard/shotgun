@@ -1,0 +1,23 @@
+<Project>
+  <!-- Shared by every project under src/ and tests/. MSBuild also walks up from bakeoff/, which is read-only
+       reference material with its own settings, so everything here is skipped for projects under bakeoff\. -->
+  <PropertyGroup>
+    <ShotgunIsBakeoff>$([System.String]::Copy('$(MSBuildProjectDirectory)').Replace('/', '\').Contains('\bakeoff\'))</ShotgunIsBakeoff>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(ShotgunIsBakeoff)' != 'true'">
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
+    <!-- .NET analyzers at the "recommended" level; individual rules are tuned in .editorconfig with a reason. -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Deterministic>true</Deterministic>
+    <Version>0.1.0</Version>
+    <Authors>Shotgun</Authors>
+    <Product>Shotgun</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

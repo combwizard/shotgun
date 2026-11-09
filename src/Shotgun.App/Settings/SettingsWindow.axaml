@@ -1,0 +1,100 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Shotgun.App.Settings.SettingsWindow"
+        Title="Shotgun settings"
+        Width="520" Height="440" MinWidth="440" MinHeight="380"
+        WindowStartupLocation="CenterScreen"
+        TransparencyLevelHint="Mica, AcrylicBlur, None"
+        Background="Transparent"
+        TransparencyBackgroundFallback="{DynamicResource SolidWindowBackground}"
+        FontFamily="{StaticResource UiFont}">
+  <!-- Phase 1 placeholder: shows the effective settings read-only. The full Settings UI (V1.md 1.6) is phase 3. -->
+  <Window.Styles>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource CardBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardStroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="16,0" />
+      <Setter Property="MinHeight" Value="66" />
+    </Style>
+    <Style Selector="TextBlock.cardIcon">
+      <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="Margin" Value="2,0,18,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="TextBlock.cardTitle">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    </Style>
+  </Window.Styles>
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="20,6,20,20" Spacing="4">
+      <TextBlock Text="Settings" FontFamily="{StaticResource UiDisplayFont}" FontSize="28" FontWeight="SemiBold"
+                 Foreground="{DynamicResource TextPrimary}" Margin="2,0,0,14" />
+
+      <!-- Hotkey -->
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Classes="cardIcon" Text="&#xE765;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
+            <TextBlock Classes="cardTitle" Text="Capture hotkey" />
+            <TextBlock Classes="caption" x:Name="HotkeyStatus" TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBox Grid.Column="2" x:Name="HotkeyBox" IsReadOnly="True" Width="128"
+                   VerticalAlignment="Center" HorizontalContentAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- Save folder -->
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Classes="cardIcon" Text="&#xE8B7;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10,12,10">
+            <TextBlock Classes="cardTitle" Text="Save folder" />
+            <TextBlock Classes="caption" x:Name="SaveFolderText" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <Button Grid.Column="2" x:Name="OpenFolderButton" VerticalAlignment="Center" ToolTip.Tip="Open the save folder in Explorer">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock FontFamily="{StaticResource SymbolFont}" Text="&#xED25;" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock Text="Open" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- After capture -->
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*">
+          <TextBlock Classes="cardIcon" Text="&#xE70F;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
+            <TextBlock Classes="cardTitle" Text="After capture" />
+            <TextBlock Classes="caption" x:Name="AfterCaptureText" TextWrapping="Wrap" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Version -->
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Classes="cardIcon" Text="&#xE946;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
+            <TextBlock Classes="cardTitle" Text="Version" />
+            <TextBlock Classes="caption" x:Name="StackText" />
+          </StackPanel>
+          <TextBlock Grid.Column="2" x:Name="VersionText" Classes="caption" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <TextBlock Classes="caption" Margin="2,10,0,0" TextWrapping="Wrap"
+                 Text="Changing settings here arrives in a later version. Settings are stored in settings.json." />
+    </StackPanel>
+  </ScrollViewer>
+</Window>

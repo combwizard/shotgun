@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Shotgun.exe: tray, overlay, editor, settings UI, composition root and the test harness flags. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Shotgun</AssemblyName>
+    <RootNamespace>Shotgun.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <DebugType>embedded</DebugType>
+
+    <!-- Publish (the RID is passed on the command line by tools/build.ps1). -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Self-contained only: trim (100 MB -> ~38 MB single file) and ReadyToRun (halves cold start to tray for
+         ~+20 MB; measured in the spike, bakeoff/avalonia/README.md). -->
+    <PublishTrimmed Condition="'$(SelfContained)' == 'true'">true</PublishTrimmed>
+    <PublishReadyToRun Condition="'$(SelfContained)' == 'true'">true</PublishReadyToRun>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Run the trim analyzer on every build, not only at publish, so trim-unsafe code fails dotnet build. -->
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Win32" />
+    <PackageReference Include="Avalonia.Skia" />
+    <PackageReference Include="Avalonia.HarfBuzz" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <!-- Avalonia 12 pulls in build-time telemetry; never let it run. -->
+    <PackageReference Include="Avalonia.BuildServices" ExcludeAssets="all" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />
+    <ProjectReference Include="..\Shotgun.Rendering\Shotgun.Rendering.csproj" />
+    <ProjectReference Include="..\Shotgun.Platform.Windows\Shotgun.Platform.Windows.csproj" />
+  </ItemGroup>
+
+  <!-- SkiaSharp / HarfBuzzSharp native packages ship ~100 MB of native .pdb files; never publish them. -->
+  <Target Name="DropNativePdbsFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

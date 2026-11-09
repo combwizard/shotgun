@@ -1,0 +1,71 @@
+// Capture (GDI)
+GetSystemMetrics
+GetDC
+ReleaseDC
+CreateCompatibleDC
+CreateDIBSection
+SelectObject
+BitBlt
+GdiFlush
+DeleteObject
+DeleteDC
+// Monitors / DPI
+EnumDisplayMonitors
+GetMonitorInfo
+MONITORINFOEXW
+GetDpiForMonitor
+// Window snap
+EnumWindows
+IsWindowVisible
+IsIconic
+IsZoomed
+GetWindowThreadProcessId
+GetClassName
+GetWindowText
+GetWindowLong
+WINDOW_EX_STYLE
+// DWM and window placement (our own windows only)
+DwmGetWindowAttribute
+DwmSetWindowAttribute
+DwmFlush
+DWMWINDOWATTRIBUTE
+DWM_WINDOW_CORNER_PREFERENCE
+GetWindowRect
+GetClientRect
+ClientToScreen
+SetWindowPos
+SetForegroundWindow
+GetForegroundWindow
+WindowFromPoint
+GetAncestor
+// Cursor
+GetCursorPos
+SetCursorPos
+// Hotkey message window
+RegisterClassEx
+CreateWindowEx
+DestroyWindow
+DefWindowProc
+GetModuleHandle
+RegisterHotKey
+UnregisterHotKey
+WM_HOTKEY
+// Clipboard
+OpenClipboard
+CloseClipboard
+EmptyClipboard
+SetClipboardData
+GetClipboardData
+EnumClipboardFormats
+RegisterClipboardFormat
+GetClipboardFormatName
+GlobalAlloc
+GlobalLock
+GlobalUnlock
+GlobalFree
+GlobalSize
+BITMAPV5HEADER
+// Memory
+GetProcessMemoryInfo
+PROCESS_MEMORY_COUNTERS_EX2
+GetCurrentProcess

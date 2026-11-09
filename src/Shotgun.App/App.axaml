@@ -1,0 +1,102 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Shotgun.App.App"
+             Name="Shotgun"
+             RequestedThemeVariant="Default">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <!-- WinUI 3 / Windows 11 token values (ported from the spike) -->
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="CardBackground" Color="#B3FFFFFF" />
+          <SolidColorBrush x:Key="CardStroke" Color="#0F000000" />
+          <SolidColorBrush x:Key="SubtleHover" Color="#0A000000" />
+          <SolidColorBrush x:Key="SubtlePressed" Color="#06000000" />
+          <SolidColorBrush x:Key="Divider" Color="#14000000" />
+          <SolidColorBrush x:Key="TextPrimary" Color="#E4000000" />
+          <SolidColorBrush x:Key="TextSecondary" Color="#9E000000" />
+          <SolidColorBrush x:Key="SolidWindowBackground" Color="#F3F3F3" />
+          <SolidColorBrush x:Key="ToolbarBackground" Color="#F9F9F9" />
+          <SolidColorBrush x:Key="ToolbarTint" Color="#C8F9F9F9" />
+          <SolidColorBrush x:Key="AccentFill" Color="{DynamicResource SystemAccentColorDark1}" />
+          <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorDark2}" />
+          <SolidColorBrush x:Key="TextOnAccent" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ErrorText" Color="#C42B1C" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="CardBackground" Color="#0DFFFFFF" />
+          <SolidColorBrush x:Key="CardStroke" Color="#19000000" />
+          <SolidColorBrush x:Key="SubtleHover" Color="#0FFFFFFF" />
+          <SolidColorBrush x:Key="SubtlePressed" Color="#0AFFFFFF" />
+          <SolidColorBrush x:Key="Divider" Color="#18FFFFFF" />
+          <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="TextSecondary" Color="#C5FFFFFF" />
+          <SolidColorBrush x:Key="SolidWindowBackground" Color="#202020" />
+          <SolidColorBrush x:Key="ToolbarBackground" Color="#2C2C2C" />
+          <SolidColorBrush x:Key="ToolbarTint" Color="#C82C2C2C" />
+          <SolidColorBrush x:Key="AccentFill" Color="{DynamicResource SystemAccentColorLight2}" />
+          <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorLight1}" />
+          <SolidColorBrush x:Key="TextOnAccent" Color="#000000" />
+          <SolidColorBrush x:Key="ErrorText" Color="#FF99A4" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <FontFamily x:Key="SymbolFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+      <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+      <FontFamily x:Key="UiDisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <Style Selector="TextBlock.glyph">
+      <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Subtle (transparent until hovered) tool buttons, Windows 11 command-bar style -->
+    <Style Selector=":is(Button).tool">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector=":is(Button).tool /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(Button).tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector=":is(Button).tool:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtlePressed}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+    </Style>
+
+    <!-- The primary command (Done): accent-filled, like a WinUI AccentButton -->
+    <Style Selector="Button.tool.primary /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentFill}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+    </Style>
+    <Style Selector="Button.tool.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentFillHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+    </Style>
+    <Style Selector="Button.tool.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentFill}" />
+      <Setter Property="Opacity" Value="0.85" />
+    </Style>
+    <Style Selector="Button.tool.primary TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+    </Style>
+  </Application.Styles>
+</Application>

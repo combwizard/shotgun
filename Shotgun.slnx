@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Shotgun.Core/Shotgun.Core.csproj" />
+    <Project Path="src/Shotgun.Rendering/Shotgun.Rendering.csproj" />
+    <Project Path="src/Shotgun.Platform.Windows/Shotgun.Platform.Windows.csproj" />
+    <Project Path="src/Shotgun.App/Shotgun.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Shotgun.Core.Tests/Shotgun.Core.Tests.csproj" />
+    <Project Path="tests/Shotgun.Rendering.Tests/Shotgun.Rendering.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path=".editorconfig" />
+  </Folder>
+</Solution>

@@ -1,0 +1,91 @@
+using Avalonia;
+using Shotgun.App.Harness;
+using Shotgun.Core.Diagnostics;
+using Shotgun.Core.Profiles;
+using Shotgun.Platform.Windows;
+
+namespace Shotgun.App;
+
+/// <summary>What Main hands to the Avalonia application.</summary>
+internal sealed record StartupContext(AppOptions Options, ProfilePaths Profile, SingleInstance Instance);
+
+internal static class Program
+{
+    public const int ExitOk = 0;
+    public const int ExitFailure = 1;
+    public const int ExitUsage = 2;
+
+    public static StartupContext Startup { get; private set; } = null!;
+
+    public static int ExitCode { get; set; }
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        Timing.MarkMain();
+        AppOptions options;
+        try
+        {
+            options = AppOptions.Parse(args);
+        }
+        catch (FormatException ex)
+        {
+            // WinExe: no console. Nothing is written anywhere before we know which profile to use.
+            System.Diagnostics.Debug.WriteLine("Shotgun: " + ex.Message);
+            return ExitUsage;
+        }
+
+        var profile = options.ProfileDir != null
+            ? ProfilePaths.Isolated(options.ProfileDir)
+            : ProfilePaths.ForUser(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+
+        using var sink = new FileLogSink(profile.LogsDirectory, options.Role);
+        Log.SetSink(sink);
+        Log.AllowWindowTitles = options.DebugLogTitles;
+        if (options.IsAutomated) NativeCursor.DisableMovementForAutomation();
+        Log.Info($"start: process start -> Main {Timing.PreMainMs:F1} ms; args: {string.Join(' ', args)}; profile: {(profile.IsIsolated ? profile.IsolatedRoot : "user")}");
+
+        try
+        {
+            if (options.MeasureOut != null) return MeasureHarness.Run(options, profile);
+
+            var scope = SingleInstance.ScopeFor(profile.IsolatedRoot);
+            using var instance = SingleInstance.TryAcquire(scope);
+            if (instance == null)
+            {
+                bool signalled = SingleInstance.SignalRunningInstance(scope);
+                Log.Info($"another instance is running (scope {scope}); asked it to open Settings: {signalled}; exiting");
+                return ExitOk;
+            }
+
+            Startup = new StartupContext(options, profile, instance);
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+            Log.Info($"exit code {ExitCode}");
+            return ExitCode;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("FATAL", ex);
+            return ExitFailure;
+        }
+        finally
+        {
+            Log.SetSink(null);
+        }
+    }
+
+    // Also used by the XAML previewer.
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>()
+            .UseWin32()
+            .UseSkia()
+            .UseHarfBuzz()
+            .With(new Win32PlatformOptions
+            {
+                // Default composition (WinUI composition) is what enables Mica / Acrylic.
+                RenderingMode = [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
+            });
+}

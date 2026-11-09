@@ -19,3 +19,15 @@ screenshots/
 
 # Raw spike logs record window titles from the live desktop; keep them local only
 *.log
+
+# Desktop lock for GUI test runs
+.desktop.lock
+
+# Isolated test profiles
+.test-profiles/
+
+# Golden images for rendering tests are synthetic (generated test cards, never the desktop): keep them
+!tests/Shotgun.Rendering.Tests/Golden/*.png
+
+# Gate / measure output (timings and monitor layout only)
+artifacts/
