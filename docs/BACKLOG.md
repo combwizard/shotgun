@@ -126,33 +126,11 @@ default; remembering helps people who always park it on a second monitor.
 
 ## Settings window redesign
 
-The current window is a single Windows 11 card list (V1.md 1.6). Inspiration: a desktop "studio"
-style settings app with these patterns. Some are overkill for Shotgun today, but the layout should
-leave room for them as features grow.
+Now specified in `docs/SETTINGS.md`: a main window with a navigation rail, settings declared once,
+undo / redo on top of live-apply, and Shotgun's own look for the whole app.
 
-Take now:
-
-- Left navigation rail with icon and label per section (Capture, Output, Editor, General, later
-  more), and an "On this page" list of anchors for longer pages.
-- Page header: title, a short subtitle, and one or two sentences of intro.
-- Cards with a small uppercase heading and a one-line caption.
-- Rows: bold name, a plain-language description of what the setting does under it, the control on
-  the right (switch, slider with a numeric box and unit, Record/Clear for a hotkey).
-- Choice cards for small enumerations such as theme (Dark, Light, Follow Windows), each with a
-  one-line description.
-- Dark theme with a single strong accent, consistent hover, focus and selected states.
-- Full keyboard use: Alt+number for sections, every list one Tab stop.
-
-Later, if settings grow:
-
-- Simple / Full switch that hides advanced settings without changing their values, with a note
-  when a hidden setting differs from its default.
-- Undo / redo across settings.
-- An attention dot on a nav item when something there needs action (for example a share that
-  cannot be reached, or the hotkey is taken).
-
-Open question: keep live-apply (current behaviour, usual for a tray tool) or move to an explicit
-Save / Revert with an unsaved-changes prompt on close. Live-apply plus undo is the lighter option.
+Left for later there (its section 8): a Simple / Full switch that hides advanced settings, search,
+lists with sub-pages (destinations, capture actions), import and export.
 
 ## Installer and built-in updater
 

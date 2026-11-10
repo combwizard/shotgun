@@ -1,0 +1,507 @@
+# Shotgun main window and settings: specification
+
+This replaces the Settings window of `docs/V1.md` 1.6. It specifies a main window with a navigation rail whose
+screens are settings pages and other screens, a way to declare each setting once, a sturdier settings file, and
+Shotgun's own look for the whole app. `/CLAUDE.md` overrides anything here. V1.md 2.2 (pipeline seams) and
+section 3 (quality gates) still apply.
+
+It is written for growth in four directions: more destinations (uploaders, several folders), several hotkeys or
+capture modes, screens that are not settings (history, status, updates), and many more editor options. None of
+those are built here. Section 8 says what each will need, so that the first build does not block them.
+
+## 1. Principles
+
+1. **A setting is declared once.** Its name, description, default, range, validation and where it is stored are
+   in one descriptor (section 4). The row, reset to default, undo, deep link, self-test and coverage test all
+   come from that descriptor. No second table repeats any of it.
+2. **Nothing is built before the window opens.** The composition root registers factories only. Start-up time
+   and idle memory must not change (section 7).
+3. **Changes apply at once.** There is no Save button. Undo and redo cover the changes made in the window while
+   it is open.
+4. **Every writer goes through the same door.** The window, undo, reset, deep links and the harness change
+   settings through `SettingsService`, so gates (section 3.3) cannot be skipped.
+5. **No reflection in shipped code.** The app is published trimmed with the trim analyzer on and warnings as
+   errors. Descriptors use explicit lambdas. Controls are built in code, as in the rest of the app. Unit tests
+   are not trimmed and may reflect.
+6. **Core stays UI-free and names no concrete feature.** Schema types, the service, the history and the
+   migrations are in `Shotgun.Core`. Screens, controls and page definitions are in `Shotgun.App`. Pages are
+   registered in `AppHost.Compose`.
+
+## 2. The window
+
+### 2.1 Layout
+
+```
++--------------------------------------------------------------------------+
+| (icon) Shotgun  v0.1.0                          undo redo    _  []  X    |  top bar, 48
++------+----------------+--------------------------------------------------+
+| rail | ON THIS PAGE   |  Title  subtitle                                 |  page header (does not scroll)
+|  72  | Section A      |  One or two sentences of intro.                  |
+|      | Section B      | +----------------------------------------------+ |
+|      |      196       | | SECTION A  caption                           | |  card
+|      |                | | Name                              [control]  | |  row
+|      |                | | Description of what it does.                 | |
+|      |                | +----------------------------------------------+ |
++------+----------------+--------------------------------------------------+
+```
+
+- **Top bar**, 48 px: app icon, the word "Shotgun", the version in small secondary text, a spacer, Undo and Redo
+  (30 px icon buttons, tooltips "Undo (Ctrl+Z)" and "Redo (Ctrl+Y)"), then the caption buttons (46 px wide, full
+  height; Close hovers to the error fill with white text). The top bar is the drag area.
+- **Rail**, 72 px: one button per screen, a 22 px glyph over an uppercase label. The selected screen has accent
+  text, an 8% accent fill and a 2 px accent bar on the left. Order: Capture, Output, Editor, General, and Status
+  at the bottom of the rail. Tooltip: the title and its shortcut, plus the reason when it shows an attention dot.
+- **"On this page"**, 196 px, on settings pages only: one entry per section. Below a window width of 1180 px it
+  narrows to 132 px; below 900 px it is hidden.
+- **Content**: max width 940 px, page padding 28 px (20 px at the sides below 1180 px), 64 px at the bottom.
+  The page header (title 20/600, subtitle beside it, intro paragraph up to 620 px wide) sits above the scroll
+  area and does not scroll, so anchors need no offset and a focused row is never hidden under it.
+- Default size 1100 x 760, minimum 760 x 520. Opened centred on a work area by `SettingsPlacement.Fit`.
+- The window is created hidden and shown after its first frame is drawn.
+
+### 2.2 Title bar
+
+The top bar is drawn by the app: `ExtendClientAreaToDecorationsHint` with
+`WindowDecorationProperties.ElementRole` on the drag area and the caption buttons, so resize borders, snap,
+maximise and Win+Shift+Arrow stay Windows' own. Whether Avalonia 12 or Windows draws the caption buttons in this
+mode is not known; the phase that builds the shell starts with a spike. The harness checks it in-process by
+sending `WM_NCHITTEST` to our own window at chosen points (expects caption, client, maximise button).
+
+Fallback if the spike fails: keep the standard title bar, tinted with `DWMWA_CAPTION_COLOR`, and put Undo and
+Redo at the right of the page header.
+
+### 2.3 Screens
+
+```csharp
+internal interface IScreen : IDisposable
+{
+    string Id { get; }            // "capture", "status"; stable, used in deep links and state.json
+    string Title { get; }
+    string Glyph { get; }         // Segoe Fluent Icons code point
+    Control CreateView(ScreenContext context);   // called once, on the first visit
+    void OnActivated();           // the screen became visible
+    void OnDeactivated();         // another screen is shown; a heavy screen drops what it can
+    Attention Attention { get; }  // None, Warning (amber), Error (red), with a one-line reason
+    event Action? AttentionChanged;
+}
+internal sealed record ScreenRegistration(string Id, int Order, bool AtBottom, Func<IScreen> Create);
+internal sealed record ScreenContext(SettingsService Settings, SettingsHistory History, AppServices Services,
+    CancellationToken WindowClosed);
+```
+
+- `ScreenRegistry` holds `ScreenRegistration`s, added in `AppHost.Compose`. It rejects duplicate ids and counts
+  factory calls (section 7).
+- A view is built on the first visit and kept while the window is open. Each screen keeps its scroll position.
+  Closing the window disposes every screen and cancels `WindowClosed`.
+- A settings page is an `IScreen` implemented once (`SettingsPageScreen`) over a `SettingsPage` descriptor.
+- The **Status** screen is a hand-built screen: cards for the capture shortcut (registered, or why not), the
+  save folder (reachable, will be created, unreachable), the spool (pending count, last error, **Retry now**,
+  **Open spool folder**) and the app (version, capture backend, **Open logs folder**). It refreshes from the
+  existing events (`HotkeyStatusChanged`, `SpoolChanged`) and only while it is the visible screen.
+
+### 2.4 Navigation and keyboard
+
+- Alt+1 to Alt+9 open the screens in rail order, read from the physical digit keys. Handled in a window-level
+  tunnel handler; the hotkey recorder has priority while it records.
+- The rail, "On this page" and every choice-card group are `ListBox`es: one Tab stop each, arrow keys move,
+  Home and End jump. (In Avalonia 12 `ListBox` has `KeyboardNavigation.TabNavigation` `Once` by default.)
+- Ctrl+Z undoes and Ctrl+Y or Ctrl+Shift+Z redoes, wherever the focus is, except inside a text box, which keeps
+  its own undo.
+- Esc cancels a recording or an edit in progress. It does not close the window.
+- Focus is shown by a 2 px accent outline, 2 px away from the control, only for keyboard focus.
+- **"On this page"**: the highlighted entry is the last section whose top is at or above the scroll offset plus
+  90 px; at the end of the page the last entry wins. Clicking an entry scrolls its card to 20 px below the top,
+  flashes the card (accent border and ring fading over 0.9 s) and pins the highlight until the user scrolls by
+  wheel, key or pointer.
+- **Deep links**: `--open-settings [screen[#key]]` (for example `--open-settings capture#capture.hotkey`) and
+  toast actions open the screen, scroll to the row, flash its card and focus its control. An unknown screen or
+  key opens the first screen and logs a warning.
+- The last screen and the window size are remembered in `state.json` (section 3.5).
+
+### 2.5 Attention
+
+A dot on a rail button, and on the matching "On this page" entry, says something there needs action: amber for
+"needs attention", red for "broken". The dot is 8 px with a 2 px ring in the rail colour. State is never shown
+by colour alone: the tooltip and the row itself say what is wrong.
+
+First build: the capture shortcut could not be registered (Capture, red); the save folder is unreachable or
+images are waiting in the spool after a failed move (Output, amber). The Status screen shows the same states.
+
+Attention is pushed into a small hub by the services that own the state, so a later feature can show it on the
+tray while the window is closed. The hub costs nothing until something pushes.
+
+## 3. Settings model and service
+
+### 3.1 The file
+
+`%APPDATA%\Shotgun\settings.json`, System.Text.Json source generation, no polymorphic deserialization, atomic
+write, as in V1.md 1.6. The model stays one typed `AppSettings` record with a section record per feature.
+Changes to how it is loaded:
+
+- **Migrations** are ordered steps, one per version, over `System.Text.Json.Nodes` before typed deserialization
+  (`Settings/Migration/`). The v1 to v2 step moves out of `Normalize`; it stays content-based, because v1 files
+  without a `version` member exist. Before a migration rewrites the file, the original is copied to
+  `settings.json.v<old>.bak`. A current-version file takes a fast path that does not build a node tree.
+- **A file from a newer version** is loaded as far as it can be read and is never saved with a lower version
+  number: the app keeps running on what it understood, saving is turned off for the session, and a toast says
+  so.
+- **Unknown members survive** a load and save, at every level (`[JsonExtensionData]`).
+- **An unknown enum word** becomes the default with a logged issue. It no longer quarantines the whole file.
+- **`Normalize` is per section**: each section record repairs its own values and reports its issues.
+- A corrupt file is still renamed to `settings.json.bad-<timestamp>` with a toast.
+
+### 3.2 SettingsService
+
+`Shotgun.Core.Settings.SettingsService` takes over from `AppHost`: the current value, updates, the coalescing
+single-writer save loop, flush on quit.
+
+```csharp
+public enum ChangeOrigin { Load, Ui, Undo, Editor, Pipeline, DeepLink, Harness }
+public sealed record SettingsChange(AppSettings Before, AppSettings After, string What, ChangeOrigin Origin);
+public sealed record CommitResult(bool Applied, string? Error = null);
+
+public sealed class SettingsService
+{
+    public AppSettings Current { get; }
+    public event Action<SettingsChange>? Changed;      // raised on the caller's thread, after the change
+    public CommitResult Update(Func<AppSettings, AppSettings> change, string what, ChangeOrigin origin);
+    public ValueTask<CommitResult> UpdateAsync(Func<AppSettings, AppSettings> change, string what,
+        ChangeOrigin origin);                          // runs the gates first
+    public void AddGate(ISettingGate gate);
+    public Task Saved { get; }
+    public bool Flush(TimeSpan max);
+}
+```
+
+- **Reactors** subscribe to `Changed` and compare `Before` and `After`: the theme, the spool's folder timeout.
+  They replace the special cases inside today's `UpdateSettings`.
+- `AppHost` keeps one-line forwarders (`Settings`, `UpdateSettings`, `SettingsSaved`) so the harness call sites
+  stay as they are.
+
+### 3.3 Gates
+
+Some changes can fail outside the app: registering a hotkey, writing the Run key. A gate vetoes such a change
+before it is committed.
+
+```csharp
+public interface ISettingGate
+{
+    bool Applies(AppSettings before, AppSettings after);
+    ValueTask<CommitResult> TryApplyAsync(AppSettings before, AppSettings after);
+}
+```
+
+- `UpdateAsync` runs every gate that applies. If one refuses, `Current` and the file are untouched and the
+  error goes back to the caller, which shows it in the row and puts the control back.
+- A gate that awaits does not hold a stale snapshot: after the await the change function is applied again to
+  the then-current settings.
+- Gates are implemented in `Shotgun.App` (`HotkeyGate`: register first, keep the old chord on failure;
+  `StartupGate`) and added in `Compose`.
+
+### 3.4 Settings and state
+
+Some members of `AppSettings` are state the app writes, not settings the user sets: `Output.NextCounter`, the
+editor's last used colour and stroke, the cached `General.LaunchAtSignIn`. They are listed in one explicit
+table (`SettingsSchema.StateKeys`), so "reset to default", undo and the coverage test treat them correctly.
+
+### 3.5 Window state
+
+`%LOCALAPPDATA%\Shotgun\state.json` (under `--profile-dir`: `DIR\local\Shotgun\state.json`) holds the last
+screen and the window size. Same store rules as settings (source generation, atomic write, defaults when
+missing or corrupt, no toast). It is not part of undo.
+
+## 4. Declaring settings
+
+### 4.1 Types (`Shotgun.Core/Settings/Schema/`)
+
+```csharp
+public readonly record struct SettingKey(string Path);          // "output.saveFolder"; stable, used in deep links
+public sealed record Lens<T>(Func<AppSettings, T> Get, Func<AppSettings, T, AppSettings> Set);
+public enum EditorHint { Toggle, Choice, Number, Text, Custom }
+public enum Severity { Info, Warning, Error }
+public sealed record Validation(Severity Severity, string Message);
+public sealed record Choice<T>(T Value, string Label, string? Description);
+public sealed record NumberRange(decimal Min, decimal Max, decimal Step, string? Unit);
+
+public abstract record SettingDescriptor(SettingKey Key, string Name, string Description, EditorHint Hint)
+{
+    public Func<AppSettings, bool>? EnabledWhen { get; init; }  // e.g. folder rows while Save to folder is off
+    public bool RestartRequired { get; init; }
+    public bool Advanced { get; init; }                         // reserved: Simple / Full
+    public IReadOnlyList<string> Keywords { get; init; } = [];  // reserved: search
+}
+public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string Description, EditorHint Hint,
+    Lens<T> Lens, T Default) : SettingDescriptor(Key, Name, Description, Hint)
+{
+    public Func<T, Validation?>? Validate { get; init; }
+    public IReadOnlyList<Choice<T>>? Choices { get; init; }
+    public NumberRange? Range { get; init; }
+}
+
+public interface IValueSource<T>
+{
+    T Current { get; }
+    event Action? Changed;
+    ValueTask<CommitResult> CommitAsync(T value, ChangeOrigin origin);
+}
+```
+
+- A row reads and writes through an `IValueSource<T>`. The default source wraps the descriptor's lens over
+  `SettingsService`. A setting whose real value lives elsewhere supplies its own: launch at sign-in reads the
+  Run key (or the profile fake), and a later uploader token will read a secret store. The descriptor is the
+  same either way.
+- **Validation keeps the last valid value.** An invalid entry stays visible in the control with its message
+  under the row; the setting is not changed until the entry is valid.
+- A section may have a validator across its rows (two shortcuts on the same key).
+
+### 4.2 Pages (`Shotgun.App`)
+
+```csharp
+internal sealed record SettingsPage(string Id, string Title, string Subtitle, string Intro, string Glyph,
+    IReadOnlyList<SettingsSection> Sections);
+internal sealed record SettingsSection(string Id, string Heading, string? Caption,
+    IReadOnlyList<SettingRow> Rows, Func<AppSettings, IReadOnlyList<Validation>>? Validate = null);
+internal sealed record SettingRow(SettingDescriptor Descriptor,
+    Func<RowContext, Control>? CustomEditor = null,       // for EditorHint.Custom
+    Func<RowContext, IStatusProvider>? Status = null);    // feeds the row's message and the attention dots
+```
+
+- One page file per feature, next to the feature: `Capture/CaptureSettingsPage.cs`,
+  `Output/OutputSettingsPage.cs`, `Editor/EditorSettingsPage.cs`, `Shell/GeneralSettingsPage.cs`. Each has a
+  static `Build` that returns the page and is registered as a factory in `Compose`.
+- The generic renderer (`Settings/Rendering/`) builds the header, the cards, the rows and the "On this page"
+  list from a page. Editors for the four generic hints are in `Settings/Editors/`: `ToggleEditor`,
+  `ChoiceCards` and `Segments`, `SliderWithBox`, `TextEditor`.
+- Bespoke controls are reusable controls used as custom editors (`Settings/Controls/`): `HotkeyField` with
+  `KeyCaps`, `FolderField`, `PatternField`, `PaletteField`. They are not schema kinds.
+
+### 4.3 Pages of the first build
+
+| Page | Section | Rows |
+|---|---|---|
+| Capture | Shortcut | Capture shortcut (`HotkeyField`) |
+| | Annotate | Where the tools are (choice cards: In the editor window, On the screen, Off) |
+| Output | Clipboard | Copy to the clipboard (toggle) |
+| | Folder | Save to a folder (toggle); Folder (`FolderField`); File name (`PatternField`); Give up after (number, 1 to 120 s); a spool status row with **Retry now** |
+| Editor | Defaults | Colour (`PaletteField`); Stroke (segments) |
+| General | Theme | App theme (choice cards: Dark, Light, Follow Windows) |
+| | Start-up | Launch at sign-in (toggle, Run key source) |
+| | About | Version, **Open logs folder** |
+
+"Give up after" is `Output.FolderTimeoutSeconds`, which has no control today.
+
+### 4.4 Undo and redo
+
+`Shotgun.Core.Settings.SettingsHistory`, created with the window and dropped when it closes.
+
+- An entry is one setting: key, label, value before, value after, and its value source. Undo commits the
+  before value through the same source, and so through the same gates.
+- Before applying, the source's current value must still equal the entry's after value. If something else
+  changed it (the editor remembering its style, the pipeline taking a counter), the entry is dropped.
+- If a gate refuses (the old shortcut is now taken), the history does not move and the row shows the error.
+- One history operation at a time; Undo and Redo are disabled while a gate is pending.
+- Only changes made in the window are recorded. State keys (3.4) and window state (3.5) are not.
+- Coalescing: one entry per slider drag (thumb drag start to end); one entry for typing while focus stays in a
+  box; otherwise the same key within 1 s.
+- After an undo or redo the screen with that row is shown and the row's control gets the focus.
+
+## 5. Look
+
+Shotgun has its own palette and one accent colour, used by this window, the editor toolbar, toasts and the
+overlay. Dark is the default for a new profile; Light and Follow Windows are choices. A saved theme is not
+changed. No Mica, no acrylic: the toolbar and toasts become solid at 98% opacity.
+
+### 5.1 Colours
+
+Tokens live in `src/Shotgun.App/Theme/` as theme resources. The existing token names in `App.axaml` are kept
+where they exist and get these values.
+
+| Token | Use | Dark | Light |
+|---|---|---|---|
+| `Bg0` | wells: log box, key field | `#141416` | `#e6e8ec` |
+| `Bg1` | window, top bar, rail, inputs | `#1a1b1e` | `#f3f4f6` |
+| `Bg2` | page, choice cards | `#222327` | `#ffffff` |
+| `Bg3` | cards, buttons | `#2c2d32` | `#e9ebef` |
+| `Line` | card borders, dividers | white 7% | `#1b1c20` 10% |
+| `Line2` | hover borders, key caps | white 14% | `#1b1c20` 20% |
+| `TextPrimary` | | `#f0f0f0` | `#1b1c20` |
+| `TextSoft` | body a step down | `#d6d7db` | `#33353c` |
+| `TextSecondary` | descriptions, captions | `#9a9ca3` | `#555962` |
+| `TextFaint` | marks only, never text | `#7a7c83` | `#666a73` |
+| `Ink` | base of hover washes | `#ffffff` | `#1b1c20` |
+| `Accent` | see below | to be chosen | to be chosen |
+| `TextOnAccent` | | `#141416` | `#ffffff` |
+| `Info` | links, information | `#4dc8e9` | `#066785` |
+| `Success` | | `#a8df23` | `#3f6b0a` |
+| `Warning` / `WarningText` | attention | `#f0c040` / `#f6d98c` | `#7a5200` / `#6b4700` |
+| `Error` / `ErrorText` / `ErrorFill` | marks / text / fill under white text | `#e05555` / `#f08585` / `#bd3a3a` | `#c0392b` / `#b42318` / `#b42318` |
+| `SwitchTrackOff` / `SwitchKnobOff` | | `#3a3b41` / `#b9bac0` | `#868a93` / `#ffffff` |
+| `Overlay` | toolbar, toast, popups | `#141316` 98% | `#ffffff` 98% |
+
+- **Accent.** One colour per theme. Every accent state derives from it: 3% `Ink` wash for hover on rail and
+  list items; 6% accent fill and 40% accent border for a hovered choice card; 8% fill for a selected rail or
+  list item; 10% fill and 60% border for a selected choice card; 18% as the 3 px focus ring of inputs. Pressed
+  is a 1 px shift down, not a colour.
+- The accent is chosen from samples: a theme self-test renders a sample sheet (a settings card, the toolbar
+  and a selection frame, dark and light) for each candidate. Candidates: orange `#f86b33` / `#a8360f`, plus
+  two or three others.
+- The Fluent theme stays the base and is re-coloured through `FluentTheme.Palettes` (one
+  `ColorPaletteResources` per variant, with `Accent` set) and the `SystemAccentColor*` resources, so switches,
+  sliders and built-in focus visuals use the Shotgun accent and not the Windows one.
+- `AppHost.Accent` becomes the Shotgun accent. The overlay frame and the `"accent"` annotation colour follow it.
+- Text is at least 4.5:1 against its background. `TextFaint` is for marks only.
+- In Windows high contrast (`PlatformSettings` `ContrastPreference`) the custom palette is not forced.
+
+### 5.2 Type
+
+Segoe UI Variable (fallback Segoe UI), 13 px, line height 1.45. Numbers and key caps in Cascadia Mono
+(fallback Consolas). Icons from Segoe Fluent Icons.
+
+| Use | Size / weight | Notes |
+|---|---|---|
+| Page title | 20 / 600 | |
+| Page subtitle | 13 / 400 | secondary, beside the title on its baseline, 12 px gap |
+| Page intro | 13 / 400 | secondary, up to 620 px wide |
+| Card heading | 11 / 700 | uppercase, letter spacing 0.14 em |
+| Card caption | 12 / 400 | secondary; beside the heading when short, on its own line when it would wrap |
+| Row name | 13 / 500 | |
+| Row description | 12 / 400 | secondary, line height 1.4 |
+| Hint under a card or row | 12 / 400 italic | secondary; warning and error variants use their text colours |
+| Rail label | 11 / 600 | uppercase, letter spacing 0.05 em |
+| "On this page" label | 11 / 700 | uppercase, 0.14 em, secondary |
+| "On this page" entry | 13 / 400 | 600 and accent when selected; 12 below 1180 px |
+| Choice card | 13 / 600 title, 11.5 / 400 description | |
+| Control text | 13 / 500 | 600 on the accent button; 12 mono in number boxes |
+| Status value | 18 / 600 | |
+
+### 5.3 Geometry
+
+- Radii: 8 for cards and choice cards, 6 for buttons and inputs, 5 for icon buttons and key caps, 99 for pills.
+- Borders: 1 px `Line`. Selected bars (rail, "On this page") are 2 px accent. Key caps have a 2 px bottom border.
+- Card: `Bg3`, 1 px `Line`, radius 8, padding 18, 16 px below it.
+- Row: two columns, the text column and a control column 230 to 300 px wide, 20 px apart, centred vertically,
+  12 px padding above and below, 1 px `Line` above every row except the first in its card. Every page uses this
+  one row style.
+- A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input.
+- Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), switch 40 x 22 with a
+  16 px knob, slider 4 px track with a 16 px thumb, number box 72 px wide and right-aligned.
+- Scroll bars: 10 px, thumb accent at 35%, full accent on hover.
+- Motion: hovers 0.12 s; a screen fades in over 0.18 s rising 4 px. When Windows has animations turned off
+  (`SPI_GETCLIENTAREAANIMATION`, re-read on a settings change) looping and decorative animation is off and
+  everything rests in its settled look.
+
+### 5.4 Where styles live
+
+Only tokens and the few shared styles (focus ring, accent button, key cap) are application resources. Styles
+used only by this window are in a `Styles` object the window loads, so the overlay, editor and toast, and
+their warm-up, do not match against them.
+
+## 6. Controls
+
+- **Switch row.** The switch is right-aligned. If the change is refused, the switch goes back and the reason
+  shows under the row.
+- **Slider with number box and unit.** The slider applies while it moves. The box commits on Enter or when it
+  loses focus: empty or non-numeric restores the current value; a value is snapped to the step and clamped,
+  and a clamped value shows "Kept within 1 to 120" under the box for 2 s. The value is in mono; the unit is in
+  small secondary text after the box.
+- **Reset to default.** An icon button at the end of a row, tooltip "Reset to default (10)". It is present only
+  when the value differs from the default, and hidden without changing the layout otherwise.
+- **Choice cards** for small enumerations: a grid of cards with a title and a one-line description. One Tab
+  stop; arrows move and select.
+- **Hotkey field.** A field with key caps, then **Record** and **Clear** (reset to the default chord). Click,
+  Enter or Space starts recording: accent border and ring, "Press a key combination", held modifiers shown
+  live, the button reads "Listening...". Esc or a click elsewhere cancels. Refusals and conflicts are shown
+  under the row. While recording, the global hotkey is released, as today (`SuspendHotkey`). The logic is the
+  existing `HotkeyRecorder` and `KeyMap`.
+- **Folder field.** Text box, **Browse**, open-folder button, and the reachability line under it. The check
+  runs off the UI thread (`CheckFolderAsync`); the picker start folder uses `SafePickerStartAsync`.
+- **Pattern field.** Text box with the live preview, the note, and the token chips, as today.
+- **Buttons.** Neutral (`Bg3`, `Line` border; hover: accent text and 50% accent border), accent (accent fill,
+  `TextOnAccent`), and outline-danger. A busy button shows a small spinner and changed text.
+- **Toasts** from this window use the existing `ToastHost`.
+
+## 7. Start-up, memory and budgets
+
+- `Compose` registers `Func<IScreen>` and page factories and nothing else. No page builds its rows, no screen
+  is created and no settings-only style is loaded before the window opens. No static initializer touches
+  Avalonia.
+- `ScreenRegistry` counts factory calls. The idle measurement (`IdleMeasure`) fails when the count is not 0.
+- Attention sources and status providers subscribe only while the window is open.
+- New measurement `--measure-settings`, run by `MeasureHarness` after the self-test runs, with these keys:
+  `settings_open_ms` (from the call to the first frame presented), `settings_reopen_ms`,
+  `settings_screen_switch_ms_max` (slowest first visit to a screen), `settings_retained_private_ws_mb` and
+  `settings_retained_private_bytes_mb` (memory 5 s after closing, minus memory before opening, in the same
+  process). Budgets go into `docs/budgets.json` at about 1.3 times the first baseline; `tools/gate.ps1` maps
+  keys by name and needs no change.
+- Every existing budget must hold.
+
+## 8. Room for growth (not built now)
+
+- **Lists** (destinations, capture actions). Items have stable ids. An item's feature-specific options are a
+  JSON object parsed by that feature's own `JsonTypeInfo<T>`, never by polymorphic deserialization. Records
+  that hold collections lose value equality, which `SettingsService` relies on: add a `ValueList<T>` with
+  structural equality and compare option objects with `JsonElement.DeepEquals`. Lenses address an item by id
+  (`Lens<T>.Then`), and a list section opens an item as a sub-page with a way back.
+- **Capture actions** stay flat: a hotkey, a source, the annotate mode and destination ids. V1.md 2.2's "no
+  user-configurable task chains" stands. Hotkey registration becomes a reconcile from the wanted set to the
+  registered set, with conflicts between our own chords checked before any registration, still inside a gate.
+- **Secrets** (uploader tokens) are never written to `settings.json`. A secret row uses an `IValueSource`
+  over a DPAPI-protected store.
+- **Per-tool editor options.** Tools in `Shotgun.Tools` reference Core only, so they contribute descriptors as
+  data and the Editor page lists them.
+- **Other screens** (history, updates). They use `OnDeactivated` and `WindowClosed` to drop bitmaps and cancel
+  work, and push attention to the hub so the tray can show it.
+- **Simple / Full.** `Advanced` marks a descriptor. When built: a switch in the top bar, and a note on a page
+  when a hidden setting differs from its default.
+- **Search.** `Keywords`, names and descriptions are the index.
+- **Import and export, reset all.** Both go through `SettingsService`, and so through the gates.
+
+## 9. Tests
+
+All GUI runs follow `/CLAUDE.md`: in-process flags only, `--profile-dir` in a temp directory, `--exit-after`,
+the desktop lock.
+
+**Unit tests**
+
+- Migrations: fixtures per step; a v1 file with and without `version`; backup written; a newer-version file is
+  not downgraded and turns saving off.
+- Store: unknown members survive a load and save; an unknown enum word loads as the default with an issue
+  (this replaces the test that expects quarantine); per-section normalization.
+- Service: a gate veto leaves `Current` and the file untouched; a gate that awaits re-applies the change on
+  current settings; reactors get before and after; a burst of updates writes the last state once; flush.
+- History: coalescing and stale entries with a fake clock; a refused undo leaves the history where it was.
+- Schema: unique keys; lens laws for every descriptor (get after set returns the value; set of the current
+  value changes nothing); each default equals the value in `new AppSettings()`.
+- **Coverage**: reflect over the leaves of `AppSettings`; each has a descriptor or is in `StateKeys`.
+- Alt+digit routing; "On this page" selection for given offsets.
+
+**Self-tests**
+
+- `--selftest-settings` is rewritten to walk the schema: for every generic row, set each value through the
+  row's control, check the live value and the saved file, undo, redo. It keeps every scenario of the current
+  self-test (recording, modifiers, refusals, conflict, cancel, folder check, picker result, pattern and chips,
+  retry, colour, stroke, launch at sign-in through the profile fake with the real Run key unchanged) and adds:
+  undo through a gate, a deep link to a row, anchors, one Tab stop per list, the title-bar hit test, screen
+  factories counted as 0 before the window opens. It becomes a quality gate in V1.md section 3.
+- `--selftest-theme`: Fluent resources (`ToggleSwitchFillOn`, `SliderTrackValueFill`,
+  `SystemControlFocusVisualPrimaryBrush`) resolve to the Shotgun accent in both variants; the toolbar and
+  toast use the tokens; sample sheets are written to `--shots-dir` (synthetic content, kept local).
+- `--selftest-dpi` case 7 keeps its frame and snap checks on the new window and drops the Mica check.
+
+**By hand**: tray click, recording a physical shortcut, IME in the text fields, the folder picker, snap layouts
+on the maximise button.
+
+## 10. Build order
+
+Each phase leaves the app shippable with every gate passing.
+
+1. **Model and service.** Sections 3 and 4.1, `SettingsHistory`, no visible change. The current window keeps
+   working through an adapter over the new services.
+2. **Look.** Section 5 for the toolbar, toasts and overlay; `--selftest-theme` and the accent sample sheets.
+   The current Settings window is left as it is.
+3. **Shell.** Sections 2, 4.2, 4.4 and 6 for the generic editors; the General and Editor pages; the Status
+   screen. Opened only by `--open-settings-next`; the tray still opens the current window.
+4. **Capture and Output pages.** The bespoke controls and the gates for the hotkey and the Run key.
+5. **Switch over.** Every way of opening Settings opens the new window; the old window, `ISettingsHost` and
+   the old harness are deleted; budgets added; V1.md 1.6, the README and `docs/FRICTION.md` updated.
+6. **Review** by a fresh pair of eyes, then fixes.
