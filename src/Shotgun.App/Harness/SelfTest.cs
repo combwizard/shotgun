@@ -99,6 +99,8 @@ internal static class SelfTest
         r["monitors"] = session.Monitors.Count;
         r["snap_windows"] = session.Windows.Count;
         r["capture_backend"] = session.Frame.Backend;
+        r["capture_ms"] = session.Frame.DurationMs;
+        r["capture_outputs"] = session.Frame.Outputs.Select(o => $"{o.Method}{(o.Method != o.Planned ? $" (planned {o.Planned}: {o.FallbackReason})" : "")} {o.Ms:F1} ms{(o.Hdr ? " HDR" : "")}").ToList();
         var primary = MonitorLayout.Primary(session.Monitors);
 
         // ---- the frozen frame holds the desktop, not our (cloaked, black) overlay windows: real content has many colours

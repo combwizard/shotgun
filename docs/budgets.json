@@ -1,6 +1,6 @@
 {
   "description": "Performance budgets enforced by tools/gate.ps1. Medians over 5 runs of --measure on the self-contained publish, under the desktop lock. Baseline: Avalonia spike (overlay 84 ms, editor 35 ms, tray 274 ms, idle 40.5 MB WS / 112.7 MB private).",
-  "hotkey_to_overlay_ms_median_max": 95,
+  "hotkey_to_overlay_ms_median_max": 100,
   "confirm_to_editor_ms_median_max": 50,
   "cold_start_to_tray_ms_median_max": 350,
   "idle_private_working_set_mb_max": 60,

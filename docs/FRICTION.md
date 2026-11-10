@@ -157,3 +157,49 @@ checked against the shipped XML docs first (`Classes.Set`, `NativeMenuItem.IsVis
   a person looking at the screen.
 - **Fallbacks to raw Win32 for UI:** one new, on our own window only: `WS_EX_NOACTIVATE` on the toast (as on the
   toolbar), so even a click on it leaves focus where it was. The clipboard thread's message-only window is not UI.
+
+
+## Phase 4: capture backends, DXGI Desktop Duplication and HDR (2026-11-10)
+
+Stack unchanged (.NET SDK 10.0.401, Avalonia 12.1.6, CsWin32 0.3.369). Method: every DXGI / D3D11 vtable slot and IID
+read from the Windows SDK headers (dxgi.h, dxgi1_2.h, dxgi1_5.h, dxgi1_6.h, d3d11.h, d3d11_4.h) and checked by a script
+that numbers the C vtable structs; behaviour first probed in two throw-away console programs outside the repo (pixels
+kept in memory only, runs under the desktop lock), then in `--selftest-capture` and interleaved `--measure
+--compare-backends` A/Bs. No output was in HDR during this phase and tests never switch it on, so HDR is covered by
+unit tests on synthetic float16 frames only.
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P4-1 | MISSING-DOCS (avoided) | 0 | CsWin32 generates COM interfaces as `[ComImport]` types, which need built-in COM marshalling; the trimmed self-contained publish turns that off, so `IDXGIOutputDuplication` and friends would have compiled and then failed at runtime in the shipped exe only. Its README does not say so. The ~20 COM calls are hand-written vtable calls (`Capture/DxgiInterop.cs`, slot indices from the SDK headers, each commented); structs, enums and HRESULTs still come from CsWin32. | 0 |
+| P4-2 | MY-MISTAKE | 9 | `[LibraryImport] D3D11CreateDevice` with CsWin32's `D3D_DRIVER_TYPE` / `D3D_FEATURE_LEVEL` / `D3D11_CREATE_DEVICE_FLAG`: SYSLIB1051 and CS0246 in the generated stub, because one source generator never sees another's output. The declaration uses `int` / `uint` and the call casts. | 1 |
+| P4-3 | MY-MISTAKE | 6 | CS0051 / CS0053 (a public method taking CsWin32's internal `LUID`, a public property exposing the internal duplicator: now a public `DxgiOutputState` record), CA1822, CS0306 (`void*` cannot be a tuple element: `nint`), CS1764 in a test (a `fixed` pointer inside a lambda), and a hue test comparing floats with xUnit's "decimal places" (it rounds both sides, so 0.960350037 vs 0.960349977 failed: absolute tolerance now). | 4 |
+| P4-4 | MY-MISTAKE (tooling) | — | A bash heredoc holding a Python edit script with triple quotes failed to parse again (P2-2, P3-6 knew); edit scripts are files again. Python's text mode also rewrote line endings, so every edited file was re-normalized to its previous ending. | — |
+
+### Runtime and design (found by probes, `--selftest-capture` or measurement)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P4-5 | MISSING-DOCS | **The first frame of a new duplication is empty.** `AcquireNextFrame` returns at once with `LastPresentTime` 0 and a black surface (every pixel differed from GDI). Creating the duplication makes DWM present that output again, so a frame with an image follows after 1-14 more empty frames, 2-10 ms later (about one refresh). Forcing a present with a 1x1 fully transparent layered window of our own on each output (moved by a pixel from its own message-loop thread) made no difference, so it is not used. The duplicator skips empty frames for up to 100 ms (`SHOTGUN_DXGI_FIRST_FRAME_MS`), then that output falls back to GDI for the capture. A kept duplication instead reports "no present" when nothing changed, and its staging texture still holds the current image (checked by `--selftest-capture`). | 2 probes |
+| P4-6 | — | D3D11 device cost: in a console probe the first device took 110-195 ms and 52 MB of private bytes (driver load), each further one 16 ms and 15 MB; in the app, where ANGLE already loaded the driver, 17-19 ms. Outputs therefore share one device per adapter (`DxgiDevicePool`): context calls go through a lock and the device is multithread-protected, because DXGI uses it from `AcquireNextFrame` on every output's thread. Copy and Map hold the lock; the conversion into the frame runs in parallel. | 1 |
+| P4-7 | — | **Keep policy, measured.** A kept device (interleaved A/B, 6 fresh processes each, first capture): hotkey to overlay 68.2 ms vs GDI 84.4 ms, capture 45.6 vs 56.9 ms, but idle private bytes / working set 190 / 100 MB vs 126 / 48 MB and 168 MB working set after a capture (budgets 150 / 60 / 130). A kept duplication would also skip the one-refresh wait of P4-5 (acquire 0.4 ms instead of 7-10 ms) but adds a staging texture per output (tens of MB) and keeps DWM updating a duplication all day for a tray app that captures a few times an hour. Default: keep nothing (`SHOTGUN_DXGI_KEEP` for comparisons). | 12 runs |
+| P4-8 | MY-MISTAKE | The first keep-nothing A/B (6 each) had DXGI slower than GDI (hotkey to overlay 95.7 vs 82.7 ms), but the per-run breakdown showed its frame reaching the UI thread ~25 ms after the backend's own time: releasing the device after each capture ran in the capture call's `finally`, on the hotkey path. It now runs on a pool thread under the capture lock. | 12 runs |
+| P4-9 | — | **Backend decision for SDR outputs**, keep-nothing DXGI vs GDI after that fix (interleaved A/B, 6 fresh processes each, first capture): hotkey to overlay 76.6 (69.8-97.5) vs 82.3 (76.3-91.5) ms, capture 50.9 vs 54.8 ms (DXGI includes 17-19 ms of device creation), confirm to editor 33.3 vs 28.4 ms, idle 123 / 49 vs 125 / 48 MB, but the working set after a capture is 135.3 MB (130.9-147.6) vs 116.9 MB, over the 130 MB budget: the driver keeps memory after the device is released. With a kept device it was faster still but broke the idle budgets (P4-7). Both are pixel-identical (P4-10). Rule (V1.md 2.4): DXGI for SDR outputs only if it is at least as fast without a kept device and within every memory budget, so `auto` uses GDI for SDR outputs and DXGI for HDR outputs. | 12 runs |
+| P4-10 | — | Pixel identity, `--selftest-capture`: the editor shows a synthetic pattern 1:1 on each monitor in turn, GDI and DXGI capture the whole desktop interleaved, 3 pairs per monitor: **0 differing pixels in 3,047,088 compared** (DWM border ring excluded), both also equal to the pattern, a rotated output included. Whole-monitor comparisons of the live desktop around it differ wherever its content changed between the two captures; in the console probe one monitor also showed a stable 254 px with a difference of 1 level outside our window, not explained. | 2 runs |
+| P4-11 | — | Tone mapping (Core, `HdrToneMapper`): SDR pixels take a table lookup per channel indexed by the float16 bit pattern (for positive halves bit order is numeric order, so one compare per channel decides the fast path); highlights decode, gamut-map and scale. 3840x2160 synthetic frames on 24 logical CPUs: SDR-only 3.9 ms (27.9 single-threaded), 30 % highlights 9.4 ms (52.6 single-threaded); SDR passthrough within ±1 on every pixel. The knee is 0.985 of SDR white: that keeps every SDR value within 0.84 code values before rounding, and leaves highlights the top code values only, since an sRGB image has no headroom. | — |
+| P4-12 | — | HDR state and the SDR white level come from a cached query (0.47 ms: DXGI factory, adapters, outputs, `GetDesc1`; the DisplayConfig white levels take 0.01 ms). The cache is dropped on `WM_DISPLAYCHANGE` (a hidden top-level window of our own: the hotkey window is message-only and gets no broadcasts), on a layout change and on a lost duplication; the white level of an HDR output is re-read per capture, since its slider sends no display change. 12 DXGI captures in a row made no extra query. | — |
+| P4-13 | — | First-capture outliers (phase 3 saw 82-102 ms and one 237 ms): none in the 18 GDI first captures of the three A/Bs (76.2-91.5 ms). The breakdown per run: trigger to capture start 0.25 ms, the backend 52-62 ms, of which the slowest BitBlt tile takes 41-56 ms (which tile is slowest varies from run to run: DWM's read-back, not our code), UI thread during the capture 6 ms, then 15-20 ms to render and 5-8 ms to uncloak and compose. The spread follows the slowest tile; the large outliers came while other work was using the desktop and were not reproduced. DXGI would not remove them within the memory budgets (P4-7, P4-8). | 12 runs |
+| P4-14 | — | Access lost, simulated by releasing our own duplication (never by changing a display setting): the capture falls back to GDI for that output with the right pixels, the reason is logged, the description cache is dropped, and the next capture creates a new duplication, with both keep policies. Real causes (UAC's secure desktop, a fullscreen exclusive game, a mode change) take the same path but were not triggered by any test. | 1 run |
+
+### Totals (phase 4)
+
+- **Compile-error rounds:** 6 (Platform x4: generator types in LibraryImport, accessibility, CA1822, `void*` tuple; App x1:
+  harness API; tests x1). No warning reached a published build.
+- **Stale-knowledge count:** 0.
+- **Missing-docs count:** 2 (CsWin32 COM interfaces and trimming; the empty first frame of a new duplication).
+- **My-mistake count:** 4 (P4-2, -3, -4, -8).
+- **Runtime fix rounds:** 2 (P4-5 empty first frame, P4-8 device release on the hotkey path), both found by a probe or a
+  measurement breakdown, never by a person looking at the screen.
+- **Fallbacks to raw Win32 for UI:** none. New Win32: DXGI / D3D11 (vtable calls), DisplayConfig, and one hidden window
+  of our own for `WM_DISPLAYCHANGE`.

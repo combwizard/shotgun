@@ -1,4 +1,5 @@
 using System.Globalization;
+using Shotgun.Core.Capture;
 
 namespace Shotgun.App;
 
@@ -33,6 +34,9 @@ internal sealed class AppOptions
     /// <summary>--selftest-settings: opens Settings and drives every control through its own handlers.</summary>
     public bool SelfTestSettings { get; private set; }
 
+    /// <summary>--selftest-capture: GDI vs DXGI on the same static content (our own window), per-output timing, access-lost recovery, HDR state.</summary>
+    public bool SelfTestCapture { get; private set; }
+
     /// <summary>--selftest-spool-recovery: child of --selftest-output; checks that the spool it was given is delivered at startup.</summary>
     public bool SelfTestSpoolRecovery { get; private set; }
 
@@ -66,8 +70,14 @@ internal sealed class AppOptions
     /// <summary>--on-monitor DISPLAYn|index: monitor for --open-settings.</summary>
     public string? OnMonitor { get; private set; }
 
-    /// <summary>--capture-backend gdi|auto (dxgi arrives with HDR support).</summary>
-    public string CaptureBackend { get; private set; } = "auto";
+    /// <summary>--capture-backend gdi|dxgi|auto (V1.md 2.4); auto is the default.</summary>
+    public CaptureBackendRequest CaptureBackend { get; private set; } = CaptureBackendRequest.Auto;
+
+    /// <summary>--capture-backend was given explicitly (--measure then passes it on to its children).</summary>
+    public bool CaptureBackendGiven { get; private set; }
+
+    /// <summary>--compare-backends a,b (with --measure): interleaved A/B, the selftest children alternate between these backends.</summary>
+    public IReadOnlyList<CaptureBackendRequest>? CompareBackends { get; private set; }
 
     /// <summary>--debug-log-titles: allow window titles in the log (off by default).</summary>
     public bool DebugLogTitles { get; private set; }
@@ -85,7 +95,7 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery || SelfTestCapture
         || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
@@ -96,6 +106,7 @@ internal sealed class AppOptions
         SelfTestWysiwyg ? "wysiwyg-test" :
         SelfTestOutput ? "output-test" :
         SelfTestSettings ? "settings-test" :
+        SelfTestCapture ? "capture-test" :
         SelfTestSpoolRecovery ? "spool-recovery" :
         BenchEditorOut != null ? "bench-editor" : "app";
 
@@ -118,6 +129,7 @@ internal sealed class AppOptions
                 case "--selftest-wysiwyg": o.SelfTestWysiwyg = true; break;
                 case "--selftest-output": o.SelfTestOutput = true; break;
                 case "--selftest-settings": o.SelfTestSettings = true; break;
+                case "--selftest-capture": o.SelfTestCapture = true; break;
                 case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
                 case "--real-unc": o.RealUnc = true; break;
                 case "--fake-target":
@@ -146,13 +158,12 @@ internal sealed class AppOptions
                 case "--open-settings": o.OpenSettings = true; break;
                 case "--on-monitor": o.OnMonitor = Next(); break;
                 case "--capture-backend":
-                    o.CaptureBackend = Next().ToUpperInvariant() switch
-                    {
-                        "GDI" => "gdi",
-                        "AUTO" => "auto",
-                        "DXGI" => throw new FormatException("--capture-backend dxgi is not implemented yet (HDR phase); use gdi or auto"),
-                        var v => throw new FormatException($"--capture-backend expects gdi|auto, got '{v}'"),
-                    };
+                    o.CaptureBackend = CaptureBackendSelection.Parse(Next());
+                    o.CaptureBackendGiven = true;
+                    break;
+                case "--compare-backends":
+                    o.CompareBackends = Next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(CaptureBackendSelection.Parse).ToList();
+                    if (o.CompareBackends.Count < 2) throw new FormatException("--compare-backends needs at least two backends, e.g. gdi,dxgi");
                     break;
                 case "--debug-log-titles": o.DebugLogTitles = true; break;
                 case "--shots-dir": o.ShotsDir = Next(); break;

@@ -74,3 +74,39 @@ BITMAPV5HEADER
 GetProcessMemoryInfo
 PROCESS_MEMORY_COUNTERS_EX2
 GetCurrentProcess
+// DXGI Desktop Duplication and HDR detection (V1.md 2.4). Only plain structs, enums and HRESULTs come from CsWin32:
+// its COM interfaces need built-in COM marshalling, which trimming turns off, so the few COM calls are vtable calls
+// in Capture/DxgiInterop.cs and the two exports are declared there.
+DXGI_OUTPUT_DESC1
+DXGI_OUTDUPL_DESC
+DXGI_OUTDUPL_FRAME_INFO
+DXGI_ADAPTER_DESC1
+D3D11_TEXTURE2D_DESC
+D3D11_MAPPED_SUBRESOURCE
+D3D11_MAP
+D3D11_CPU_ACCESS_FLAG
+D3D11_USAGE
+D3D11_CREATE_DEVICE_FLAG
+D3D_DRIVER_TYPE
+D3D_FEATURE_LEVEL
+DXGI_FORMAT
+DXGI_COLOR_SPACE_TYPE
+DXGI_MODE_ROTATION
+DXGI_ERROR_ACCESS_LOST
+DXGI_ERROR_WAIT_TIMEOUT
+DXGI_ERROR_NOT_FOUND
+DXGI_ERROR_UNSUPPORTED
+DXGI_ERROR_INVALID_CALL
+DXGI_ERROR_SESSION_DISCONNECTED
+DXGI_ERROR_DEVICE_REMOVED
+DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+E_ACCESSDENIED
+// SDR white level of an HDR output (DisplayConfig)
+GetDisplayConfigBufferSizes
+QueryDisplayConfig
+DisplayConfigGetDeviceInfo
+DISPLAYCONFIG_SOURCE_DEVICE_NAME
+DISPLAYCONFIG_SDR_WHITE_LEVEL
+DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
+// Display change watcher (a hidden top-level window: message-only windows get no broadcasts)
+WM_DISPLAYCHANGE

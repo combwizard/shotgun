@@ -27,8 +27,14 @@ public sealed class CapturedFrame : IDisposable
     /// <summary>Monitor layout at capture time.</summary>
     public IReadOnlyList<MonitorInfo> Monitors { get; }
 
-    /// <summary>Capture backend that produced the frame ("gdi", later "dxgi").</summary>
+    /// <summary>Capture backend that produced the frame: "gdi", "dxgi", "mixed" (some outputs each way) or "synthetic".</summary>
     public string Backend { get; }
+
+    /// <summary>How each output was read (method, time, fallback reason); empty for backends that do not report it.</summary>
+    public IReadOnlyList<OutputCaptureReport> Outputs { get; init; } = [];
+
+    /// <summary>Wall time of the backend's capture call (all outputs), in ms.</summary>
+    public double DurationMs { get; init; }
 
     /// <summary>Virtual-screen rectangle to buffer coordinates.</summary>
     public PxRect ToLocal(PxRect virtualRect) => virtualRect.Offset(-Bounds.X, -Bounds.Y);
@@ -42,3 +48,13 @@ public sealed class CapturedFrame : IDisposable
 
     public void Dispose() => Pixels.Dispose();
 }
+
+/// <summary>How one output of a frame was captured.</summary>
+/// <param name="DeviceName">GDI device name of the output.</param>
+/// <param name="Method">What actually produced its pixels (after any fallback).</param>
+/// <param name="Planned">What the backend selection chose for it.</param>
+/// <param name="Ms">Wall time of this output's capture on its thread.</param>
+/// <param name="Hdr">The output was in HDR and its pixels were tone-mapped.</param>
+/// <param name="FallbackReason">Why the planned method was not used (null when it was).</param>
+/// <param name="Detail">Short timing breakdown for logs and the harness.</param>
+public sealed record OutputCaptureReport(string DeviceName, CaptureMethod Method, CaptureMethod Planned, double Ms, bool Hdr, string? FallbackReason, string Detail);

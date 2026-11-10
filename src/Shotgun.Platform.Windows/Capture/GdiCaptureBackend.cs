@@ -11,10 +11,10 @@ using Windows.Win32.Graphics.Gdi;
 
 namespace Shotgun.Platform.Windows.Capture;
 
-/// <summary>A way of reading the screen into a frozen frame (V1.md 2.4). v1 phase 1: GDI only.</summary>
+/// <summary>A way of reading the screen into a frozen frame (V1.md 2.4): GDI, DXGI Desktop Duplication, or both per output.</summary>
 public interface ICaptureBackend
 {
-    /// <summary>"gdi" (later "dxgi"); also the value of <c>--capture-backend</c>.</summary>
+    /// <summary>"gdi", "dxgi" or "auto": the value of <c>--capture-backend</c> (or "synthetic").</summary>
     string Name { get; }
 
     /// <summary>Captures the whole virtual desktop described by <paramref name="monitors"/>. Thread-safe; blocking.</summary>
@@ -46,16 +46,16 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
     };
 
     /// <summary>Bands per monitor larger than <see cref="BandThresholdPixels"/> (SHOTGUN_CAPTURE_BANDS overrides, for comparisons).</summary>
-    private static readonly int s_bands = int.TryParse(Environment.GetEnvironmentVariable("SHOTGUN_CAPTURE_BANDS"), out var b) && b is >= 1 and <= 8 ? b : 2;
+    internal static readonly int s_bands = int.TryParse(Environment.GetEnvironmentVariable("SHOTGUN_CAPTURE_BANDS"), out var b) && b is >= 1 and <= 8 ? b : 2;
 
     // Measured on the 4-monitor dev machine (FRICTION P1-25): splitting only the 3440x1440 primary (5 threads) beat
     // whole monitors (4 threads) and splitting every monitor (8 threads); 3 bands each (12 threads) was much worse.
-    private const long BandThresholdPixels = 4_000_000;
+    internal const long BandThresholdPixels = 4_000_000;
 
     public string Name => "gdi";
 
     /// <summary>A monitor as capture tiles: whole, or in horizontal bands when it is larger than the threshold.</summary>
-    private static IReadOnlyList<PxRect> SplitIntoBands(PxRect r, int bands) =>
+    internal static IReadOnlyList<PxRect> SplitIntoBands(PxRect r, int bands) =>
         bands <= 1 || r.Area < BandThresholdPixels ? [r] : r.SplitIntoRows(bands);
 
     public CapturedFrame CaptureVirtualScreen(IReadOnlyList<MonitorInfo> monitors, Action<PxRect, PixelBuffer>? tileReady = null)
@@ -131,7 +131,14 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
         double total = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         Log.Info($"capture gdi: {bounds} in {total:F2} ms ({(s_mode == "parallel" ? $"{tiles.Length} threads" : s_mode)}; per tile BitBlt+alpha ms: " +
                  string.Join(", ", tiles.Select((t, i) => $"{t.Rect.Size} {bltMs[i]:F1}+{alphaMs[i]:F1}")) + ")");
-        return new CapturedFrame(frame.Pixels, bounds, monitors, Name);
+        var reports = monitors.Select(m =>
+        {
+            var parts = tiles.Select((t, i) => (t, i)).Where(x => x.t.Area == m.Bounds).ToList();
+            double ms = parts.Count == 0 ? 0 : parts.Max(x => bltMs[x.i] + alphaMs[x.i]);
+            return new OutputCaptureReport(m.DeviceName, CaptureMethod.Gdi, CaptureMethod.Gdi, ms, false, null,
+                $"BitBlt {string.Join(" + ", parts.Select(x => $"{bltMs[x.i]:F1}"))} ms over {parts.Count} band(s), alpha {parts.Sum(x => alphaMs[x.i]):F1} ms");
+        }).ToList();
+        return new CapturedFrame(frame.Pixels, bounds, monitors, Name) { Outputs = reports, DurationMs = total };
     }
 
     public void Warmup(MonitorInfo monitor)
@@ -153,7 +160,7 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
     }
 
     /// <summary>A pagefile-backed section mapped once for the frame; GDI DIB sections are created over the same section.</summary>
-    private sealed class SharedFrame
+    internal sealed class SharedFrame
     {
         private SharedFrame(MemoryMappedFile file, PixelBuffer pixels)
         {
@@ -197,7 +204,7 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
     }
 
     /// <summary>BitBlt of one monitor into its place in the shared frame (no copy). Returns the BitBlt ms.</summary>
-    private static double BlitIntoSection(SharedFrame frame, PxRect screenRect, PxPoint at)
+    internal static double BlitIntoSection(SharedFrame frame, PxRect screenRect, PxPoint at)
     {
         var size = frame.Pixels.Size;
         var sectionHandle = frame.File.SafeMemoryMappedFileHandle;
@@ -245,7 +252,7 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
     }
 
     /// <summary>GDI leaves alpha 0 in 32-bpp DIBs; set it to 255 in place for one tile (8 pixels per op with AVX2).</summary>
-    private static void ForceOpaque(PixelBuffer frame, PxRect local)
+    internal static void ForceOpaque(PixelBuffer frame, PxRect local)
     {
         var basePtr = (byte*)frame.Address;
         for (int y = local.Y; y < local.Bottom; y++)

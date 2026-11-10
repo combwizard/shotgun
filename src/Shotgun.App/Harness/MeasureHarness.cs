@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Shotgun.Core.Capture;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Profiles;
 using Shotgun.Platform.Windows;
@@ -12,6 +13,9 @@ namespace Shotgun.App.Harness;
 /// --measure FILE: runs --selftest N times, each in a fresh process with its own isolated profile (so cold start is
 /// real and nothing leaks between runs), then one idle process, and writes the statistics tools/gate.ps1 checks
 /// against docs/budgets.json. Does not start Avalonia itself. Only ever waits on / kills processes it started.
+/// With <c>--compare-backends a,b</c> it is an interleaved A/B instead: each round runs one selftest child per backend
+/// (order alternating a,b then b,a, so drift on a live desktop hits both alike), then one idle child per backend, and
+/// writes statistics per backend.
 /// </summary>
 internal static class MeasureHarness
 {
@@ -21,7 +25,7 @@ internal static class MeasureHarness
         "post_capture_private_bytes_mb", "post_capture_private_working_set_mb",
         "hotkey_to_overlay_rendered_ms", "confirm_to_editor_rendered_ms", "main_to_tray_ms", "process_start_to_main_ms",
         "overlay_frame_interval_ms_median", "overlay_frame_interval_ms_max", "overlay_render_cpu_ms_median",
-        "ui_thread_max_block_ms_during_output",
+        "ui_thread_max_block_ms_during_output", "capture_ms",
     ];
 
     public static int Run(AppOptions o, ProfilePaths profile)
@@ -31,6 +35,8 @@ internal static class MeasureHarness
         var root = profile.IsolatedRoot ?? throw new InvalidOperationException("--measure needs --profile-dir");
         var outPath = Path.GetFullPath(o.MeasureOut!);
         Log.Info($"measure: exe {self}; runs {o.Runs}; out {outPath}");
+        if (o.CompareBackends != null) return RunComparison(o, self, root, outPath);
+        string[] backendArgs = o.CaptureBackendGiven ? ["--capture-backend", CaptureBackendSelection.ToFlag(o.CaptureBackend)] : [];
 
         var json = new JsonObject
         {
@@ -41,6 +47,7 @@ internal static class MeasureHarness
             ["timer"] = $"Stopwatch (QueryPerformanceCounter), {Stopwatch.Frequency} Hz",
             ["runs"] = o.Runs,
             ["measured_exe"] = self,
+            ["capture_backend"] = CaptureBackendSelection.ToFlag(o.CaptureBackend),
             ["exe_bytes"] = new FileInfo(self).Length,
             ["monitors"] = new JsonArray(Monitors.Enumerate().Select(m => (JsonNode?)JsonValue.Create(m.ToString())).ToArray()),
         };
@@ -51,7 +58,7 @@ internal static class MeasureHarness
         for (int i = 1; i <= o.Runs; i++)
         {
             Log.Info($"measure: selftest run {i}/{o.Runs}");
-            var (r, code) = RunChild(self, Path.Combine(root, "runs", $"selftest-{i}"), ["--selftest", "--post-wait", "5", "--exit-after", "60"], TimeSpan.FromSeconds(75));
+            var (r, code) = RunChild(self, Path.Combine(root, "runs", $"selftest-{i}"), ["--selftest", "--post-wait", "5", "--exit-after", "60", .. backendArgs], TimeSpan.FromSeconds(75));
             exitCodes.Add((JsonNode?)JsonValue.Create(code));
             if (r != null) runs.Add(r);
             Thread.Sleep(750);
@@ -77,7 +84,7 @@ internal static class MeasureHarness
 
         Log.Info($"measure: idle run ({o.IdleSeconds} s)");
         var (idle, idleCode) = RunChild(self, Path.Combine(root, "runs", "idle"),
-            ["--idle-measure", o.IdleSeconds.ToString(CultureInfo.InvariantCulture), "--exit-after", (o.IdleSeconds + 40).ToString(CultureInfo.InvariantCulture)],
+            ["--idle-measure", o.IdleSeconds.ToString(CultureInfo.InvariantCulture), "--exit-after", (o.IdleSeconds + 40).ToString(CultureInfo.InvariantCulture), .. backendArgs],
             TimeSpan.FromSeconds(o.IdleSeconds + 60));
         json["idle_exit_code"] = idleCode;
         json["idle_seconds"] = o.IdleSeconds;
@@ -90,7 +97,8 @@ internal static class MeasureHarness
             "Startup warm-up: one cloaked overlay cycle and one cloaked editor open run after the tray icon is registered; nothing is visible. Automated runs never take focus and do not register the global hotkey.",
             "ui_thread_max_block_ms_during_output: longest wait of a highest-priority dispatcher heartbeat (polled every ~1 ms) from Enter in the editor (Done) until the output toast is on screen: editor close, encode, clipboard, spool write, move to the folder, toast. The budget applies to the max over all runs.",
             "post_capture_*: after the first selftest cycle (editor closed) plus --post-wait 5 s. idle_*: one process sat in the tray for idle_seconds. private_bytes = commit (PrivateUsage), private_working_set = resident private memory.",
-            "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).");
+            "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).",
+            "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).");
 
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
@@ -99,6 +107,85 @@ internal static class MeasureHarness
     }
 
     private static double? Round(double? v) => v is { } d ? Math.Round(d, 2) : null;
+
+    private static JsonObject Stats(IEnumerable<double> values)
+    {
+        var list = values.ToList();
+        var sorted = list.Order().ToList();
+        return new JsonObject
+        {
+            ["min"] = Math.Round(sorted[0], 2),
+            ["median"] = Math.Round(Harness.Median(sorted) ?? double.NaN, 2),
+            ["max"] = Math.Round(sorted[^1], 2),
+            ["values"] = new JsonArray(list.Select(v => (JsonNode?)JsonValue.Create(Math.Round(v, 2))).ToArray()),
+        };
+    }
+
+    /// <summary>--compare-backends: interleaved A/B of capture backends (selftest children, then idle children).</summary>
+    private static int RunComparison(AppOptions o, string self, string root, string outPath)
+    {
+        var backends = o.CompareBackends!;
+        var json = new JsonObject
+        {
+            ["app"] = "Shotgun (C# / .NET 10 + Avalonia 12.1.6)",
+            ["mode"] = "interleaved backend comparison",
+            ["generated_local"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+            ["machine"] = $"Windows {Environment.OSVersion.Version}, .NET {Environment.Version}, {Environment.ProcessorCount} logical CPUs",
+            ["runs_per_backend"] = o.Runs,
+            ["backends"] = new JsonArray(backends.Select(b => (JsonNode?)JsonValue.Create(CaptureBackendSelection.ToFlag(b))).ToArray()),
+        };
+        if (o.MeasureNote != null) json["run_note"] = o.MeasureNote;
+        var results = backends.ToDictionary(b => b, _ => new List<JsonObject>());
+        var order = new JsonArray();
+        for (int i = 1; i <= o.Runs; i++)
+        {
+            var round = i % 2 == 1 ? backends : backends.Reverse().ToList();
+            foreach (var b in round)
+            {
+                string flag = CaptureBackendSelection.ToFlag(b);
+                Log.Info($"measure: round {i}, backend {flag}");
+                var (r, code) = RunChild(self, Path.Combine(root, "runs", $"selftest-{i}-{flag}"),
+                    ["--selftest", "--post-wait", "5", "--exit-after", "60", "--capture-backend", flag], TimeSpan.FromSeconds(75));
+                order.Add((JsonNode?)JsonValue.Create($"{i}:{flag}:{code}"));
+                if (r != null) results[b].Add(r);
+                Thread.Sleep(750);
+            }
+        }
+        json["order"] = order;
+        var per = new JsonObject();
+        foreach (var b in backends)
+        {
+            var runs = results[b];
+            var o2 = new JsonObject { ["successful_runs"] = runs.Count(r => r["ok"]?.GetValue<bool>() == true) };
+            foreach (var key in StatKeys)
+            {
+                var values = runs.Select(r => r[key]).OfType<JsonNode>().Select(v => v.GetValue<double>()).ToList();
+                if (values.Count > 0) o2[key] = Stats(values);
+            }
+            o2["frame_backends"] = new JsonArray(runs.Select(r => (JsonNode?)JsonValue.Create(r["capture_backend"]?.GetValue<string>())).ToArray());
+            var errors = runs.Where(r => r["ok"]?.GetValue<bool>() != true).Select(r => r["error"]?.GetValue<string>()).OfType<string>().ToList();
+            if (errors.Count > 0) o2["selftest_errors"] = new JsonArray(errors.Select(e => (JsonNode?)JsonValue.Create(e)).ToArray());
+            per[CaptureBackendSelection.ToFlag(b)] = o2;
+        }
+        foreach (var b in backends)
+        {
+            string flag = CaptureBackendSelection.ToFlag(b);
+            var (idle, idleCode) = RunChild(self, Path.Combine(root, "runs", $"idle-{flag}"),
+                ["--idle-measure", o.IdleSeconds.ToString(CultureInfo.InvariantCulture), "--exit-after", (o.IdleSeconds + 40).ToString(CultureInfo.InvariantCulture), "--capture-backend", flag],
+                TimeSpan.FromSeconds(o.IdleSeconds + 60));
+            var target = (JsonObject)per[flag]!;
+            target["idle_exit_code"] = idleCode;
+            target["idle_private_bytes_mb"] = Round(idle?["idle_private_bytes_mb"]?.GetValue<double>());
+            target["idle_private_working_set_mb"] = Round(idle?["idle_private_working_set_mb"]?.GetValue<double>());
+        }
+        json["results"] = per;
+        json["idle_seconds"] = o.IdleSeconds;
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+        File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        int okAll = backends.Sum(b => results[b].Count(r => r["ok"]?.GetValue<bool>() == true));
+        Log.Info($"measure: comparison written to {outPath}; {okAll}/{o.Runs * backends.Count} selftests ok");
+        return okAll == o.Runs * backends.Count ? Program.ExitOk : Program.ExitFailure;
+    }
 
     /// <summary>Starts one child with its own isolated profile; kills only that child (and its tree) on timeout.</summary>
     private static (JsonObject? Result, int ExitCode) RunChild(string exe, string profileDir, string[] args, TimeSpan timeout)

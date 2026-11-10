@@ -47,6 +47,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private readonly SingleInstance _instance;
     private readonly List<ToastContent> _startupToasts = [];
     private HotkeyWindow? _hotkeys;
+    private DisplayChangeWatcher? _displayWatcher;
     private TrayIcon? _tray;
     private NativeMenuItem? _openSpoolItem;
     private SettingsWindow? _settingsWindow;
@@ -145,6 +146,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
         _hotkeys = new HotkeyWindow();
         _hotkeys.HotkeyPressed += OnHotkey;
+        _displayWatcher = new DisplayChangeWatcher();
+        _displayWatcher.DisplayChanged += OnDisplayChanged;
         if (Options.IsAutomated)
         {
             // Automated runs must not grab the user's global hotkey (a real press would disturb the test, and the
@@ -210,6 +213,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             else if (Options.SelfTestWysiwyg) _ = WysiwygSelfTest.RunAsync(this);
             else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
             else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
+            else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
             else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
             else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
             else
@@ -224,16 +228,15 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     private void Compose()
     {
-#pragma warning disable CA1859 // the interface is the point: the HDR phase adds a DXGI backend to this switch
-        ICaptureBackend backend = Options.CaptureBackend switch
-        {
-            "gdi" or "auto" => new GdiCaptureBackend(), // "auto" picks per monitor once DXGI exists (HDR phase)
-            var b => throw new InvalidOperationException($"unknown capture backend {b}"),
-        };
-#pragma warning restore CA1859
+        // V1.md 2.4: gdi = BitBlt everywhere; dxgi / auto = per output (DXGI for HDR outputs, the measured faster
+        // backend for SDR outputs), falling back to GDI per output.
+        ICaptureBackend backend = Options.CaptureBackend == CaptureBackendRequest.Gdi
+            ? new GdiCaptureBackend()
+            : new DxgiCaptureBackend(Options.CaptureBackend);
         if (Options.SyntheticFrame) backend = new SyntheticCaptureBackend();
         CaptureBackend = backend;
-        Log.Info($"capture backend: {backend.Name} (requested {Options.CaptureBackend}{(Options.SyntheticFrame ? ", --synthetic-frame" : "")})");
+        Log.Info($"capture backend: {backend.Name} (requested {CaptureBackendSelection.ToFlag(Options.CaptureBackend)}{(Options.SyntheticFrame ? ", --synthetic-frame" : "")}" +
+                 (backend is DxgiCaptureBackend d ? $"; SDR outputs prefer {d.SdrPreference}, DXGI keeps {d.Keep}, first-frame timeout {d.FirstFrameTimeoutMs} ms)" : ")"));
 
         var text = new TextEngine();
         var renderer = new SkiaImageRenderer(text);
@@ -831,11 +834,29 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else _lifetime.TryShutdown(exitCode);
     }
 
-    /// <summary>Releases the global hotkeys, the message window, the tray icon and the spool worker.</summary>
+    /// <summary>
+    /// WM_DISPLAYCHANGE (layout, resolution, rotation, HDR on or off): the HDR detection is re-run on the next capture
+    /// and every DXGI duplication is recreated (they are lost anyway). Not done per capture: the cached description
+    /// costs nothing on the hotkey path.
+    /// </summary>
+    private void OnDisplayChanged()
+    {
+        DisplayOutputCache.Invalidate("WM_DISPLAYCHANGE");
+        if (CaptureBackend is DxgiCaptureBackend dxgi)
+        {
+            // Off the UI thread: releasing duplications can wait for a capture in progress.
+            _ = Task.Run(dxgi.OnDisplayChanged);
+        }
+    }
+
+    /// <summary>Releases the global hotkeys, the message windows, the tray icon, the spool worker and the capture devices.</summary>
     public void Dispose()
     {
         _hotkeys?.Dispose();
         _hotkeys = null;
+        _displayWatcher?.Dispose();
+        _displayWatcher = null;
+        (CaptureBackend as IDisposable)?.Dispose();
         Spool?.Dispose();
         FakeTarget?.Dispose();
         ClipboardThread?.Dispose();

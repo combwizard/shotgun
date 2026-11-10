@@ -4,12 +4,12 @@ A minimal, fast screenshot tool for Windows 11, built to replace ShareX for one 
 region (or snap to a window), annotate, and get the image on the clipboard and into a folder. C# / .NET 10 +
 Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.md`](docs/V1.md).
 
-**Status: v1 phase 3 (output pipeline and settings).** Working end to end: tray app, Ctrl+PrtScn, frozen
+**Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** Working end to end: tray app, Ctrl+PrtScn, frozen
 multi-monitor capture, overlay with window snap, magnifier and keyboard precision, the annotation editor (eleven
 tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, the
 output pipeline (clipboard, then the folder through a local spool with background moves, timeouts and retries, then a
-toast), file name patterns, the full Settings window, launch at sign-in, logging, and the permanent test harness.
-HDR / DXGI capture comes later.
+toast), file name patterns, the full Settings window, launch at sign-in, logging, the permanent test harness, and
+two capture backends: GDI and DXGI Desktop Duplication, chosen per output, with HDR outputs tone-mapped to sRGB.
 
 ## Build
 
@@ -108,20 +108,22 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--selftest-wysiwyg` | Editor on screen vs exported PNG, every annotation type, on the 100 % primary and the high-DPI monitor (see Testing). Exit codes as for `--selftest-dpi`. `--shots-dir DIR` saves the screen grabs and exports, plus `ui_*.png` views of the toolbar and chrome (acrylic shows a blur of the desktop: keep those local). |
 | `--synthetic-frame` | Capture a deterministic test pattern instead of the desktop (`TestPattern` in Core). Everything downstream runs unchanged; runs are reproducible and their evidence images are safe to commit. |
 | `--bench-editor FILE` | Opens the editor on synthetic 800x500 and 3840x2160 captures and times preview / commit / undo updates and a full render; writes JSON. Visible: run it under the lock. |
-| `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. |
+| `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. A `--capture-backend` given to it is passed on to the children. With `--compare-backends gdi,dxgi` it is an interleaved A/B instead: N rounds of one child per backend (order alternating), then one idle child per backend, statistics per backend. |
 | `--force-theme light\|dark` | In-app theme override; no system setting is touched. |
 | `--open-settings` | Open Settings at startup; `--on-monitor DISPLAYn\|index` picks the monitor. |
 | `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
 | `--selftest-settings` | Opens Settings and drives every control through its own handlers (see Testing); `--shots-dir DIR` saves light / dark screenshots (Mica shows the desktop: keep them local). |
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
-| `--capture-backend gdi\|auto` | Capture backend (only GDI exists in phase 1; `dxgi` arrives with HDR). |
+| `--capture-backend gdi\|dxgi\|auto` | Capture backend (V1.md 2.4). `auto` (the default) uses DXGI Desktop Duplication for HDR outputs and the measured faster backend for SDR outputs; `gdi` and `dxgi` force one backend for every output (DXGI still falls back to GDI per output when duplication fails). |
+| `--selftest-capture` | GDI vs DXGI on the same static content, per-output timing, access-lost recovery, HDR state and tone-mapping cost (see Testing). |
 | `--debug-log-titles` | Allow window titles in the log (off by default). |
 
 Internal flags used by `--measure` and `--selftest-output` for their children: `--child-result FILE`,
 `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`. Unknown flags make the app exit with code 2 instead of starting.
 
 Comparison switches (environment, for measurements only): `SHOTGUN_CAPTURE_MODE=serial|single`,
-`SHOTGUN_CAPTURE_BANDS=N`.
+`SHOTGUN_CAPTURE_BANDS=N` (GDI); `SHOTGUN_SDR_BACKEND=gdi|dxgi` (what `auto` uses for SDR outputs),
+`SHOTGUN_DXGI_KEEP=nothing|device|duplication`, `SHOTGUN_DXGI_FIRST_FRAME_MS=N` (DXGI).
 
 ## Testing (in-process only)
 
@@ -137,6 +139,8 @@ pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.ex
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-wysiwyg --synthetic-frame --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 200 --selftest-output --synthetic-frame --exit-after 170
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-capture --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --capture-backend dxgi --exit-after 90
 pwsh -NoProfile -File tools\gate.ps1          # --measure under the lock, compared to docs\budgets.json
 ```
 
@@ -178,6 +182,18 @@ rejected, a picked folder applied, the picker's start never a share), the patter
 characters, token chips), launch at sign-in, the spool card with Retry now, and the editor defaults; then
 settings.json must equal the live settings.
 
+`--selftest-capture` (V1.md 2.4; nothing is switched, HDR included): every monitor must have a DXGI output with the
+same rectangle (HDR state, SDR white level and rotation are reported); on every monitor in turn the editor shows a
+synthetic test pattern 1:1 (toolbar cloaked, square corners), GDI and DXGI capture the whole desktop three times
+each, interleaved, and inside our own window (DWM border ring excluded) they must agree pixel for pixel, with DXGI
+having really read that output (a rotated output is covered: DXGI turns it upright); per-output timing of both;
+captures reuse the cached output description; access lost, simulated by releasing our own duplication, falls back to
+GDI for that output with the right pixels and the next capture creates a new duplication (also with kept
+duplications, where an unchanged desktop is served from the kept frame and is still exact); on an output that is
+already in HDR, SDR content in our window must come back within ±1 code value, otherwise that is reported as not
+verifiable; and the tone-mapping cost on synthetic 3840x2160 float16 frames (SDR only, and 30 % highlights), with the
+SDR one checked for passthrough. `--selftest` and `--selftest-dpi` pass with `--capture-backend gdi` and `dxgi` too.
+
 Launch at sign-in writes the HKCU Run key only for the real profile; any run with `--profile-dir` keeps the value in
 a file inside the profile instead, and every automated run reads the real Run key before and after and fails if it
 changed.
@@ -189,11 +205,13 @@ compares again. Each comparison runs with DWM corner rounding off on our window,
 (this decides the exit code), and as shipped with rounded corners, excluding corner squares too (informational:
 DWM's corner treatment touches a few pixels beyond the ring; `docs/FRICTION.md` P2-11).
 
-Unit tests (264): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
+Unit tests (288): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
 collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
 timeout, a late finish, the backoff schedule, retry now, a delivery waking the others, startup retry, both crash
 windows, corrupt and invalid sidecars, orphans; the shortcut recorder, chord validation, the launch-at-sign-in fake;
-plus the editor model: undo / redo invariants, hit
+plus capture maths: float16 decoding of all 65,536 patterns, the tone-mapping curve (SDR passthrough within ±1 at
+five white levels, monotonic, never above 1, hue kept, no NaN or negative output, gamut mapping), rotated surfaces
+copied upright, and the backend selection rule; plus the editor model: undo / redo invariants, hit
 testing, Shift constraints, resize, step numbering, palette and style persistence round-trip, pixelate maths, text
 editing with grapheme clusters and IME composition, scene diff and tile runs); Rendering (a golden image per
 annotation type and one with all of them at 150 %, region updates bit-identical to a full render over 160 random
@@ -209,15 +227,18 @@ pen smoothing, shortcuts).
 Self-contained exe, 5 fresh processes, medians; budgets from `docs/budgets.json`. Every run includes the full
 annotation tour of `--selftest`.
 
-| Measure | Budget | Phase 3 | Phase 2 | Phase 1 |
-| --- | --- | --- | --- | --- |
-| Hotkey to overlay on screen | 95 ms | 86.7 ms (82.6-102.1) | 87.5 ms (75.9-93.3) | 84.9 ms |
-| Selection confirmed to editor on screen | 50 ms | 42.0 ms (36.3-46.1) | 39.7 ms (37.8-51.3) | 40.6 ms |
-| Cold start to tray | 350 ms | 273 ms | 272 ms | 254 ms |
-| Idle, private working set / private bytes | 60 / 150 MB | 47.5 / 124.1 MB | 49.1 / 125.6 MB | 39.6 / 115.7 MB |
-| After one capture, private working set | 130 MB | 117.2 MB | 115.1 MB | 109.6 MB |
-| Self-contained single file | 75 MB | 59.7 MiB | 58.5 MiB | 57.3 MiB |
-| UI thread block during output (max of 5) | 50 ms | 19.2 ms (median 13.0) | N/A | N/A |
+| Measure | Budget | Phase 4 | Phase 3 | Phase 2 | Phase 1 |
+| --- | --- | --- | --- | --- | --- |
+| Hotkey to overlay on screen | 100 ms | 83.3 ms (82.5-95.0) | 86.7 ms (82.6-102.1) | 87.5 ms (75.9-93.3) | 84.9 ms |
+| Selection confirmed to editor on screen | 50 ms | 32.8 ms (32.4-34.5) | 42.0 ms (36.3-46.1) | 39.7 ms (37.8-51.3) | 40.6 ms |
+| Cold start to tray | 350 ms | 263 ms | 273 ms | 272 ms | 254 ms |
+| Idle, private working set / private bytes | 60 / 150 MB | 47.8 / 127.5 MB | 47.5 / 124.1 MB | 49.1 / 125.6 MB | 39.6 / 115.7 MB |
+| After one capture, private working set | 130 MB | 117.2 MB | 117.2 MB | 115.1 MB | 109.6 MB |
+| Self-contained single file | 75 MB | 60.4 MiB | 59.7 MiB | 58.5 MiB | 57.3 MiB |
+| UI thread block during output (max of 5) | 50 ms | 21.9 ms (median 13.6) | 19.2 ms (median 13.0) | N/A | N/A |
+
+The hotkey-to-overlay budget was raised from 95 to 100 ms in phase 4: single runs on a live desktop swing by about
+as much as the old margin. Phase 4 runs the default `--capture-backend auto`, which is GDI on an all-SDR desktop.
 
 The clipboard costs the UI thread under 1 ms for a 4K image (`--selftest-output`); the work itself, 25-55 ms for a
 4K image whose PNG does not compress, runs on the clipboard thread.
@@ -247,7 +268,7 @@ export takes ~160 ms on a worker thread.
 full image (300,124 compared pixels each) and crop (249,084 each). Excluded: the DWM border ring, 2,276 pixels, all
 identical at 100 % and all tinted by DWM at 150 %.
 
-Capture backend (V1.md 2.4: measure, record here). GDI only in phase 1. Each monitor is captured on its own thread;
+Capture backend (V1.md 2.4: measure, record here). GDI, as tuned in phase 1: each monitor is captured on its own thread;
 monitors above 4 MP are split into two bands; all threads BitBlt straight into one shared section (no copies).
 Measured on this machine (self-contained build; first capture of a process / overlay on screen, medians of 3-4 runs):
 
@@ -262,6 +283,27 @@ Measured on this machine (self-contained build; first capture of a process / ove
 Run-to-run noise on a live desktop is about ±5 ms. The full investigation, including what did not help, is in
 [`docs/FRICTION.md`](docs/FRICTION.md).
 
+**GDI vs DXGI Desktop Duplication** (phase 4, V1.md 2.4; a multi-monitor desktop with mixed DPI, all outputs SDR).
+Pixel identity (`--selftest-capture`, our own window showing a synthetic pattern on each monitor in turn, three
+interleaved pairs per monitor): **0 differing pixels in 3,047,088 compared**, a rotated output included. Timing, first
+capture of fresh processes, interleaved A/B (`--measure --compare-backends gdi,dxgi`), 6 runs per backend, medians:
+
+| Backend | Hotkey to overlay | Capture | After one capture, working set | Idle working set / private bytes |
+| --- | --- | --- | --- | --- |
+| GDI | 82.3 ms | 54.8 ms | 116.9 MB | 48.1 / 124.5 MB |
+| DXGI, nothing kept between captures | 76.6 ms (69.8-97.5) | 50.9 ms | **135.3 MB** (budget 130) | 48.6 / 123.0 MB |
+| DXGI, device kept warm | 68.2 ms | 45.6 ms | **168.2 MB** | **99.6 / 189.8 MB** (budgets 60 / 150) |
+
+Later captures (warm device, `--selftest-capture`): DXGI 21.8 ms vs GDI 45.2 ms for the whole desktop. DXGI is faster,
+but only within the memory budgets when nothing is kept, and then its working set after a capture is over budget
+(the driver keeps memory after the device is released). **Decision: `auto` uses GDI for SDR outputs and DXGI for HDR
+outputs** (GDI cannot read HDR). DXGI keeps nothing between captures: one device per adapter is created for the
+capture (17-19 ms) and released afterwards off the hotkey path. A new duplication's first frame is empty; the image
+follows within about a refresh, after at most 100 ms that output falls back to GDI. Tone mapping a 3840x2160 float16
+frame takes 3.9 ms for SDR content and 9.4 ms with 30 % highlights (parallel); SDR content stays within ±1 code
+value. HDR end to end could not be checked here (no output was in HDR; tests never switch it on): the tone mapping
+is unit-tested on synthetic float16 frames.
+
 ## Layout
 
 ```
@@ -275,12 +317,14 @@ src/Shotgun.Core/              net10.0, no Windows/Avalonia: seams (ICaptureSour
 src/Shotgun.Rendering/         SkiaSharp + HarfBuzzSharp only: SkiaImageRenderer (the one renderer for screen and
                                export, tiled), TextEngine (shaping, font fallback), PngEncoder / PngDecoder
 src/Shotgun.Tools/             net10.0, Core only: the eleven editor tools (seam 2), registered in AppHost.Compose
-src/Shotgun.Platform.Windows/  CsWin32: monitors/DPI, GDI capture, window snap, hotkey window, clipboard and the
+src/Shotgun.Platform.Windows/  CsWin32: monitors/DPI, GDI and DXGI capture (vtable COM calls), HDR detection, display
+                               change watcher, window snap, hotkey window, clipboard and the
                                clipboard thread, DWM, single instance, Run key registration, rolling file log, cursor,
                                memory counters, Explorer launcher
 src/Shotgun.App/               Shotgun.exe: AppHost (composition root), tray, overlay, editor window / view / toolbar,
                                Settings, toast, destinations (clipboard, spool-backed folder, fake target), harness
                                (--selftest, --selftest-dpi, --selftest-wysiwyg, --selftest-output, --selftest-settings,
+                               --selftest-capture,
                                --bench-editor, --measure, --synthetic-frame)
 tests/Shotgun.Core.Tests/      pipeline order and encode-once, settings round-trip and corruption, geometry, IO,
                                file name patterns, the spool state machine, the shortcut recorder, the editor model
