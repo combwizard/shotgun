@@ -325,7 +325,8 @@ internal sealed record SettingRow(SettingDescriptor Descriptor,
 
 Shotgun has its own palette and one accent colour, used by this window, the editor toolbar, toasts and the
 overlay. Dark is the default for a new profile; Light and Follow Windows are choices. A saved theme is not
-changed. No Mica, no acrylic: the toolbar and toasts become solid at 98% opacity.
+changed. No Mica, no acrylic: the toolbar and toasts become solid (`Overlay` fill, `Line2` border), so their
+windows no longer need a transparency level.
 
 ### 5.1 Colours
 
@@ -352,7 +353,7 @@ where they exist and get these values.
 | `Warning` / `WarningText` | attention | `#f0c040` / `#f6d98c` | `#7a5200` / `#6b4700` |
 | `Error` / `ErrorText` / `ErrorFill` | marks / text / fill under white text | `#e05555` / `#f08585` / `#bd3a3a` | `#c0392b` / `#b42318` / `#b42318` |
 | `SwitchTrackOff` / `SwitchKnobOff` | | `#3a3b41` / `#b9bac0` | `#868a93` / `#ffffff` |
-| `Overlay` | toolbar, toast, popups | `#141316` 98% | `#ffffff` 98% |
+| `Overlay` | toolbar, toast, popups | `#141316` | `#ffffff` |
 
 - **Accent.** One colour per theme. Every accent state derives from it: 3% `Ink` wash for hover on rail and
   list items; 6% accent fill and 40% accent border for a hovered choice card; 8% fill for a selected rail or
@@ -364,9 +365,12 @@ where they exist and get these values.
 - The Fluent theme stays the base and is re-coloured through `FluentTheme.Palettes` (one
   `ColorPaletteResources` per variant, with `Accent` set) and the `SystemAccentColor*` resources, so switches,
   sliders and built-in focus visuals use the Shotgun accent and not the Windows one.
-- `AppHost.Accent` becomes the Shotgun accent. The overlay frame and the `"accent"` annotation colour follow it.
-- Text is at least 4.5:1 against its background. `TextFaint` is for marks only.
-- In Windows high contrast (`PlatformSettings` `ContrastPreference`) the custom palette is not forced.
+- `AppHost.Accent` becomes one fixed colour, the dark theme's accent, whatever the app theme: the overlay
+  frame is drawn over arbitrary screen content, and the `"accent"` annotation colour ends up in exported
+  images, so neither may change with the theme. Window chrome uses the per-theme `Accent` token.
+- Text is at least 4.5:1 against its background, including `TextOnAccent` on `Accent`. `TextFaint` is for
+  marks only.
+- Windows high contrast is not handled, as before (README, known limits).
 
 ### 5.2 Type
 
