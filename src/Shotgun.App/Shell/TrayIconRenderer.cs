@@ -12,9 +12,13 @@ namespace Shotgun.App;
 internal static class TrayIconRenderer
 {
     private static WindowIcon? s_icon;
+    private static Bitmap? s_bitmap;
 
     /// <summary>Shared tray / window / taskbar icon.</summary>
     public static WindowIcon AppIcon => s_icon ??= new WindowIcon(Create(32));
+
+    /// <summary>The same icon as a bitmap (32 px, shown at 16 DIP in toasts and the Settings header: crisp up to 200 %).</summary>
+    public static Bitmap AppIconBitmap => s_bitmap ??= Create(32);
 
     public static unsafe Bitmap Create(int n)
     {

@@ -2,13 +2,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Shotgun.App.Settings.SettingsWindow"
         Title="Shotgun settings"
-        Width="520" Height="440" MinWidth="440" MinHeight="380"
+        Width="700" Height="640" MinWidth="520" MinHeight="420"
         WindowStartupLocation="CenterScreen"
         TransparencyLevelHint="Mica, AcrylicBlur, None"
         Background="Transparent"
         TransparencyBackgroundFallback="{DynamicResource SolidWindowBackground}"
         FontFamily="{StaticResource UiFont}">
-  <!-- Phase 1 placeholder: shows the effective settings read-only. The full Settings UI (V1.md 1.6) is phase 3. -->
+  <!-- Windows 11 settings page (V1.md 1.6): Mica, section headers, cards with an icon, a title, a caption and the
+       control on the right. Every change applies at once and is saved atomically. -->
   <Window.Styles>
     <Style Selector="Border.card">
       <Setter Property="Background" Value="{DynamicResource CardBackground}" />
@@ -16,7 +17,28 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="Padding" Value="16,0" />
+      <Setter Property="MinHeight" Value="68" />
+    </Style>
+    <Style Selector="Grid.row">
       <Setter Property="MinHeight" Value="66" />
+    </Style>
+    <Style Selector="Rectangle.rowDivider">
+      <Setter Property="Height" Value="1" />
+      <Setter Property="Margin" Value="-16,0" />
+      <Setter Property="Fill" Value="{DynamicResource Divider}" />
+    </Style>
+    <Style Selector="TextBlock.pageTitle">
+      <Setter Property="FontFamily" Value="{StaticResource UiDisplayFont}" />
+      <Setter Property="FontSize" Value="28" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="Margin" Value="2,4,0,6" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="Margin" Value="2,22,0,6" />
     </Style>
     <Style Selector="TextBlock.cardIcon">
       <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
@@ -32,69 +54,284 @@
     <Style Selector="TextBlock.caption">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="TextBlock.caption.error">
+      <Setter Property="Foreground" Value="{DynamicResource ErrorText}" />
+    </Style>
+    <Style Selector="TextBlock.caption.warning">
+      <Setter Property="Foreground" Value="{DynamicResource WarningText}" />
+    </Style>
+    <Style Selector="TextBlock.onOff">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="0,0,12,0" />
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="OnContent" Value="{x:Null}" />
+      <Setter Property="OffContent" Value="{x:Null}" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <!-- Shortcut recorder: key caps in a field, like the Windows and PowerToys shortcut controls -->
+    <Style Selector="Button.recorder">
+      <Setter Property="Padding" Value="6,5,10,5" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.recorder:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtleHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource CardStroke}" />
+    </Style>
+    <Style Selector="Button.recorder:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SubtlePressed}" />
+    </Style>
+    <Style Selector="Button.recorder.recording /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentFill}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Border.cap">
+      <Setter Property="Background" Value="{DynamicResource AccentFill}" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="9,3,9,4" />
+      <Setter Property="MinWidth" Value="28" />
+    </Style>
+    <Style Selector="Border.cap TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.cap.held">
+      <Setter Property="Background" Value="{DynamicResource SubtleSelected}" />
+    </Style>
+    <Style Selector="Border.cap.held TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="Button.subtle">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.subtle TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    </Style>
+    <Style Selector="Button.chip">
+      <Setter Property="Padding" Value="8,2,8,3" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Margin" Value="0,0,6,6" />
+    </Style>
+    <Style Selector="Button.swatch">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="17" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ToggleButton.segment">
+      <Setter Property="MinWidth" Value="84" />
+      <Setter Property="Padding" Value="10,6" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="TextBlock.glyphSmall">
+      <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
   </Window.Styles>
 
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Margin="20,6,20,20" Spacing="4">
-      <TextBlock Text="Settings" FontFamily="{StaticResource UiDisplayFont}" FontSize="28" FontWeight="SemiBold"
-                 Foreground="{DynamicResource TextPrimary}" Margin="2,0,0,14" />
+  <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="28,8,28,28" Spacing="4" MaxWidth="1000">
+      <TextBlock Classes="pageTitle" Text="Settings" />
 
-      <!-- Hotkey -->
+      <!-- ===================================================== Capture -->
+      <TextBlock Classes="section" Text="Capture" />
       <Border Classes="card">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <TextBlock Classes="cardIcon" Text="&#xE765;" />
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
-            <TextBlock Classes="cardTitle" Text="Capture hotkey" />
-            <TextBlock Classes="caption" x:Name="HotkeyStatus" TextWrapping="Wrap" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" Text="Capture shortcut" />
+            <TextBlock Classes="caption" x:Name="HotkeyCaption" />
           </StackPanel>
-          <TextBox Grid.Column="2" x:Name="HotkeyBox" IsReadOnly="True" Width="128"
-                   VerticalAlignment="Center" HorizontalContentAlignment="Center" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+            <Button x:Name="HotkeyButton" Classes="recorder" ToolTip.Tip="Select, then press the new shortcut">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <StackPanel x:Name="HotkeyKeys" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                <TextBlock x:Name="HotkeyPrompt" Text="Press a shortcut" IsVisible="False" FontSize="13"
+                           VerticalAlignment="Center" Margin="4,0" Foreground="{DynamicResource TextSecondary}" />
+                <TextBlock Classes="glyphSmall" Text="&#xE70F;" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="HotkeyResetButton" Classes="subtle" ToolTip.Tip="Reset to Ctrl+PrtScn">
+              <TextBlock Classes="glyphSmall" Text="&#xE7A7;" />
+            </Button>
+          </StackPanel>
         </Grid>
       </Border>
-
-      <!-- Save folder -->
       <Border Classes="card">
         <Grid ColumnDefinitions="Auto,*,Auto">
-          <TextBlock Classes="cardIcon" Text="&#xE8B7;" />
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10,12,10">
-            <TextBlock Classes="cardTitle" Text="Save folder" />
-            <TextBlock Classes="caption" x:Name="SaveFolderText" TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-          <Button Grid.Column="2" x:Name="OpenFolderButton" VerticalAlignment="Center" ToolTip.Tip="Open the save folder in Explorer">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock FontFamily="{StaticResource SymbolFont}" Text="&#xED25;" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock Text="Open" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-        </Grid>
-      </Border>
-
-      <!-- After capture -->
-      <Border Classes="card">
-        <Grid ColumnDefinitions="Auto,*">
           <TextBlock Classes="cardIcon" Text="&#xE70F;" />
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
-            <TextBlock Classes="cardTitle" Text="After capture" />
-            <TextBlock Classes="caption" x:Name="AfterCaptureText" TextWrapping="Wrap" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" Text="Open the editor after capture" />
+            <TextBlock Classes="caption" Text="When off, a capture goes straight to the clipboard and the folder" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <TextBlock Classes="onOff" x:Name="OpenEditorText" />
+            <ToggleSwitch x:Name="OpenEditorToggle" />
           </StackPanel>
         </Grid>
       </Border>
 
-      <!-- Version -->
+      <!-- ===================================================== Output -->
+      <TextBlock Classes="section" Text="Output" />
       <Border Classes="card">
         <Grid ColumnDefinitions="Auto,*,Auto">
-          <TextBlock Classes="cardIcon" Text="&#xE946;" />
-          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,10">
-            <TextBlock Classes="cardTitle" Text="Version" />
+          <TextBlock Classes="cardIcon" Text="&#xE8C8;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" Text="Copy to the clipboard" />
+            <TextBlock Classes="caption" Text="As PNG and as a bitmap, so it pastes into any app" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <TextBlock Classes="onOff" x:Name="CopyText" />
+            <ToggleSwitch x:Name="CopyToggle" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel>
+          <Grid Classes="row" ColumnDefinitions="Auto,*,Auto">
+            <TextBlock Classes="cardIcon" Text="&#xE74E;" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+              <TextBlock Classes="cardTitle" Text="Save to a folder" />
+              <TextBlock Classes="caption" Text="Saved on this PC first, then moved in the background, so a slow or offline share never holds you up" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+              <TextBlock Classes="onOff" x:Name="SaveText" />
+              <ToggleSwitch x:Name="SaveToggle" />
+            </StackPanel>
+          </Grid>
+          <Rectangle Classes="rowDivider" />
+          <Grid Classes="row" ColumnDefinitions="Auto,*" Margin="0,12">
+            <TextBlock Classes="cardIcon" Text="&#xE8B7;" VerticalAlignment="Top" Margin="2,6,18,0" />
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="cardTitle" Text="Folder" />
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <TextBox x:Name="FolderBox" PlaceholderText="Pictures\Shotgun" VerticalAlignment="Center" />
+                <Button Grid.Column="1" x:Name="BrowseButton" Content="Browse" Margin="8,0,0,0" VerticalAlignment="Center"
+                        ToolTip.Tip="Choose a folder or a network share" />
+                <Button Grid.Column="2" x:Name="OpenFolderButton" Classes="subtle" Margin="4,0,0,0" ToolTip.Tip="Open the folder in Explorer">
+                  <TextBlock Classes="glyphSmall" Text="&#xE8A7;" />
+                </Button>
+              </Grid>
+              <TextBlock Classes="caption" x:Name="FolderCaption" />
+            </StackPanel>
+          </Grid>
+          <Rectangle Classes="rowDivider" />
+          <Grid Classes="row" ColumnDefinitions="Auto,*" Margin="0,12,0,8">
+            <TextBlock Classes="cardIcon" Text="&#xE8AC;" VerticalAlignment="Top" Margin="2,6,18,0" />
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="cardTitle" Text="File name" />
+              <TextBox x:Name="PatternBox" FontFamily="Cascadia Mono, Consolas, Segoe UI" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="caption" Text="Preview:" VerticalAlignment="Center" />
+                <TextBlock x:Name="PatternPreview" FontSize="12" Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+              </StackPanel>
+              <TextBlock Classes="caption" x:Name="PatternNote" IsVisible="False" />
+              <WrapPanel x:Name="TokenPanel" Margin="0,4,0,0" />
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,12">
+          <TextBlock Classes="cardIcon" x:Name="SpoolIcon" Text="&#xE895;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,0,12,0">
+            <TextBlock Classes="cardTitle" x:Name="SpoolTitle" Text="Waiting to be saved" />
+            <TextBlock Classes="caption" x:Name="SpoolTarget" TextWrapping="NoWrap" TextTrimming="PathSegmentEllipsis" IsVisible="False" />
+            <TextBlock Classes="caption" x:Name="SpoolCaption" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button x:Name="OpenSpoolButton" Content="Open spool folder" ToolTip.Tip="The local folder images wait in until the save folder can be reached" />
+            <Button x:Name="RetryNowButton" Classes="accent" Content="Retry now" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ===================================================== Editor -->
+      <TextBlock Classes="section" Text="Editor" />
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,10">
+          <TextBlock Classes="cardIcon" Text="&#xE790;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,0,12,0">
+            <TextBlock Classes="cardTitle" Text="Default colour" />
+            <TextBlock Classes="caption" Text="For new annotations; the editor also remembers your last pick" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" x:Name="ColorPanel" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,10">
+          <TextBlock Classes="cardIcon" Text="&#xE7E6;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,0,12,0">
+            <TextBlock Classes="cardTitle" Text="Default stroke" />
+            <TextBlock Classes="caption" Text="Line width, text size, step size and pixelate block" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" x:Name="StrokePanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- ===================================================== General -->
+      <TextBlock Classes="section" Text="General" />
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Classes="cardIcon" Text="&#xE7E8;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" Text="Launch at sign-in" />
+            <TextBlock Classes="caption" x:Name="StartupCaption" Text="Start Shotgun in the tray when you sign in to Windows" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal">
+            <TextBlock Classes="onOff" x:Name="StartupText" />
+            <ToggleSwitch x:Name="StartupToggle" />
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Classes="cardIcon" Text="&#xE706;" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" Text="App theme" />
+            <TextBlock Classes="caption" Text="Light, dark, or the same as Windows" />
+          </StackPanel>
+          <ComboBox Grid.Column="2" x:Name="ThemeBox" MinWidth="200" VerticalAlignment="Center">
+            <ComboBoxItem Content="Use system setting" />
+            <ComboBoxItem Content="Light" />
+            <ComboBoxItem Content="Dark" />
+          </ComboBox>
+        </Grid>
+      </Border>
+      <Border Classes="card">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <Image x:Name="AboutIcon" Width="20" Height="20" Margin="1,0,17,0" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
+            <TextBlock Classes="cardTitle" x:Name="VersionText" />
             <TextBlock Classes="caption" x:Name="StackText" />
           </StackPanel>
-          <TextBlock Grid.Column="2" x:Name="VersionText" Classes="caption" VerticalAlignment="Center" />
+          <Button Grid.Column="2" x:Name="OpenLogsButton" Content="Open logs folder" VerticalAlignment="Center" />
         </Grid>
       </Border>
-
-      <TextBlock Classes="caption" Margin="2,10,0,0" TextWrapping="Wrap"
-                 Text="Changing settings here arrives in a later version. Settings are stored in settings.json." />
     </StackPanel>
   </ScrollViewer>
 </Window>

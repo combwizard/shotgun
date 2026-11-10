@@ -10,7 +10,7 @@
     <metric>_median_max   -> measurement[<metric>].median <= limit
     <metric>_max          -> measurement[<metric>] (a number, or .max of a stats object) <= limit
     self_contained_single_file_mb_max -> size of publish\self-contained\Shotgun.exe in MiB
-  A budget with no measurement is N/A (for example the output UI-block budget before phase 3) and does not fail
+  A budget with no measurement is N/A (none since phase 3, which made the output UI-block budget measurable) and does not fail
   the gate; the table says so.
 
 .EXAMPLE

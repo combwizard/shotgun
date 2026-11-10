@@ -64,6 +64,11 @@ public sealed record AppSettings
         {
             output = output with { SaveFolder = null };
         }
+        if (output.NextCounter < 1)
+        {
+            list.Add($"file name counter {output.NextCounter} is below 1, using 1");
+            output = output with { NextCounter = 1 };
+        }
         if (output.FolderTimeoutSeconds is < OutputSettings.MinTimeoutSeconds or > OutputSettings.MaxTimeoutSeconds)
         {
             int clamped = Math.Clamp(output.FolderTimeoutSeconds, OutputSettings.MinTimeoutSeconds, OutputSettings.MaxTimeoutSeconds);
@@ -101,7 +106,7 @@ public sealed record CaptureSettings
 
 public sealed record OutputSettings
 {
-    public const string DefaultFileNamePattern = "{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}";
+    public const string DefaultFileNamePattern = global::Shotgun.Core.Output.FileNamePattern.Default;
     public const int MinTimeoutSeconds = 1;
     public const int MaxTimeoutSeconds = 120;
 
@@ -112,9 +117,13 @@ public sealed record OutputSettings
     /// <summary>Target folder; null means the default (<c>Pictures\Shotgun</c>, or the profile's when isolated).</summary>
     public string? SaveFolder { get; set; }
 
+    /// <summary>Tokens: see <c>Shotgun.Core.Output.FileNamePattern</c>. Sanitized when used, so any text is safe here.</summary>
     public string FileNamePattern { get; set; } = DefaultFileNamePattern;
 
-    /// <summary>Folder move timeout before an image stays in the spool (phase 3).</summary>
+    /// <summary>Next value of the <c>{counter}</c> token; advanced only when the pattern uses it.</summary>
+    public int NextCounter { get; set; } = 1;
+
+    /// <summary>How long a move to the save folder may take before the image is reported as kept in the spool.</summary>
     public int FolderTimeoutSeconds { get; set; } = 10;
 }
 

@@ -38,6 +38,28 @@ public readonly record struct HotkeyChord(HotkeyModifiers Modifiers, int Virtual
         && (Modifiers != HotkeyModifiers.None || VirtualKey == VkPrintScreen || VirtualKey is >= VkF1 and <= VkF24)
         && (Modifiers & ~(HotkeyModifiers.Alt | HotkeyModifiers.Control | HotkeyModifiers.Shift | HotkeyModifiers.Windows)) == 0;
 
+    /// <summary>Why the chord cannot be used, or null if it can (<see cref="IsValid"/>).</summary>
+    public string? Problem =>
+        VirtualKey is <= 0 or >= 0xFF || !KeyNames.ContainsKey(VirtualKey) ? "That key cannot be used for a shortcut"
+        : (Modifiers & ~(HotkeyModifiers.Alt | HotkeyModifiers.Control | HotkeyModifiers.Shift | HotkeyModifiers.Windows)) != 0 ? "Unknown modifier"
+        : Modifiers == HotkeyModifiers.None && !(VirtualKey == VkPrintScreen || VirtualKey is >= VkF1 and <= VkF24) ? "Add Ctrl, Alt, Shift or Win: only PrtScn and F1 to F24 work on their own"
+        : null;
+
+    /// <summary>True for the Ctrl, Alt, Shift and Windows keys (left, right and generic virtual keys).</summary>
+    public static bool IsModifierKey(int vk) => vk is 0x10 or 0x11 or 0x12 or 0x5B or 0x5C or (>= 0xA0 and <= 0xA5);
+
+    /// <summary>The individual key names of a chord, for key caps ("Ctrl", "PrtScn").</summary>
+    public IReadOnlyList<string> Parts()
+    {
+        var parts = new List<string>(4);
+        if (Modifiers.HasFlag(HotkeyModifiers.Control)) parts.Add("Ctrl");
+        if (Modifiers.HasFlag(HotkeyModifiers.Alt)) parts.Add("Alt");
+        if (Modifiers.HasFlag(HotkeyModifiers.Shift)) parts.Add("Shift");
+        if (Modifiers.HasFlag(HotkeyModifiers.Windows)) parts.Add("Win");
+        if (VirtualKey != 0) parts.Add(KeyNames.TryGetValue(VirtualKey, out var n) ? n : string.Create(CultureInfo.InvariantCulture, $"0x{VirtualKey:X2}"));
+        return parts;
+    }
+
     public override string ToString()
     {
         var sb = new StringBuilder();

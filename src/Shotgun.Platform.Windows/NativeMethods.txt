@@ -51,6 +51,10 @@ GetModuleHandle
 RegisterHotKey
 UnregisterHotKey
 WM_HOTKEY
+// Clipboard owner thread
+GetMessage
+DispatchMessage
+PostMessage
 // Clipboard
 OpenClipboard
 CloseClipboard

@@ -21,36 +21,49 @@ public static unsafe class ClipboardWriter
 
     public static uint PngFormat { get; } = PInvoke.RegisterClipboardFormat("PNG");
 
+    /// <summary>Prepares and sets in one go (UI thread). Prefer <see cref="Prepare"/> on a worker + <see cref="Set"/>.</summary>
     public static void SetPngAndDibV5(nint ownerHwnd, ReadOnlySpan<byte> png, PixelBuffer pixels)
     {
+        using var payload = Prepare(png, pixels);
+        Set(ownerHwnd, payload);
+    }
+
+    /// <summary>
+    /// Builds both clipboard blocks (GlobalAlloc + copy; ~33 MB of DIB for a 4K image). Any thread: the memory is
+    /// only handed to the clipboard by <see cref="Set"/>, so the UI thread does not pay for the copies.
+    /// </summary>
+    public static ClipboardPayload Prepare(ReadOnlySpan<byte> png, PixelBuffer pixels)
+    {
         ArgumentNullException.ThrowIfNull(pixels);
-        // Build both payloads before opening the clipboard, so it is held open as briefly as possible.
         var pngMem = AllocCopy(png);
-        HGLOBAL dibMem;
         try
         {
-            dibMem = BuildDibV5(pixels);
+            return new ClipboardPayload(pngMem, BuildDibV5(pixels), png.Length, pixels.Size);
         }
         catch
         {
             PInvoke.GlobalFree(pngMem);
             throw;
         }
+    }
 
-        if (!Open(ownerHwnd))
-        {
-            PInvoke.GlobalFree(pngMem);
-            PInvoke.GlobalFree(dibMem);
-            throw new InvalidOperationException($"OpenClipboard failed (another application holds it): {Marshal.GetLastPInvokeError()}");
-        }
+    /// <summary>
+    /// Puts a prepared payload on the clipboard: open, empty, two SetClipboardData calls, close. UI thread (the
+    /// owner window lives there); well under a millisecond, so the clipboard is held open as briefly as possible.
+    /// </summary>
+    public static void Set(nint ownerHwnd, ClipboardPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        if (payload.Consumed) throw new InvalidOperationException("payload already used");
+        if (!Open(ownerHwnd)) throw new InvalidOperationException($"OpenClipboard failed (another application holds it): {Marshal.GetLastPInvokeError()}");
         try
         {
             PInvoke.EmptyClipboard();
             // After a successful SetClipboardData the system owns the memory.
-            bool okPng = !PInvoke.SetClipboardData(PngFormat, new HANDLE(pngMem.Value)).IsNull;
-            if (!okPng) PInvoke.GlobalFree(pngMem);
-            bool okDib = !PInvoke.SetClipboardData(CfDibV5, new HANDLE(dibMem.Value)).IsNull;
-            if (!okDib) PInvoke.GlobalFree(dibMem);
+            bool okPng = !PInvoke.SetClipboardData(PngFormat, new HANDLE(payload.Png.Value)).IsNull;
+            if (okPng) payload.ReleasePng();
+            bool okDib = !PInvoke.SetClipboardData(CfDibV5, new HANDLE(payload.Dib.Value)).IsNull;
+            if (okDib) payload.ReleaseDib();
             if (!okPng || !okDib) throw new InvalidOperationException($"SetClipboardData failed (png={okPng}, dibv5={okDib})");
         }
         finally
@@ -129,6 +142,46 @@ public static unsafe class ClipboardWriter
         }
         PInvoke.GlobalUnlock(mem);
         return mem;
+    }
+}
+
+/// <summary>
+/// The two clipboard blocks, built off the UI thread. Owns the memory until <see cref="ClipboardWriter.Set"/> hands
+/// it to the system; disposing an unused payload frees it.
+/// </summary>
+public sealed class ClipboardPayload : IDisposable
+{
+    private HGLOBAL _png;
+    private HGLOBAL _dib;
+
+    internal ClipboardPayload(HGLOBAL png, HGLOBAL dib, int pngBytes, Shotgun.Core.Geometry.PxSize size)
+    {
+        _png = png;
+        _dib = dib;
+        PngBytes = pngBytes;
+        Size = size;
+    }
+
+    public int PngBytes { get; }
+
+    public Shotgun.Core.Geometry.PxSize Size { get; }
+
+    internal HGLOBAL Png => _png;
+
+    internal HGLOBAL Dib => _dib;
+
+    internal bool Consumed => _png.IsNull && _dib.IsNull;
+
+    internal void ReleasePng() => _png = HGLOBAL.Null;
+
+    internal void ReleaseDib() => _dib = HGLOBAL.Null;
+
+    public void Dispose()
+    {
+        if (!_png.IsNull) PInvoke.GlobalFree(_png);
+        if (!_dib.IsNull) PInvoke.GlobalFree(_dib);
+        _png = HGLOBAL.Null;
+        _dib = HGLOBAL.Null;
     }
 }
 

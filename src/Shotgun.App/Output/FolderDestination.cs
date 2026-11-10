@@ -1,30 +1,31 @@
-using System.Globalization;
-using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Imaging;
-using Shotgun.Core.IO;
 using Shotgun.Core.Output;
+using Shotgun.Core.Output.Spool;
 using Shotgun.Core.Profiles;
 using Shotgun.Core.Settings;
 
 namespace Shotgun.App.Output;
 
 /// <summary>
-/// Phase-1 folder output: a direct atomic write (temp file + rename, never overwriting: collisions get -1, -2...)
-/// on a worker thread, never the UI thread (the target may be a network share). Bounded by the configured timeout;
-/// on timeout the write keeps going in the background and the result reports the failure. Phase 3 replaces this
-/// with spool-and-move (V1.md 1.5).
+/// The folder destination (V1.md 1.5): names the file from the pattern (sanitized), hands the encoded bytes to the
+/// <see cref="Spooler"/> and returns once the image is safe in the local spool. The move to the target folder (often a
+/// network share) happens on the spooler's worker; <see cref="OutputResult.Completion"/> reports its outcome: the
+/// final path, or "kept in the spool, will retry". Nothing here touches the target folder, so it is safe on the UI thread.
 /// </summary>
 internal sealed class FolderDestination : IOutputDestination
 {
     private readonly Func<AppSettings> _settings;
     private readonly ProfilePaths _profile;
-    private readonly IFileSystem _fs;
+    private readonly Spooler _spool;
+    private readonly Func<int> _takeCounter;
 
-    public FolderDestination(Func<AppSettings> settings, ProfilePaths profile, IFileSystem fileSystem)
+    /// <param name="takeCounter">Returns the next <c>{counter}</c> value and advances it (only called when the pattern uses it).</param>
+    public FolderDestination(Func<AppSettings> settings, ProfilePaths profile, Spooler spool, Func<int> takeCounter)
     {
         _settings = settings;
         _profile = profile;
-        _fs = fileSystem;
+        _spool = spool;
+        _takeCounter = takeCounter;
     }
 
     public string Id => OutputIds.Folder;
@@ -33,37 +34,41 @@ internal sealed class FolderDestination : IOutputDestination
 
     public bool IsEnabled => _settings().Output.SaveToFolder;
 
-    /// <summary>Folder images go to with the current settings.</summary>
+    /// <summary>Folder images go to with the current settings (a string only: never checked from here).</summary>
     public string TargetFolder => _profile.SaveFolder(_settings().Output.SaveFolder);
+
+    /// <summary>The base name an image captured now would get (Settings preview), without advancing the counter.</summary>
+    public SanitizedName PreviewName(string pattern, DateTimeOffset time, int monitor) =>
+        FileNamePattern.Render(pattern, new FileNameValues(time, _settings().Output.NextCounter, monitor));
 
     public async Task<OutputResult> DeliverAsync(EncodedImage image, CaptureContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(context);
+        var output = _settings().Output;
         var folder = TargetFolder;
-        var timeout = TimeSpan.FromSeconds(_settings().Output.FolderTimeoutSeconds);
-        var baseName = context.CapturedAt.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
-        var bytes = image.Bytes; // the pipeline's bytes; nothing else from the image is used off the UI thread
-        var write = Task.Run(() =>
-        {
-            _fs.CreateDirectory(folder);
-            return AtomicFile.WriteUnique(_fs, folder, baseName, image.FileExtension, bytes.Span);
-        }, CancellationToken.None);
+        int counter = FileNamePattern.UsesCounter(output.FileNamePattern) ? _takeCounter() : output.NextCounter;
+        var name = FileNamePattern.Render(output.FileNamePattern, new FileNameValues(context.CapturedAt, counter, context.MonitorIndex));
+        if (name.Changed) Core.Diagnostics.Log.Info($"folder: file name adjusted: {string.Join("; ", name.Changes)}");
+        _spool.Options = _spool.Options with { MoveTimeout = TimeSpan.FromSeconds(output.FolderTimeoutSeconds) };
+
+        SpoolTicket ticket;
         try
         {
-            var path = await write.WaitAsync(timeout, cancellationToken);
-            Log.Info($"folder: saved {bytes.Length} bytes to {path}");
-            return OutputResult.Ok(Id, path);
-        }
-        catch (TimeoutException)
-        {
-            Log.Warn($"folder: writing to {folder} did not finish within {timeout.TotalSeconds:F0} s");
-            return OutputResult.Failed(Id, $"timed out after {timeout.TotalSeconds:F0} s");
+            // Local disk only (the spool), on the thread pool; the UI thread just awaits.
+            ticket = await _spool.EnqueueAsync(image.Bytes, folder, name.Name, image.FileExtension, CancellationToken.None);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Log.Warn($"folder: could not save to {folder}", ex);
-            return OutputResult.Failed(Id, ex.Message);
+            Core.Diagnostics.Log.Warn($"folder: could not write to the spool {_spool.Directory}", ex);
+            return OutputResult.Failed(Id, "Could not write to the local spool: " + ex.Message);
         }
+        var completion = ticket.FirstAttempt.ContinueWith(t => Map(t.Result), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return new OutputResult(Id, true, ticket.Item.ImagePath) { Completion = completion };
     }
+
+    private OutputResult Map(SpoolAttemptResult r) => r.Outcome == SpoolOutcome.Delivered
+        ? OutputResult.Ok(Id, r.FinalPath)
+        : new OutputResult(Id, false, r.SpoolPath, r.Error) { IsDeferred = true };
 }

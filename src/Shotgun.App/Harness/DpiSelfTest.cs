@@ -266,6 +266,18 @@ internal static class DpiSelfTest
         var workArea = hi.WorkArea;
         rep.Check("5", "toolbar fully inside the monitor's work area", workArea.Contains(tbFrame), $"toolbar {tbFrame}, work area {workArea}");
         rep.Check("5", "toolbar does not cover the editor", !tbFrame.Intersects(frame), $"toolbar {tbFrame}, editor {frame}");
+        // Phase 3: the layout follows the work area. 150 % here: one row fits; a 1024 DIP work area (a small laptop at
+        // 125 %+) gets two rows, narrow enough, with every command still present and visible.
+        double workDip = workArea.Width / hi.Scale;
+        bool oneRowHere = !tb.IsCompact && !tb.NeedsCompact(workDip) && tbFrame.Width / hi.Scale + 2 * EditorToolbar.EdgeMargin <= workDip + 2;
+        rep.Check("5", "toolbar layout fits the high-DPI work area", oneRowHere,
+            $"{(tb.IsCompact ? "two rows" : "one row")}, {tbFrame.Width / hi.Scale:F0} DIP wide on a {workDip:F0} DIP work area");
+        double full = tb.FullWidth, compact = tb.MeasureWidth(compact: true);
+        var commands = tb.AllCommands();
+        bool shown = tb.AllCommandsShown(compact: true) && tb.AllCommandsShown(compact: false);
+        bool fits1024 = tb.NeedsCompact(1024) && compact + 2 * EditorToolbar.EdgeMargin <= 1024 && !tb.NeedsCompact(1707) && commands.Count == 29 && shown;
+        rep.Check("5", "toolbar fits a 1024 DIP work area (two rows, nothing dropped)", fits1024,
+            $"one row {full:F0} DIP (needs {full + 2 * EditorToolbar.EdgeMargin:F0}), two rows {compact:F0} DIP; compact at 1024: {tb.NeedsCompact(1024)}, at 1707: {tb.NeedsCompact(1707)}; {commands.Count} commands, all on a visible row in both layouts {shown}");
         if (ed.Controller is { } c && tb.ButtonFor(c.ActiveTool) is { } button)
         {
             double phys = button.Bounds.Height * tb.RenderScaling;

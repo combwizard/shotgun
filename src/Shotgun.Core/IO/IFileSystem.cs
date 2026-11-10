@@ -1,8 +1,8 @@
 namespace Shotgun.Core.IO;
 
 /// <summary>
-/// The file operations Core needs, so settings and (in phase 3) the spool can be tested with a fake file
-/// system. Paths are absolute. Implementations throw <see cref="IOException"/> subclasses on failure, like
+/// The file operations Core needs, so settings and the output spool can be tested with a fake file system (and the
+/// spool's target swapped for a blocking or failing one in the harness). Paths are absolute. Implementations throw <see cref="IOException"/> subclasses on failure, like
 /// <see cref="File"/> does; <see cref="Move"/> without overwrite throws <see cref="IOException"/> if the target exists.
 /// </summary>
 public interface IFileSystem
@@ -14,6 +14,9 @@ public interface IFileSystem
     void CreateDirectory(string path);
 
     byte[] ReadAllBytes(string path);
+
+    /// <summary>Size of a file in bytes; throws <see cref="FileNotFoundException"/> if it does not exist.</summary>
+    long GetLength(string path);
 
     /// <summary>Creates or truncates the file, writes the bytes and flushes them to disk before returning.</summary>
     void WriteAllBytes(string path, ReadOnlySpan<byte> data);
@@ -39,6 +42,8 @@ public sealed class PhysicalFileSystem : IFileSystem
     public void CreateDirectory(string path) => Directory.CreateDirectory(path);
 
     public byte[] ReadAllBytes(string path) => File.ReadAllBytes(path);
+
+    public long GetLength(string path) => new FileInfo(path).Length;
 
     public void WriteAllBytes(string path, ReadOnlySpan<byte> data)
     {

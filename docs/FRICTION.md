@@ -113,3 +113,47 @@ probe program or reflection before use. New APIs were probed in a throwaway cons
 - **Fallbacks to raw Win32 for UI:** two new, both on our own windows only: `WS_EX_NOACTIVATE` on the toolbar
   (`Dwm.SetNoActivate`), so clicking it leaves focus, the IME and the caret in the editor; and Win32 ownership of the
   toolbar by the editor (`Dwm.SetOwner`). Avalonia has a property for neither behaviour.
+
+
+## Phase 3: output pipeline and settings (2026-11-10)
+
+Stack unchanged (.NET SDK 10.0.401, Avalonia 12.1.6), plus Microsoft.Extensions.TimeProvider.Testing 10.0.0 (tests
+only: `FakeTimeProvider` drives the spool's timeout and backoff). Every Avalonia API used for the first time was
+checked against the shipped XML docs first (`Classes.Set`, `NativeMenuItem.IsVisible`, `TextTrimming.PathSegmentEllipsis`,
+`IStorageProvider.OpenFolderPickerAsync`, `Key.PrintScreen`, `DispatcherPriority`).
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P3-1 | MY-MISTAKE | 1 | CA1711: a type may not end in `Queue` (`SpoolQueue`). Renamed `Spooler`. | 1 |
+| P3-2 | MY-MISTAKE | 2 | Tests: CA1001 (the gated fake file system owned a `ManualResetEventSlim` without being disposable) and CA1859 (an `IReadOnlyList` property that is always a `List`). | 1 |
+| P3-3 | STALE-KNOWLEDGE | 1 | CS0618: `TextBox.Watermark` is obsolete in Avalonia 12 ("Use PlaceholderText instead"), in code and in XAML. | 1 |
+| P3-4 | MY-MISTAKE | 5 | CS0104: `Path` is ambiguous in a file that imports `Avalonia.Controls.Shapes` (for `Ellipse`); aliased `Path = System.IO.Path`. | 1 |
+| P3-5 | MY-MISTAKE | 4 | CsWin32 / C#: `await` is not allowed inside an `unsafe` class (CS4004); the clipboard thread is a safe class with `unsafe` methods for the HWND conversions. | 2 |
+| P3-6 | MY-MISTAKE (tooling) | 0 | Removing a file with `git rm --cached` staged the deletion; the index was restored with `git reset` on that path (the deletion itself stays a working-tree change). Python edit scripts with Windows paths need raw strings (`\U` in `C:\Users` is a unicode escape), and one shell heredoc did not survive the quoting of its content: such scripts are now written as files first. | — |
+
+### Runtime and design (found by tests, the self-tests or measurement)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P3-7 | STALE-KNOWLEDGE | Avalonia 12 raises `TextBox.TextChanged` asynchronously, "after text changes and the new text is rendered" (its XML doc), not synchronously as I remembered from 11. Setting the pattern box's text from the Settings harness left the preview stale; the window now reacts to `PropertyChanged` for `TextProperty`. Found by `--selftest-settings`. | 1 |
+| P3-8 | MY-MISTAKE | Spool unit tests: the recovery tests checked "nothing pending" before startup recovery had run (trivially true), and two sanitizer expectations were wrong (`CON:` becomes `CON_`, which is not reserved; `<>:\|?*` becomes `_`, a legal name). Tests now await recovery first. | 1 |
+| P3-9 | MY-MISTAKE | The backoff test failed about one run in five under full-solution parallelism: the worker computed "next due in 2 min", the test then advanced the fake clock, and only then did the worker create its timer, relative to the already advanced clock. The worker now keeps the absolute due time and computes the delay at the moment it creates the timer; the test lets the worker arm the timer before moving time. 10 of 10 full runs pass. | 2 |
+| P3-10 | MISSING-DOCS | 4K clipboard: building CF_DIBV5 and the PNG block on the UI thread took 15-19 ms for a compressible image; moving the building to a worker did not help much, because `SetClipboardData` itself copies each HGLOBAL into system memory on the calling thread: 15-48 ms for a 4K image whose PNG does not compress (25 MB PNG + 33 MB DIB). The Win32 clipboard (not OLE) only needs a thread with a window that keeps pumping messages (other applications send the owner WM_DESTROYCLIPBOARD), so all clipboard work now runs on a dedicated STA thread with a message-only window and its own message loop. UI-thread cost: 0.02-0.6 ms; on the clipboard thread 25-55 ms. Order is unchanged: the folder starts after the clipboard has finished. | 3 |
+| P3-11 | MY-MISTAKE | The first output of a process blocked the UI thread for 43 ms (later ones 8-14 ms): the toast window had been created and parked empty, so its first real presentation paid text layout, font set-up and JIT. The startup warm-up now lays out a representative toast (all text styles, a thumbnail, an action button) while it is cloaked and off-screen. First output since: 12-16 ms. | 1 |
+| P3-12 | — | Suspected and ruled out: the pre-created acrylic toast window slowing the first capture (single `--selftest` runs gave 93-100 ms to overlay, one 237 ms, while other work was using the desktop). Interleaved A/B with a temporary switch, 3 runs each: with the toast warmed 74.8 / 82.9 / 81.5 ms, without 81.2 / 89.0 / 105.8 ms. The switch was removed; the gate then measured 86.7 ms median. | 6 runs |
+| P3-13 | — | Design: the folder destination returns as soon as the image is safe in the local spool; its `OutputResult.Completion` carries the move's outcome. So neither a new capture nor closing the editor ever waits for a slow share (the pipeline's run ends at acceptance), and the toast shows "Saving..." when the move takes over 400 ms and updates in place. A timed-out attempt is not cancelled: over a slow link (a 20 MB PNG at 1 MB/s) it finishes late and counts as delivered, where cancelling would fail every retry the same way. While it hangs, further attempts to that folder wait, so at most one thread per folder is stuck in a dead SMB call. | — |
+| P3-14 | — | Real unreachable share, tried once (`\shotgun-test.invalid\share`, a reserved name that cannot resolve): the attempt failed after 5 ms with "The network path was not found", on the spool's worker; the image stayed in the spool and was removed from it so it would not be retried. Hung servers were tested only with the fake target. | 1 run |
+
+### Totals (phase 3)
+
+- **Compile-error rounds:** 7 (Core x1: CA1711; tests x1; App x3: missing using, Watermark + Path, harness names before
+  their files existed; Platform x2: unsafe + await, HWND conversions). No warning reached a published build.
+- **Stale-knowledge count:** 2 (`TextBox.Watermark` obsolete, `TextChanged` asynchronous).
+- **Missing-docs count:** 1 (`SetClipboardData` copies the block on the calling thread).
+- **My-mistake count:** 8 (P3-1, -2, -4, -5, -6, -8, -9, -11).
+- **Runtime fix rounds:** 5 (P3-7, -8, -9, -10, -11), each found by a unit test, a self-test or a measurement, never by
+  a person looking at the screen.
+- **Fallbacks to raw Win32 for UI:** one new, on our own window only: `WS_EX_NOACTIVATE` on the toast (as on the
+  toolbar), so even a click on it leaves focus where it was. The clipboard thread's message-only window is not UI.

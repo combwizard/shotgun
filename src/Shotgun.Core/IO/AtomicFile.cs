@@ -28,17 +28,39 @@ public static class AtomicFile
     public static string WriteUnique(IFileSystem fs, string directory, string baseName, string extension, ReadOnlySpan<byte> data, int maxAttempts = 1000)
     {
         ArgumentNullException.ThrowIfNull(fs);
-        var tmp = Path.Combine(directory, $".{baseName}.{Guid.NewGuid():N}.tmp");
-        fs.WriteAllBytes(tmp, data);
+        var tmp = UniqueTempPath(directory, baseName);
+        try
+        {
+            fs.WriteAllBytes(tmp, data);
+        }
+        catch
+        {
+            TryDelete(fs, tmp);
+            throw;
+        }
+        return MoveUnique(fs, tmp, directory, baseName, extension, maxAttempts);
+    }
+
+    /// <summary>A temporary name next to the final one: <c>.baseName.&lt;guid&gt;.tmp</c> (same folder, so the rename is atomic).</summary>
+    public static string UniqueTempPath(string directory, string baseName) => Path.Combine(directory, $".{baseName}.{Guid.NewGuid():N}.tmp");
+
+    /// <summary>
+    /// Renames the complete file <paramref name="tempPath"/> (already in <paramref name="directory"/>) to
+    /// <c>baseName + extension</c>, or <c>baseName-1</c>, <c>-2</c>... if taken. Never overwrites. The temp file is
+    /// deleted if no name could be taken. Returns the final path.
+    /// </summary>
+    public static string MoveUnique(IFileSystem fs, string tempPath, string directory, string baseName, string extension, int maxAttempts = 1000)
+    {
+        ArgumentNullException.ThrowIfNull(fs);
         try
         {
             for (int i = 0; i < maxAttempts; i++)
             {
-                var candidate = Path.Combine(directory, (i == 0 ? baseName : $"{baseName}-{i}") + extension);
+                var candidate = Path.Combine(directory, CandidateName(baseName, extension, i));
                 if (fs.FileExists(candidate)) continue;
                 try
                 {
-                    fs.Move(tmp, candidate, overwrite: false);
+                    fs.Move(tempPath, candidate, overwrite: false);
                     return candidate;
                 }
                 catch (IOException) when (fs.FileExists(candidate))
@@ -50,25 +72,28 @@ public static class AtomicFile
         }
         catch
         {
-            TryDelete(fs, tmp);
+            TryDelete(fs, tempPath);
             throw;
         }
     }
 
+    /// <summary><c>name.png</c>, <c>name-1.png</c>, <c>name-2.png</c>...</summary>
+    public static string CandidateName(string baseName, string extension, int index) =>
+        (index == 0 ? baseName : $"{baseName}-{index.ToString(System.Globalization.CultureInfo.InvariantCulture)}") + extension;
+
     private static string TempPathFor(string path) =>
         Path.Combine(Path.GetDirectoryName(path) ?? "", $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
 
-    private static void TryDelete(IFileSystem fs, string path)
+    /// <summary>Deletes a file, ignoring I/O and access errors.</summary>
+    public static void TryDelete(IFileSystem fs, string path)
     {
         try
         {
             fs.Delete(path);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-        }
-        catch (UnauthorizedAccessException)
-        {
+            // Best effort.
         }
     }
 }

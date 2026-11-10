@@ -86,6 +86,86 @@ public sealed partial class EditorToolbar : Window
     /// <summary>The button of a tool (harness and DPI checks).</summary>
     internal ToggleButton? ButtonFor(IEditorTool tool) => _toolButtons.GetValueOrDefault(tool);
 
+    // ------------------------------------------------------------------ layout: one row, or two on narrow work areas
+
+    /// <summary>Space kept free on each side of the toolbar inside the work area (DIP).</summary>
+    public const double EdgeMargin = 8;
+
+    /// <summary>Palette and stroke sizes are on a second row.</summary>
+    internal bool IsCompact { get; private set; }
+
+    /// <summary>The one-row layout does not fit a work area <paramref name="workAreaWidthDip"/> wide.</summary>
+    internal bool NeedsCompact(double workAreaWidthDip) => FullWidth + 2 * EdgeMargin > workAreaWidthDip;
+
+    /// <summary>One-row width, measured once (DIP widths do not depend on the monitor; keeps the editor open fast).</summary>
+    internal double FullWidth => _fullWidth ??= MeasureWidth(compact: false);
+
+    private double? _fullWidth;
+
+    /// <summary>Picks the layout for a work area of this width (DIP). Returns true if the layout changed.</summary>
+    internal bool FitTo(double workAreaWidthDip) => SetCompact(NeedsCompact(workAreaWidthDip));
+
+    /// <summary>Width of the toolbar's content in a layout (DIP; the window adds its 1 px DWM border).</summary>
+    internal double MeasureWidth(bool compact)
+    {
+        bool was = IsCompact;
+        SetCompact(compact);
+        Rows.InvalidateMeasure();
+        var root = (Control)Content!;
+        root.Measure(Size.Infinity);
+        double w = root.DesiredSize.Width;
+        SetCompact(was);
+        return w;
+    }
+
+    /// <summary>Every command button, whichever row it is on (the layout check: nothing is lost in compact mode).</summary>
+    internal IReadOnlyList<Control> AllCommands() =>
+        [.. ToolsPanel.Children, .. SwatchPanel.Children, .. StrokePanel.Children, UndoButton, RedoButton, ZoomButton, CopyButton, SaveButton, DoneButton, CloseButton];
+
+    /// <summary>
+    /// In a layout, every command sits on a visible row (it and every parent up to the toolbar are visible). The
+    /// layout is switched only for the check, without a render in between, and restored.
+    /// </summary>
+    internal bool AllCommandsShown(bool compact)
+    {
+        bool was = IsCompact;
+        SetCompact(compact);
+        bool ok = AllCommands().All(c =>
+        {
+            for (Control? x = c; x != null && x != Rows; x = x.Parent as Control)
+            {
+                if (!x.IsVisible) return false;
+            }
+            return c.Parent != null;
+        });
+        SetCompact(was);
+        return ok;
+    }
+
+    internal bool SetCompact(bool compact)
+    {
+        if (compact == IsCompact) return false;
+        if (compact)
+        {
+            Row1.Children.Remove(SwatchPanel);
+            Row1.Children.Remove(SwatchDivider);
+            Row1.Children.Remove(StrokePanel);
+            Row1.Children.Remove(StrokeDivider);
+            Row2.Children.Add(SwatchPanel);
+            Row2.Children.Add(SwatchDivider);
+            Row2.Children.Add(StrokePanel);
+        }
+        else
+        {
+            Row2.Children.Clear();
+            int at = Row1.Children.IndexOf(ToolsDivider) + 1;
+            Row1.Children.InsertRange(at, [SwatchPanel, SwatchDivider, StrokePanel, StrokeDivider]);
+        }
+        Row2.IsVisible = compact;
+        IsCompact = compact;
+        return true;
+    }
+
     // ------------------------------------------------------------------ building
 
     private void AddTool(IEditorTool tool)

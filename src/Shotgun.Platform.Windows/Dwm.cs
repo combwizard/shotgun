@@ -121,6 +121,14 @@ public static unsafe class Dwm
         _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(uint)(ex | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
     }
 
+    /// <summary>True if the window has WS_EX_NOACTIVATE (read-only; harness checks of our own windows).</summary>
+    public static bool HasNoActivate(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        var ex = (WINDOW_EX_STYLE)(uint)PInvoke.GetWindowLong(new HWND(hwnd), WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        return ex.HasFlag(WINDOW_EX_STYLE.WS_EX_NOACTIVATE);
+    }
+
     /// <summary>
     /// Makes <paramref name="owner"/> the Win32 owner of <paramref name="hwnd"/> (both ours): the owned window stays
     /// above its owner and out of the taskbar, and, unlike an Avalonia-owned window, is not hidden with its owner.

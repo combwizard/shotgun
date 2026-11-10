@@ -6,7 +6,8 @@ namespace Shotgun.Core.Output;
 /// <summary>When a destination runs relative to the others (V1.md 1.5: clipboard first, then folder).</summary>
 public enum DeliveryStage
 {
-    /// <summary>Runs first, synchronously on the calling (UI) thread, and must be fast (the clipboard: OLE needs the UI thread).</summary>
+    /// <summary>Runs first, before any background destination; completes before they start (the clipboard: its hand-over
+    /// needs the UI thread, so the stage resumes there; the work it can do elsewhere it does on a worker).</summary>
     Immediate = 0,
 
     /// <summary>Runs after every immediate destination; must not block the caller (does its I/O on a worker).</summary>
@@ -35,7 +36,7 @@ public interface IOutputDestination
 /// <param name="CapturedAt">Capture time, local.</param>
 /// <param name="Selection">Selection in virtual-screen pixels.</param>
 /// <param name="Monitor">Monitor the selection was made on.</param>
-/// <param name="MonitorIndex">1-based index of that monitor in the layout (for a future <c>{monitor}</c> token).</param>
+/// <param name="MonitorIndex">1-based index of that monitor in the layout (the <c>{monitor}</c> file name token).</param>
 /// <param name="SourceId">Capture source id.</param>
 public sealed record CaptureContext(DateTimeOffset CapturedAt, PxRect Selection, MonitorInfo Monitor, int MonitorIndex, string SourceId);
 
@@ -44,6 +45,19 @@ public sealed record CaptureContext(DateTimeOffset CapturedAt, PxRect Selection,
 public sealed record OutputResult(string DestinationId, bool Success, string? Location = null, string? Error = null)
 {
     public TimeSpan Elapsed { get; init; }
+
+    /// <summary>
+    /// Background destinations whose work outlives <see cref="IOutputDestination.DeliverAsync"/> (the folder: the image
+    /// is safe in the local spool when DeliverAsync returns, the move to the target follows): completes with the
+    /// final result, never faults. Null when this result is already final.
+    /// </summary>
+    public Task<OutputResult>? Completion { get; init; }
+
+    /// <summary>Not delivered yet, but kept and retried (the folder spool: "saved locally, will retry"). <see cref="Location"/> is the kept copy.</summary>
+    public bool IsDeferred { get; init; }
+
+    /// <summary>The final result: awaits <see cref="Completion"/> if there is one.</summary>
+    public async Task<OutputResult> FinalAsync() => Completion is { } c ? await c.ConfigureAwait(false) : this;
 
     public static OutputResult Ok(string id, string? location = null) => new(id, true, location);
 

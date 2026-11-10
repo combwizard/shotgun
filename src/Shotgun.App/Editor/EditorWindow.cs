@@ -226,6 +226,8 @@ internal sealed class EditorWindow : Window
         ShowActivated = !silent && activate;
         Dwm.Cloak(Hwnd, true);
         Dwm.Cloak(ToolbarHwnd, true);
+        // One-row toolbar where it fits the monitor's work area, else two rows (narrow laptops at 125 %+).
+        if (_toolbar.FitTo(monitor.WorkArea.Width / monitor.Scale)) Log.Info($"editor toolbar: {(_toolbar.IsCompact ? "two rows" : "one row")} for {monitor.ShortName} ({monitor.WorkArea.Width / monitor.Scale:F0} DIP work area)");
         long o1 = Timing.Now;
         Show();
         long o2 = Timing.Now;
@@ -340,8 +342,9 @@ internal sealed class EditorWindow : Window
     // ---------------------------------------------------------------- commands
 
     /// <summary>
-    /// Runs an editor command; also the harness entry point. Copy / Save return the delivery report; Done and Close
-    /// end the session (the pipeline then delivers for Done) and return null. Close asks first when there are edits.
+    /// Runs an editor command; also the harness entry point. Copy / Save return the delivery report with final results
+    /// (a save waits for the move out of the spool, without blocking anything); Done and Close end the session (the
+    /// pipeline then delivers for Done) and return null. Close asks first when there are edits.
     /// </summary>
     public async Task<OutputReport?> ExecuteAsync(EditorCommand command)
     {
@@ -363,22 +366,30 @@ internal sealed class EditorWindow : Window
         _controller?.EndInteraction();
         string id = command == EditorCommand.Copy ? OutputIds.Clipboard : OutputIds.Folder;
         var task = session.DeliverAsync(OutputSelection.Only(id), CancellationToken.None);
+        // Pending = until the image is encoded and handed over (for a save: safe in the local spool). The move to the
+        // target that follows is not waited for by the pipeline: closing the editor never waits for a slow share.
         _pending.Add(task);
+        OutputReport accepted;
         try
         {
-            var report = await task;
-            var r = report.For(id);
-            if (_session == session)
-            {
-                ShowToast(r is not { Success: true } ? (command == EditorCommand.Copy ? "Copy failed" : "Save failed")
-                    : command == EditorCommand.Copy ? "Copied to clipboard" : "Saved " + Path.GetFileName(r.Location));
-            }
-            return report;
+            accepted = await task;
         }
         finally
         {
             _pending.Remove(task);
         }
+        var final = new List<OutputResult>(accepted.Results.Count);
+        foreach (var x in accepted.Results) final.Add(await x.FinalAsync());
+        var report = new OutputReport(final);
+        var r = report.For(id);
+        if (_session == session)
+        {
+            ShowToast(command == EditorCommand.Copy ? (r is { Success: true } ? "Copied to clipboard" : "Copy failed")
+                : r is { Success: true } ? "Saved " + Path.GetFileName(r.Location)
+                : r is { IsDeferred: true } ? "Saved locally, will retry"
+                : "Save failed");
+        }
+        return report;
     }
 
     /// <summary>Esc / Close: closes when there is nothing to lose, otherwise asks once, inline (a second Esc discards).</summary>

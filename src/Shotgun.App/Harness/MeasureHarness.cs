@@ -21,6 +21,7 @@ internal static class MeasureHarness
         "post_capture_private_bytes_mb", "post_capture_private_working_set_mb",
         "hotkey_to_overlay_rendered_ms", "confirm_to_editor_rendered_ms", "main_to_tray_ms", "process_start_to_main_ms",
         "overlay_frame_interval_ms_median", "overlay_frame_interval_ms_max", "overlay_render_cpu_ms_median",
+        "ui_thread_max_block_ms_during_output",
     ];
 
     public static int Run(AppOptions o, ProfilePaths profile)
@@ -87,6 +88,7 @@ internal static class MeasureHarness
             "hotkey_to_overlay_ms: capture trigger -> every per-monitor overlay has a rendered frame, all are uncloaked and DwmFlush() returned (on screen). *_rendered_ms stops at the last CompositionBatch.Rendered, before uncloak.",
             "confirm_to_editor_ms: selection confirmed -> editor's first frame rendered, editor + toolbar uncloaked, DwmFlush() returned. The editor window is pre-created hidden and re-used.",
             "Startup warm-up: one cloaked overlay cycle and one cloaked editor open run after the tray icon is registered; nothing is visible. Automated runs never take focus and do not register the global hotkey.",
+            "ui_thread_max_block_ms_during_output: longest wait of a highest-priority dispatcher heartbeat (polled every ~1 ms) from Enter in the editor (Done) until the output toast is on screen: editor close, encode, clipboard, spool write, move to the folder, toast. The budget applies to the max over all runs.",
             "post_capture_*: after the first selftest cycle (editor closed) plus --post-wait 5 s. idle_*: one process sat in the tray for idle_seconds. private_bytes = commit (PrivateUsage), private_working_set = resident private memory.",
             "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).");
 

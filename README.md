@@ -4,11 +4,12 @@ A minimal, fast screenshot tool for Windows 11, built to replace ShareX for one 
 region (or snap to a window), annotate, and get the image on the clipboard and into a folder. C# / .NET 10 +
 Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.md`](docs/V1.md).
 
-**Status: v1 phase 2 (editor).** Working end to end: tray app, Ctrl+PrtScn, frozen multi-monitor capture, overlay
-with window snap, magnifier and keyboard precision, the annotation editor (eleven tools, palette, stroke sizes,
-unlimited undo, zoom, crop) with a single rendering path for screen and export, clipboard (PNG + CF_DIBV5) and folder
-output, settings persistence, logging, and the permanent test harness. Spool-and-move output, the full Settings UI and
-toasts (phase 3), and HDR / DXGI capture come later.
+**Status: v1 phase 3 (output pipeline and settings).** Working end to end: tray app, Ctrl+PrtScn, frozen
+multi-monitor capture, overlay with window snap, magnifier and keyboard precision, the annotation editor (eleven
+tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, the
+output pipeline (clipboard, then the folder through a local spool with background moves, timeouts and retries, then a
+toast), file name patterns, the full Settings window, launch at sign-in, logging, and the permanent test harness.
+HDR / DXGI capture comes later.
 
 ## Build
 
@@ -22,7 +23,7 @@ pwsh -NoProfile -File tools\build.ps1
 
 | Output | What |
 | --- | --- |
-| `publish\self-contained\Shotgun.exe` | Single file, trimmed + ReadyToRun, no runtime needed (~58.5 MiB). What users run. |
+| `publish\self-contained\Shotgun.exe` | Single file, trimmed + ReadyToRun, no runtime needed (~59.7 MiB). What users run. |
 | `publish\framework-dependent\` | `Shotgun.exe` + dlls (~26 MiB), needs the .NET 10 desktop runtime. |
 
 Unit tests alone: `dotnet test --solution Shotgun.slnx -c Release` (xUnit v3 on Microsoft.Testing.Platform;
@@ -33,12 +34,16 @@ after an intended rendering change with `SHOTGUN_UPDATE_GOLDEN=1` and review the
 
 Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears.
 
-- **Ctrl+PrtScn**, a left click on the tray icon, or the tray's **Capture region** starts a capture. If the hotkey is
-  taken by another app (for example ShareX), a notification says so and the tray tooltip reads "hotkey unavailable".
+- **Ctrl+PrtScn** (or the shortcut set in Settings), a left click on the tray icon, or the tray's **Capture region**
+  starts a capture. If the shortcut is taken by another app (for example ShareX), a toast says so, the tray tooltip
+  reads "hotkey unavailable" and Settings shows the conflict next to the shortcut.
 - **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Arrow keys
   move the cursor 1 px (Shift: 10 px); Enter takes the hovered snap rectangle; Esc or right-click cancels.
-- **Editor:** the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor), with a floating
-  acrylic toolbar below it (drag its grip to move the editor). Enter / Done copies and saves, then closes; Ctrl+C
+- **Editor** (skipped when "Open the editor after capture" is off: the selection then goes straight to the outputs):
+  the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor), with a floating acrylic toolbar
+  below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
+  1366x768 laptop at 125 %) the palette and stroke sizes move to a second row. Enter / Done copies and saves, then
+  closes; Ctrl+C
   copies and Ctrl+S saves, both staying open; Esc closes, but with annotations or a crop it first asks once, inline
   (a second Esc discards, any other key keeps editing).
 
@@ -59,13 +64,37 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   are selected, so a colour picked right after drawing restyles them. Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo,
   without limit (while typing, Ctrl+Z discards the typing). Ctrl+0 fits, Ctrl+1 shows 100 %, Ctrl+wheel zooms around
   the cursor, the wheel / Shift+wheel / middle-drag pan, and the toolbar's percentage toggles fit and 100 %.
-- Tray menu: **Capture region**, **Open save folder**, **Settings** (read-only in phase 1), **Quit**. Launching
-  Shotgun again opens Settings in the running instance.
+- **Output** (Done, or a capture with the editor off): the image is encoded to PNG once. The clipboard gets PNG +
+  CF_DIBV5 first, on a dedicated clipboard thread (handing a 4K image to Windows copies ~58 MB, which the UI thread
+  never waits for). Then the folder: the PNG is written to the local spool (`%LOCALAPPDATA%\Shotgun\spool`, temp file
+  + atomic rename, with a `.json` sidecar naming the target), and a background worker moves it to the save folder:
+  copied to a temp name there and renamed, so nobody reading the share ever sees half a file. A move that takes more
+  than 10 s, or fails, leaves the image in the spool ("Saved locally, will retry"); it is retried after 30 s, 2 min,
+  10 min and then every 10 min, at once when another image reaches that folder, at every start of Shotgun, and on
+  **Retry now** in Settings. Names come from the file name pattern and are sanitized (letters and digits of any
+  script, space, `-_.()`; reserved names like `CON` get a `_` prefix; 120 characters at most); collisions get `-1`,
+  `-2`, never overwriting.
+- **Toast:** bottom right of the primary work area, with a thumbnail, the status and the path; it never takes focus,
+  hides after 4 s (hovering keeps it), and a click opens Explorer with the file selected. "Saved locally" toasts have
+  an **Open spool folder** button; images that reach the folder later get a "Saved" toast of their own.
+- **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (while images are waiting; the
+  tooltip shows how many), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
+- **Settings** (Mica, follows the Windows theme live unless Light or Dark is chosen; every change applies at once and
+  is saved atomically): *Capture*: the shortcut recorder (click, press the new chord; a modifier is needed except for
+  PrtScn and F1-F24; it registers at once, and a conflict is shown inline while the old shortcut stays), open the
+  editor after capture. *Output*: copy to the clipboard, save to a folder, the folder (typed, or **Browse**, which
+  never starts in a network folder), the file name pattern with a live preview and token chips, the waiting images
+  with **Retry now** and **Open spool folder**. *Editor*: default colour and stroke. *General*: launch at sign-in
+  (the HKCU Run key), the app theme, the version and **Open logs folder**.
+
+File name tokens: `{yyyy}` `{yy}` `{MM}` `{dd}` `{HH}` `{hh}` `{tt}` `{mm}` `{ss}` `{fff}`, `{counter}` (increases with
+every saved image that uses it) and `{monitor}` (1 = primary). Default `{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}`.
 
 Files: settings in `%APPDATA%\Shotgun\settings.json` (hand-editable; a corrupt file is renamed to
-`settings.json.bad-<timestamp>` and defaults are used), logs in `%LOCALAPPDATA%\Shotgun\logs` (daily, kept 7 days,
-never window titles), images in `Pictures\Shotgun` as `yyyy-MM-dd_HH-mm-ss.png` (collisions get `-1`, `-2`, never
-overwritten).
+`settings.json.bad-<timestamp>`, defaults are used and a toast says so), logs in `%LOCALAPPDATA%\Shotgun\logs` (daily,
+kept 7 days, never window titles), the spool in `%LOCALAPPDATA%\Shotgun\spool` (a spooled image whose sidecar is
+missing or corrupt goes to the current save folder; a corrupt sidecar is kept as `.bad-<timestamp>`), images in
+`Pictures\Shotgun` unless another folder is set.
 
 ## Command-line flags
 
@@ -82,11 +111,14 @@ overwritten).
 | `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. |
 | `--force-theme light\|dark` | In-app theme override; no system setting is touched. |
 | `--open-settings` | Open Settings at startup; `--on-monitor DISPLAYn\|index` picks the monitor. |
+| `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
+| `--selftest-settings` | Opens Settings and drives every control through its own handlers (see Testing); `--shots-dir DIR` saves light / dark screenshots (Mica shows the desktop: keep them local). |
+| `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
 | `--capture-backend gdi\|auto` | Capture backend (only GDI exists in phase 1; `dxgi` arrives with HDR). |
 | `--debug-log-titles` | Allow window titles in the log (off by default). |
 
-Internal flags used by `--measure` for its children: `--child-result FILE`, `--post-wait S`, `--idle-measure S`,
-`--measure-note TEXT`. Unknown flags make the app exit with code 2 instead of starting.
+Internal flags used by `--measure` and `--selftest-output` for their children: `--child-result FILE`,
+`--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`. Unknown flags make the app exit with code 2 instead of starting.
 
 Comparison switches (environment, for measurements only): `SHOTGUN_CAPTURE_MODE=serial|single`,
 `SHOTGUN_CAPTURE_BANDS=N`.
@@ -103,6 +135,8 @@ Visible runs take the desktop lock and always run with an isolated profile and a
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --exit-after 90
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-dpi --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-wysiwyg --synthetic-frame --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 200 --selftest-output --synthetic-frame --exit-after 170
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120
 pwsh -NoProfile -File tools\gate.ps1          # --measure under the lock, compared to docs\budgets.json
 ```
 
@@ -120,8 +154,33 @@ with Shift+Enter, accents, CJK and emoji), select + Delete with step renumbering
 move, resize by handle, restyle, double-click text edit, an IME composition, crop, the zoom keys; the canvas equals a
 from-scratch render; Copy + Save of the annotated image (one encode, same bytes, decoded == the canvas crop the
 editor shows); the picked colour and stroke are in settings.json; Esc asks inline, the second Esc closes. Then Esc
-and right-click cancel the overlay; Enter confirms a snapped window and Enter in the editor delivers to clipboard
-and folder; a second launch exits 0 and opens Settings in this instance.
+and right-click cancel the overlay; Enter confirms a snapped window and Enter in the editor (Done) delivers to the
+clipboard and, through the spool, the folder (the file lands in the save folder, the spool is empty again), then the
+"Saved" toast appears at the bottom right with thumbnail and path and is never the foreground window; a dispatcher
+heartbeat (~1 ms) measures the longest UI-thread block from Done until the toast
+(`ui_thread_max_block_ms_during_output`); a second launch exits 0 and opens Settings in this instance.
+
+`--selftest-output` (editor off, a switchable fake in front of the save folder, the heartbeat running throughout):
+the clipboard's UI-thread cost for a 4K image (noise, ~25 MB PNG, and desktop-like); a local save (same bytes as the
+clipboard, spool empty, toast placement, auto-hide after 4 s, hover keeps it); a hostile pattern and `NUL` end to
+end; collisions `-1` to `-3` with the existing file untouched; an unreachable folder (the fake hangs like a dead SMB
+server): the image is accepted into the spool in ~0.1 s, the move times out after 10 s, image and sidecar stay in the
+spool, toast "Saved locally, will retry", tray count; the folder comes back and the scheduled retry delivers it; a
+real failure (a file where the folder should be), fixed, then **Retry now**; with `--real-unc`, one attempt at
+`\\shotgun-test.invalid\share`; and a child process whose prepared spool (image + sidecar, corrupt sidecar, orphan
+image, stale sidecar, temp file) must be delivered and cleaned at startup. It fails if the UI thread is ever blocked
+50 ms or the toast becomes the foreground window.
+
+`--selftest-settings` drives every Settings control: Dark / Light / System theme, the shortcut recorder through its
+own key handler (live modifiers, a key without a modifier rejected inline, a probe chord registered live, a conflict
+shown inline with the old shortcut kept, Esc, PrtScn on key-up), the toggles, the folder field (relative path
+rejected, a picked folder applied, the picker's start never a share), the pattern preview (unknown token, `CON`, 300
+characters, token chips), launch at sign-in, the spool card with Retry now, and the editor defaults; then
+settings.json must equal the live settings.
+
+Launch at sign-in writes the HKCU Run key only for the real profile; any run with `--profile-dir` keeps the value in
+a file inside the profile instead, and every automated run reads the real Run key before and after and fails if it
+changed.
 
 `--selftest-wysiwyg` opens the editor 1:1 on a 720x420 selection on the 100 % primary and on the 150 % monitor,
 draws one of every annotation type through the tools, reads the editor's own client area back from the composed
@@ -130,7 +189,11 @@ compares again. Each comparison runs with DWM corner rounding off on our window,
 (this decides the exit code), and as shipped with rounded corners, excluding corner squares too (informational:
 DWM's corner treatment touches a few pixels beyond the ring; `docs/FRICTION.md` P2-11).
 
-Unit tests (167): Core (pipeline, settings, geometry, IO, plus the editor model: undo / redo invariants, hit
+Unit tests (264): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
+collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
+timeout, a late finish, the backoff schedule, retry now, a delivery waking the others, startup retry, both crash
+windows, corrupt and invalid sidecars, orphans; the shortcut recorder, chord validation, the launch-at-sign-in fake;
+plus the editor model: undo / redo invariants, hit
 testing, Shift constraints, resize, step numbering, palette and style persistence round-trip, pixelate maths, text
 editing with grapheme clusters and IME composition, scene diff and tile runs); Rendering (a golden image per
 annotation type and one with all of them at 150 %, region updates bit-identical to a full render over 160 random
@@ -146,15 +209,18 @@ pen smoothing, shortcuts).
 Self-contained exe, 5 fresh processes, medians; budgets from `docs/budgets.json`. Every run includes the full
 annotation tour of `--selftest`.
 
-| Measure | Budget | Phase 2 | Phase 1 |
-| --- | --- | --- | --- |
-| Hotkey to overlay on screen | 95 ms | 87.5 ms (75.9-93.3) | 84.9 ms |
-| Selection confirmed to editor on screen | 50 ms | 39.7 ms (37.8-51.3) | 40.6 ms |
-| Cold start to tray | 350 ms | 272 ms | 254 ms |
-| Idle, private working set / private bytes | 60 / 150 MB | 49.1 / 125.6 MB | 39.6 / 115.7 MB |
-| After one capture, private working set | 130 MB | 115.1 MB | 109.6 MB |
-| Self-contained single file | 75 MB | 58.5 MiB | 57.3 MiB |
-| UI thread block during output | 50 ms | N/A until phase 3 | N/A |
+| Measure | Budget | Phase 3 | Phase 2 | Phase 1 |
+| --- | --- | --- | --- | --- |
+| Hotkey to overlay on screen | 95 ms | 86.7 ms (82.6-102.1) | 87.5 ms (75.9-93.3) | 84.9 ms |
+| Selection confirmed to editor on screen | 50 ms | 42.0 ms (36.3-46.1) | 39.7 ms (37.8-51.3) | 40.6 ms |
+| Cold start to tray | 350 ms | 273 ms | 272 ms | 254 ms |
+| Idle, private working set / private bytes | 60 / 150 MB | 47.5 / 124.1 MB | 49.1 / 125.6 MB | 39.6 / 115.7 MB |
+| After one capture, private working set | 130 MB | 117.2 MB | 115.1 MB | 109.6 MB |
+| Self-contained single file | 75 MB | 59.7 MiB | 58.5 MiB | 57.3 MiB |
+| UI thread block during output (max of 5) | 50 ms | 19.2 ms (median 13.0) | N/A | N/A |
+
+The clipboard costs the UI thread under 1 ms for a 4K image (`--selftest-output`); the work itself, 25-55 ms for a
+4K image whose PNG does not compress, runs on the clipboard thread.
 
 Keeping the editor open fast took three fixes (`docs/FRICTION.md` P2-16 to P2-18): no blocking gen-2 GC on the
 confirm path (Avalonia reports bitmap memory as GC pressure; the frozen frame, crop and canvas no longer do, and a
@@ -204,17 +270,20 @@ src/Shotgun.Core/              net10.0, no Windows/Avalonia: seams (ICaptureSour
                                CapturePipeline + OutputStage + EditorSession (canvas, incremental tiles), the editor
                                model (annotations, DocumentState + EditHistory, EditorController, text editing,
                                hit testing / handles), settings + JSON source-gen + store, geometry, PixelBuffer,
-                               TestPattern, IFileSystem / IClock, logging facade
+                               TestPattern, IFileSystem / IClock, file name patterns and sanitizing, the Spooler
+                               (spool and move, retries, recovery), shortcut recorder, logging facade
 src/Shotgun.Rendering/         SkiaSharp + HarfBuzzSharp only: SkiaImageRenderer (the one renderer for screen and
                                export, tiled), TextEngine (shaping, font fallback), PngEncoder / PngDecoder
 src/Shotgun.Tools/             net10.0, Core only: the eleven editor tools (seam 2), registered in AppHost.Compose
-src/Shotgun.Platform.Windows/  CsWin32: monitors/DPI, GDI capture, window snap, hotkey window, clipboard, DWM,
-                               single instance, rolling file log, cursor, memory counters, Explorer launcher
+src/Shotgun.Platform.Windows/  CsWin32: monitors/DPI, GDI capture, window snap, hotkey window, clipboard and the
+                               clipboard thread, DWM, single instance, Run key registration, rolling file log, cursor,
+                               memory counters, Explorer launcher
 src/Shotgun.App/               Shotgun.exe: AppHost (composition root), tray, overlay, editor window / view / toolbar,
-                               Settings placeholder, notification, destinations, harness (--selftest, --selftest-dpi,
-                               --selftest-wysiwyg, --bench-editor, --measure, --synthetic-frame)
+                               Settings, toast, destinations (clipboard, spool-backed folder, fake target), harness
+                               (--selftest, --selftest-dpi, --selftest-wysiwyg, --selftest-output, --selftest-settings,
+                               --bench-editor, --measure, --synthetic-frame)
 tests/Shotgun.Core.Tests/      pipeline order and encode-once, settings round-trip and corruption, geometry, IO,
-                               the editor model (history, hit testing, constraints, text editing, scene diff)
+                               file name patterns, the spool state machine, the shortcut recorder, the editor model
 tests/Shotgun.Rendering.Tests/ golden images per annotation type (synthetic), region == full render, footprints,
                                pixelate, text, PNG round trip, flattening on white
 tests/Shotgun.Tools.Tests/     the tools through the real controller and renderer

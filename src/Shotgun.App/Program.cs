@@ -48,23 +48,24 @@ internal static class Program
         if (options.IsAutomated) NativeCursor.DisableMovementForAutomation();
         Log.Info($"start: process start -> Main {Timing.PreMainMs:F1} ms; args: {string.Join(' ', args)}; profile: {(profile.IsIsolated ? profile.IsolatedRoot : "user")}");
 
+        // Every run with an isolated profile uses the profile-file fake for "launch at sign-in"; nothing here may
+        // write the real HKCU Run key (CLAUDE.md rule 5). Automated runs prove it: the value is read before and after.
+        string? runKeyBefore = options.IsAutomated ? RunKeyStartupRegistration.ReadValue() : null;
         try
         {
-            if (options.MeasureOut != null) return MeasureHarness.Run(options, profile);
-
-            var scope = SingleInstance.ScopeFor(profile.IsolatedRoot);
-            using var instance = SingleInstance.TryAcquire(scope);
-            if (instance == null)
+            int code = RunApp(options, profile, args);
+            if (options.IsAutomated)
             {
-                bool signalled = SingleInstance.SignalRunningInstance(scope);
-                Log.Info($"another instance is running (scope {scope}); asked it to open Settings: {signalled}; exiting");
-                return ExitOk;
+                var runKeyAfter = RunKeyStartupRegistration.ReadValue();
+                if (runKeyAfter != runKeyBefore)
+                {
+                    Log.Error($"RUN KEY CHANGED during an automated run: before {(runKeyBefore == null ? "no Shotgun value" : "a Shotgun value")}, after {(runKeyAfter == null ? "none" : "a Shotgun value")}");
+                    return ExitFailure;
+                }
+                if (runKeyAfter == null) Log.Info("real Run key: no Shotgun value before or after this run");
+                else Log.Warn("real Run key: a Shotgun value exists (the user's own registration), unchanged by this run");
             }
-
-            Startup = new StartupContext(options, profile, instance);
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
-            Log.Info($"exit code {ExitCode}");
-            return ExitCode;
+            return code;
         }
         catch (Exception ex)
         {
@@ -75,6 +76,25 @@ internal static class Program
         {
             Log.SetSink(null);
         }
+    }
+
+    private static int RunApp(AppOptions options, ProfilePaths profile, string[] args)
+    {
+        if (options.MeasureOut != null) return MeasureHarness.Run(options, profile);
+
+        var scope = SingleInstance.ScopeFor(profile.IsolatedRoot);
+        using var instance = SingleInstance.TryAcquire(scope);
+        if (instance == null)
+        {
+            bool signalled = SingleInstance.SignalRunningInstance(scope);
+            Log.Info($"another instance is running (scope {scope}); asked it to open Settings: {signalled}; exiting");
+            return ExitOk;
+        }
+
+        Startup = new StartupContext(options, profile, instance);
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+        Log.Info($"exit code {ExitCode}");
+        return ExitCode;
     }
 
     // Also used by the XAML previewer.

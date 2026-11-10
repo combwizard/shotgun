@@ -360,20 +360,63 @@ internal static class SelfTest
         Require(editor.Session?.ImageSize == rect.Size, $"Enter confirmed {editor.Session?.ImageSize}, snap target was {rect.Size}");
         r["enter_snap_rect"] = $"{rect} ({(session.SnapWindow == null ? "monitor" : "window")}, editor 1:1={editor.View.IsOneToOne})";
 
-        // Enter in the editor = Done: the pipeline delivers to every enabled destination and the editor closes.
-        Require(editor.HandleKey(Key.Enter, KeyModifiers.None), "Enter not handled by the editor");
-        var result = await WithTimeout(cap.Run, 15000, "pipeline end after Done");
-        Require(result.Status == PipelineStatus.Delivered && result.Report != null, $"Done: pipeline ended {result.Status}");
-        var order = string.Join(",", result.Report!.Results.Select(x => x.DestinationId));
-        Require(order == $"{OutputIds.Clipboard},{OutputIds.Folder}" && result.Report.AllSucceeded, $"Done delivered [{order}], all ok {result.Report.AllSucceeded}");
-        var path = result.Report.For(OutputIds.Folder)!.Location!;
-        RequireInsideProfile(host, path);
-        using (var decoded = PngDecoder.Decode(await File.ReadAllBytesAsync(path)))
+        // Enter in the editor = Done: clipboard, then the folder through spool and move, then the toast (V1.md 1.5).
+        // The UI thread is watched from Enter until the toast is on screen (gate: ui_thread_max_block_ms_during_output).
+        var toastShown = new TaskCompletionSource<ToastContent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnToast(Core.Output.OutputReport _, ToastContent t)
         {
-            Require(decoded.ContentEquals(expected), $"Done: saved PNG ({decoded.Size}) differs from the snapped region ({rect.Size})");
+            if (t.Kind != ToastKind.Progress) toastShown.TrySetResult(t);
         }
-        Require(host.Editor.Open == null, "editor still open after Done");
-        r["enter_snap_done"] = $"ok: {order}";
+        int foregroundHits = 0;
+        host.DeliveryToastShown += OnToast;
+        try
+        {
+            using var hb = new UiHeartbeat(() =>
+            {
+                if (host.Toasts.IsCreated && host.Toasts.Window.Current != null && Dwm.Foreground() == host.Toasts.Window.Hwnd) foregroundHits++;
+            });
+            hb.Phase = "Done: editor closes, encode, clipboard, spool";
+            Require(editor.HandleKey(Key.Enter, KeyModifiers.None), "Enter not handled by the editor");
+            var result = await WithTimeout(cap.Run, 15000, "pipeline end after Done");
+            Require(result.Status == PipelineStatus.Delivered && result.Report != null, $"Done: pipeline ended {result.Status}");
+            var order = string.Join(",", result.Report!.Results.Select(x => x.DestinationId));
+            Require(order == $"{OutputIds.Clipboard},{OutputIds.Folder}" && result.Report.AllSucceeded, $"Done delivered [{order}], all ok {result.Report.AllSucceeded}");
+            hb.Phase = "move out of the spool";
+            var final = await WithTimeout(result.Report.For(OutputIds.Folder)!.FinalAsync(), 15000, "move out of the spool");
+            Require(final is { Success: true, Location: not null }, $"Done: the move to the folder failed: {final.Error}");
+            var path = final.Location!;
+            RequireInsideProfile(host, path);
+            Require(Path.GetDirectoryName(path) == host.Folder.TargetFolder, $"saved to {path}, not into {host.Folder.TargetFolder}");
+            using (var decoded = PngDecoder.Decode(await File.ReadAllBytesAsync(path)))
+            {
+                Require(decoded.ContentEquals(expected), $"Done: saved PNG ({decoded.Size}) differs from the snapped region ({rect.Size})");
+            }
+            var spoolLeft = Directory.Exists(host.Profile.SpoolDirectory) ? Directory.GetFiles(host.Profile.SpoolDirectory).Length : 0;
+            Require(host.Spool.PendingCount == 0 && spoolLeft == 0, $"spool not empty after the move: {host.Spool.PendingCount} pending, {spoolLeft} files");
+            Require(host.Editor.Open == null, "editor still open after Done");
+
+            hb.Phase = "toast";
+            var toast = await WithTimeout(toastShown.Task, 5000, "the output toast");
+            Require(toast.Kind == ToastKind.Success && toast.Title == "Saved" && toast.Body == path && toast.RevealPath == path && toast.Thumbnail != null,
+                $"toast: {toast.Kind} '{toast.Title}' '{toast.Body}' thumbnail {toast.Thumbnail != null}");
+            await Task.Delay(300); // the slide-in
+            var tw = host.Toasts.Window;
+            var tf = Dwm.GetFrameBounds(tw.Hwnd);
+            var work = MonitorLayout.Primary(Monitors.Enumerate()).WorkArea;
+            Require(work.Contains(tf) && work.Right - tf.Right < 40 && work.Bottom - tf.Bottom < 40, $"toast at {tf}, not at the bottom right of the primary work area {work}");
+            Require(foregroundHits == 0 && Dwm.Foreground() != tw.Hwnd && Dwm.HasNoActivate(tw.Hwnd), $"toast became the foreground window ({foregroundHits} samples) or can be activated");
+            r["ui_thread_max_block_ms_during_output"] = hb.MaxGapMs;
+            r["ui_thread_max_block_during_output_phase"] = hb.MaxGapPhase;
+            r["ui_heartbeat_period_ms"] = hb.MeanPeriodMs;
+            r["output_toast"] = $"{toast.Title}: {Path.GetFileName(path)} at {tf}, never foreground ({hb.Ticks} samples)";
+            Log.Info($"selftest: Done -> clipboard + spool + move + toast; UI thread max block {hb.MaxGapMs:F1} ms ({hb.MaxGapPhase}), heartbeat period {hb.MeanPeriodMs:F2} ms");
+            tw.Dismiss("selftest");
+            r["enter_snap_done"] = $"ok: {order}, moved to {Path.GetFileName(path)}";
+        }
+        finally
+        {
+            host.DeliveryToastShown -= OnToast;
+        }
     }
 
     /// <summary>

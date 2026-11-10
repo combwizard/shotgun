@@ -16,9 +16,12 @@
         TransparencyBackgroundFallback="{DynamicResource ToolbarBackground}"
         Background="{DynamicResource ToolbarTint}"
         FontFamily="{StaticResource UiFont}">
-  <!-- Tool buttons are generated from the EditorToolRegistry (seam 2); palette and stroke sizes from EditorPalette. -->
+  <!-- Tool buttons are generated from the EditorToolRegistry (seam 2); palette and stroke sizes from EditorPalette.
+       One row (~1100 DIP) where the work area allows; on narrower work areas (a 1366x768 laptop at 125 % is 1093 DIP)
+       the palette and stroke sizes move to a second row and the toolbar is ~760 DIP wide, every function still there. -->
   <Border Padding="6,6">
-    <StackPanel Orientation="Horizontal" Spacing="2">
+    <StackPanel x:Name="Rows" Spacing="4">
+    <StackPanel x:Name="Row1" Orientation="Horizontal" Spacing="2">
       <Border x:Name="Grip" Width="16" Height="36" Background="Transparent" Cursor="SizeAll"
               ToolTip.Tip="Drag to move the editor">
         <PathIcon Width="10" Height="16" Foreground="{DynamicResource TextSecondary}"
@@ -27,15 +30,15 @@
 
       <StackPanel x:Name="ToolsPanel" Orientation="Horizontal" Spacing="2" />
 
-      <Rectangle Classes="divider" />
+      <Rectangle x:Name="ToolsDivider" Classes="divider" />
 
       <StackPanel x:Name="SwatchPanel" Orientation="Horizontal" Spacing="0" />
 
-      <Rectangle Classes="divider" />
+      <Rectangle x:Name="SwatchDivider" Classes="divider" />
 
       <StackPanel x:Name="StrokePanel" Orientation="Horizontal" Spacing="2" />
 
-      <Rectangle Classes="divider" />
+      <Rectangle x:Name="StrokeDivider" Classes="divider" />
 
       <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)">
         <TextBlock Classes="glyph" Text="&#xE7A7;" />
@@ -61,6 +64,8 @@
       <Button x:Name="CloseButton" Classes="tool" ToolTip.Tip="Close (Esc)">
         <TextBlock Classes="glyph" Text="&#xE711;" />
       </Button>
+    </StackPanel>
+    <StackPanel x:Name="Row2" Orientation="Horizontal" Spacing="2" IsVisible="False" Margin="18,0,0,0" />
     </StackPanel>
   </Border>
 </Window>

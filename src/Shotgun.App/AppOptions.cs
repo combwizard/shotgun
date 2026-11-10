@@ -27,6 +27,21 @@ internal sealed class AppOptions
     /// <summary>--selftest-wysiwyg: editor on screen vs exported PNG, every annotation type, on the 100 % and the high-DPI monitor.</summary>
     public bool SelfTestWysiwyg { get; private set; }
 
+    /// <summary>--selftest-output: the output pipeline checks of V1.md 3.5 (local target, unreachable target, retry, collisions, sanitizing, toast).</summary>
+    public bool SelfTestOutput { get; private set; }
+
+    /// <summary>--selftest-settings: opens Settings and drives every control through its own handlers.</summary>
+    public bool SelfTestSettings { get; private set; }
+
+    /// <summary>--selftest-spool-recovery: child of --selftest-output; checks that the spool it was given is delivered at startup.</summary>
+    public bool SelfTestSpoolRecovery { get; private set; }
+
+    /// <summary>--real-unc: --selftest-output also tries one real, unresolvable UNC path (<c>\\shotgun-test.invalid\share</c>), once.</summary>
+    public bool RealUnc { get; private set; }
+
+    /// <summary>--fake-target ok|slow|unreachable|failing: the save folder behaves like a healthy, slow, hung or failing share (testing only).</summary>
+    public Output.FakeTargetMode? FakeTarget { get; private set; }
+
     /// <summary>--bench-editor FILE: commit / redraw latency of the editor on a 4K synthetic capture, written as JSON.</summary>
     public string? BenchEditorOut { get; private set; }
 
@@ -70,7 +85,8 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery
+        || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
@@ -78,6 +94,9 @@ internal sealed class AppOptions
         SelfTest ? (ChildResult != null ? "child" : "selftest") :
         SelfTestDpi ? "dpi-test" :
         SelfTestWysiwyg ? "wysiwyg-test" :
+        SelfTestOutput ? "output-test" :
+        SelfTestSettings ? "settings-test" :
+        SelfTestSpoolRecovery ? "spool-recovery" :
         BenchEditorOut != null ? "bench-editor" : "app";
 
     public static AppOptions Parse(IReadOnlyList<string> args)
@@ -97,6 +116,20 @@ internal sealed class AppOptions
                 case "--selftest": o.SelfTest = true; break;
                 case "--selftest-dpi": o.SelfTestDpi = true; break;
                 case "--selftest-wysiwyg": o.SelfTestWysiwyg = true; break;
+                case "--selftest-output": o.SelfTestOutput = true; break;
+                case "--selftest-settings": o.SelfTestSettings = true; break;
+                case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
+                case "--real-unc": o.RealUnc = true; break;
+                case "--fake-target":
+                    o.FakeTarget = Next().ToUpperInvariant() switch
+                    {
+                        "OK" => Output.FakeTargetMode.Ok,
+                        "SLOW" => Output.FakeTargetMode.Slow,
+                        "UNREACHABLE" => Output.FakeTargetMode.Unreachable,
+                        "FAILING" => Output.FakeTargetMode.Failing,
+                        var v => throw new FormatException($"--fake-target expects ok|slow|unreachable|failing, got '{v}'"),
+                    };
+                    break;
                 case "--bench-editor": o.BenchEditorOut = Next(); break;
                 case "--synthetic-frame": o.SyntheticFrame = true; break;
                 case "--measure": o.MeasureOut = Next(); break;
@@ -133,6 +166,8 @@ internal sealed class AppOptions
         if (o.IsAutomated && o.ProfileDir == null)
             throw new FormatException("automated runs (--selftest*, --measure) require --profile-dir <temp dir>");
         if (o.Runs is < 1 or > 50) throw new FormatException("--runs must be 1..50");
+        if (o.FakeTarget != null && o.ProfileDir == null)
+            throw new FormatException("--fake-target needs --profile-dir (a fake target is for testing; it must never meet the real profile)");
         return o;
     }
 }
