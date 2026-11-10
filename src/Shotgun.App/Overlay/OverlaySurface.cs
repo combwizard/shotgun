@@ -312,7 +312,11 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
             // 2. Dim everything except the highlight (the on-screen editor's region, or the snap / drag highlight).
             var hl = editor != null ? editor.ShownRegion : session.Highlight;
             var local = hl is { } h ? h.Intersect(mon.Bounds) : PxRect.Empty;
-            if (local.IsEmpty)
+            if (editor is { DimsOutsideRegion: false })
+            {
+                // Annotating before any region exists: the frozen screen stays undimmed (V1.md 1.4.1).
+            }
+            else if (local.IsEmpty)
             {
                 context.DrawRectangle(DimBrush, null, LR(mon.Bounds));
             }

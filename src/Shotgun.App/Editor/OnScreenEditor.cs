@@ -142,6 +142,14 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
         }
     }
 
+    /// <summary>
+    /// Whether the overlays dim what lies outside <see cref="ShownRegion"/>. While picking a region they do (today's
+    /// capture look); once a region exists they do (what is not dimmed is what is exported). Annotating before any
+    /// region exists shows the frozen screen undimmed: there is nothing to tell apart yet, and dimming it all would
+    /// hide the annotations being drawn.
+    /// </summary>
+    public bool DimsOutsideRegion => IsRegionTool || HasRegion;
+
     public bool ShowsRegionHandles => IsRegionTool && HasRegion;
 
     public bool ShowsCrosshair => IsRegionTool;

@@ -50,7 +50,8 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   Crop button), selects as the overlay always does (drag, or hover and click a window); once there is a region its
   handles resize it, a drag inside moves it, a drag outside draws a new one and a double-click inside removes it.
   Every other tool works anywhere on the frozen screen, before or after the region exists; the region decides what is
-  saved, and everything outside it (annotations included) stays dimmed. While you drag, the toolbar moves to the
+  saved, and once it exists everything outside it (annotations included) is dimmed; before that, drawing shows the
+  screen undimmed. While you drag, the toolbar moves to the
   bottom of the monitor when the cursor or the region reaches it. Enter or Done copies and saves, Ctrl+C copies,
   Ctrl+S saves, and each of them closes the overlay (without a region they take the window under the cursor, or its
   monitor). Esc or right-click closes; with annotations it first asks in the toolbar ("Discard your edits?", Esc
