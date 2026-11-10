@@ -69,7 +69,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         _instance = startup.Instance;
         Options = startup.Options;
         Profile = startup.Profile;
-        SettingsStore = new SettingsStore(Profile.SettingsFile, PhysicalFileSystem.Instance, SystemClock.Instance);
+        SettingsService = new SettingsService(new SettingsStore(Profile.SettingsFile, PhysicalFileSystem.Instance, SystemClock.Instance));
         // Launch at sign-in: the real HKCU Run key only for the real profile. Any isolated profile (every automated
         // run, and manual runs with --profile-dir) keeps the value in a file inside the profile (CLAUDE.md rule 5).
         StartupRegistration = Profile.IsIsolated
@@ -81,9 +81,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     public ProfilePaths Profile { get; }
 
-    public SettingsStore SettingsStore { get; }
+    /// <summary>The settings: current value, updates, gates, saving (docs/SETTINGS.md 3.2).</summary>
+    public SettingsService SettingsService { get; }
 
-    public AppSettings Settings { get; private set; } = new();
+    public SettingsStore SettingsStore => SettingsService.Store;
+
+    public AppSettings Settings => SettingsService.Current;
 
     public IReadOnlyList<MonitorInfo> CurrentMonitors { get; private set; } = [];
 
@@ -201,6 +204,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         }
 
         Compose();
+        // After the reactors (theme, spool timeout), as before: windows hear of a change once it has taken effect.
+        SettingsService.Changed += _ => SettingsChanged?.Invoke();
         // Pending images from an earlier run are retried now, on the spool's worker (V1.md 1.5).
         Spool.Start(() => Folder.TargetFolder);
 
@@ -403,6 +408,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Spool = new Spooler(Profile.SpoolDirectory, PhysicalFileSystem.Instance, targetFs, TimeProvider.System,
             new SpoolOptions { MoveTimeout = TimeSpan.FromSeconds(Settings.Output.FolderTimeoutSeconds) });
         Spool.Changed += e => Dispatcher.UIThread.Post(() => OnSpoolChanged(e));
+        // Reactor: the move timeout applies to the next attempt of every image, including Retry now (not only to new saves).
+        SettingsService.Changed += c =>
+        {
+            if (c.Before.Output.FolderTimeoutSeconds != c.After.Output.FolderTimeoutSeconds)
+                Spool.Options = Spool.Options with { MoveTimeout = TimeSpan.FromSeconds(c.After.Output.FolderTimeoutSeconds) };
+        };
 
         // Output destinations (seam 3), clipboard before folder.
         ClipboardThread = new ClipboardThread();
@@ -423,19 +434,19 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     /// <summary>Remembers the editor's colour and stroke size across sessions (V1.md 1.4).</summary>
     private void SaveEditorStyle(string color, StrokeSize stroke) =>
-        UpdateSettings(s => s with { Editor = s.Editor with { DefaultColor = color, DefaultStroke = stroke } }, $"editor style {color} {stroke}");
+        UpdateSettings(s => s with { Editor = s.Editor with { DefaultColor = color, DefaultStroke = stroke } }, $"editor style {color} {stroke}", ChangeOrigin.Editor);
 
     /// <summary>The next <c>{counter}</c> value; advances and persists it.</summary>
     private int TakeCounter()
     {
         int n = Settings.Output.NextCounter;
-        UpdateSettings(s => s with { Output = s.Output with { NextCounter = n + 1 } }, $"file name counter {n + 1}");
+        UpdateSettings(s => s with { Output = s.Output with { NextCounter = n + 1 } }, $"file name counter {n + 1}", ChangeOrigin.Pipeline);
         return n;
     }
 
     /// <summary>A taken <c>{counter}</c> value whose image never reached the spool: the counter goes back to it, unless a later save moved it on.</summary>
     private void ReturnCounter(int n) =>
-        UpdateSettings(s => s.Output.NextCounter == n + 1 ? s with { Output = s.Output with { NextCounter = n } } : s, $"file name counter back to {n} (the image was not saved)");
+        UpdateSettings(s => s.Output.NextCounter == n + 1 ? s with { Output = s.Output with { NextCounter = n } } : s, $"file name counter back to {n} (the image was not saved)", ChangeOrigin.Pipeline);
 
     /// <summary>Memory diagnostics: commit (private bytes), resident private memory, and the GC's share of commit.</summary>
     public static void LogMemory(string when)
@@ -449,89 +460,44 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     private void LoadSettings()
     {
-        var result = SettingsStore.Load();
-        Settings = result.Settings;
-        Log.Info($"settings: {result.Status} from {SettingsStore.Path}");
+        var result = SettingsService.Load();
+        Log.Info($"settings: {result.Status} from {SettingsStore.Path}" + (result.Status == SettingsLoadStatus.Loaded && result.FileVersion != AppSettings.CurrentVersion ? $" (file version {result.FileVersion})" : ""));
         if (result.Status == SettingsLoadStatus.Corrupt)
         {
             ShowStartupToast(new ToastContent(ToastKind.Warning, "Settings were reset",
                 $"settings.json could not be read and was renamed to {Path.GetFileName(result.QuarantinedPath ?? "settings.json.bad")}.",
                 "Shotgun is using the defaults.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
         }
+        else if (result.IsFromNewerVersion)
+        {
+            ShowStartupToast(new ToastContent(ToastKind.Warning, "Settings will not be saved",
+                "settings.json is from a newer version of Shotgun.",
+                "Shotgun uses what it understands. Changes you make now last until you quit.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
+        }
         if (Options.ForceTheme == null) SetThemeVariant(Settings.General.Theme);
+        // Reactor: the theme applies at once (in-app only, no system setting). As before, a theme picked in Settings
+        // applies even under --force-theme; only the theme loaded at start-up yields to it.
+        SettingsService.Changed += c =>
+        {
+            if (c.Before.General.Theme != c.After.General.Theme) SetThemeVariant(c.After.General.Theme);
+        };
     }
 
     /// <summary>Applies a change now and persists it: atomic write (temp + rename), coalesced, on a worker.</summary>
-    public void UpdateSettings(Func<AppSettings, AppSettings> change, string what)
-    {
-        ArgumentNullException.ThrowIfNull(change);
-        var before = Settings;
-        var after = change(before);
-        if (after == before) return;
-        Settings = after;
-        Log.Info($"settings: {what}");
-        QueueSave(after);
-        // The move timeout applies to the next attempt of every image, including Retry now (not only to new saves).
-        if (Spool != null && before.Output.FolderTimeoutSeconds != after.Output.FolderTimeoutSeconds)
-            Spool.Options = Spool.Options with { MoveTimeout = TimeSpan.FromSeconds(after.Output.FolderTimeoutSeconds) };
-        SettingsChanged?.Invoke();
-    }
+    public void UpdateSettings(Func<AppSettings, AppSettings> change, string what) => UpdateSettings(change, what, ChangeOrigin.Ui);
+
+    /// <inheritdoc cref="SettingsService.Update"/>
+    public void UpdateSettings(Func<AppSettings, AppSettings> change, string what, ChangeOrigin origin) => SettingsService.Update(change, what, origin);
 
     /// <summary>--selftest-faults: settings writes take this long (to prove Quit waits for the last one).</summary>
-    public TimeSpan InjectedSettingsWriteDelay { get; set; }
-
-    private readonly object _saveLock = new();
-    private AppSettings? _pendingSave;
-    private bool _saveRunning;
-    private Task _settingsSave = Task.CompletedTask;
-
-    /// <summary>One writer at a time; a burst of changes (typing a pattern) becomes one write of the latest state.</summary>
-    private void QueueSave(AppSettings snapshot)
+    public TimeSpan InjectedSettingsWriteDelay
     {
-        lock (_saveLock)
-        {
-            _pendingSave = snapshot;
-            if (_saveRunning) return;
-            _saveRunning = true;
-            _settingsSave = Task.Run(SaveLoop);
-        }
-    }
-
-    private void SaveLoop()
-    {
-        while (true)
-        {
-            AppSettings? s;
-            lock (_saveLock)
-            {
-                s = _pendingSave;
-                _pendingSave = null;
-                if (s == null)
-                {
-                    _saveRunning = false;
-                    return;
-                }
-            }
-            try
-            {
-                if (InjectedSettingsWriteDelay > TimeSpan.Zero) Thread.Sleep(InjectedSettingsWriteDelay);
-                SettingsStore.Save(s);
-            }
-            catch (Exception ex)
-            {
-                Log.Warn("settings: could not save", ex);
-            }
-        }
+        get => SettingsService.InjectedWriteDelay;
+        set => SettingsService.InjectedWriteDelay = value;
     }
 
     /// <summary>Completes when every settings write queued so far has finished (tests).</summary>
-    public Task SettingsSaved
-    {
-        get
-        {
-            lock (_saveLock) return _settingsSave;
-        }
-    }
+    public Task SettingsSaved => SettingsService.Saved;
 
     private void ApplyForcedTheme()
     {
@@ -547,12 +513,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         _ => ThemeVariant.Default, // follows the system live
     };
 
-    /// <summary>Settings' theme choice: applies at once (in-app only, no system setting) and persists.</summary>
-    public void ApplyTheme(ThemePreference theme)
-    {
-        SetThemeVariant(theme);
+    /// <summary>Settings' theme choice: applies at once (the theme reactor; in-app only, no system setting) and persists.</summary>
+    public void ApplyTheme(ThemePreference theme) =>
         UpdateSettings(s => s with { General = s.General with { Theme = theme } }, $"theme {theme}");
-    }
 
     public ThemeVariant RequestedTheme => _app.RequestedThemeVariant ?? ThemeVariant.Default;
 
@@ -1065,16 +1028,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     /// Settings changes are written on a worker; a change made just before Quit (the last colour picked, a counter
     /// taken by the last save) would be lost with the process. Waits for it, at most <see cref="SettingsFlushOnQuit"/>.
     /// </summary>
-    private void FlushSettings()
-    {
-        Task pending;
-        lock (_saveLock) pending = _settingsSave;
-        if (pending.IsCompleted) return;
-        long t0 = Timing.Now;
-        bool done = pending.Wait(SettingsFlushOnQuit);
-        if (done) Log.Info($"settings: last write finished {Timing.Ms(t0, Timing.Now):F0} ms into quit");
-        else Log.Warn($"settings: the last write did not finish within {SettingsFlushOnQuit.TotalSeconds:F0} s; quitting anyway");
-    }
+    private void FlushSettings() => SettingsService.Flush(SettingsFlushOnQuit);
 
     /// <summary>
     /// WM_DISPLAYCHANGE (layout, resolution, rotation, HDR on or off): the HDR detection is re-run on the next capture
@@ -1160,6 +1114,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Spool?.Dispose();
         FakeTarget?.Dispose();
         ClipboardThread?.Dispose();
+        SettingsService.Dispose();
         if (_tray != null)
         {
             _tray.IsVisible = false;

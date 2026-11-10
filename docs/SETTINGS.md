@@ -140,12 +140,15 @@ Changes to how it is loaded:
 
 - **Migrations** are ordered steps, one per version, over `System.Text.Json.Nodes` before typed deserialization
   (`Settings/Migration/`). The v1 to v2 step moves out of `Normalize`; it stays content-based, because v1 files
-  without a `version` member exist. Before a migration rewrites the file, the original is copied to
-  `settings.json.v<old>.bak`. A current-version file takes a fast path that does not build a node tree.
+  without a `version` member exist; such a file counts as version 1. The migrated file is written at load.
+  Before that, the original is copied to `settings.json.v<old>.bak`; if the copy fails, the file is left as it
+  is. A current-version file takes a fast path that does not build a node tree.
 - **A file from a newer version** is loaded as far as it can be read and is never saved with a lower version
   number: the app keeps running on what it understood, saving is turned off for the session, and a toast says
   so.
-- **Unknown members survive** a load and save, at every level (`[JsonExtensionData]`).
+- **Unknown members survive** a load and save, at every level (`[JsonExtensionData]`). The type that holds
+  them compares by content, because the settings records must keep value equality: the service treats an
+  update that changes nothing as no change.
 - **An unknown enum word** becomes the default with a logged issue. It no longer quarantines the whole file.
 - **`Normalize` is per section**: each section record repairs its own values and reports its issues.
 - A corrupt file is still renamed to `settings.json.bad-<timestamp>` with a toast.
@@ -192,17 +195,28 @@ public interface ISettingGate
 ```
 
 - `UpdateAsync` runs every gate that applies. If one refuses, `Current` and the file are untouched and the
-  error goes back to the caller, which shows it in the row and puts the control back.
-- A gate that awaits does not hold a stale snapshot: after the await the change function is applied again to
-  the then-current settings.
+  error goes back to the caller, which shows it in the row and puts the control back. Gates that had already
+  applied for the same change are undone, by calling them with before and after swapped.
+- `Update` does not run gates. A change that a gate applies to throws there, so a gate cannot be skipped by
+  using the synchronous call.
+- Gated updates run one at a time. After the gates, the change function is applied again to the then-current
+  settings, so a change made meanwhile (a counter, the editor's style) is kept. This is correct because only
+  gated updates change what gates look at.
+- While a gated update is pending the service says so (`IsGatePending`, with an event), so Undo, Redo and the
+  row that started it can be disabled.
 - Gates are implemented in `Shotgun.App` (`HotkeyGate`: register first, keep the old chord on failure;
   `StartupGate`) and added in `Compose`.
 
 ### 3.4 Settings and state
 
-Some members of `AppSettings` are state the app writes, not settings the user sets: `Output.NextCounter`, the
-editor's last used colour and stroke, the cached `General.LaunchAtSignIn`. They are listed in one explicit
-table (`SettingsSchema.StateKeys`), so "reset to default", undo and the coverage test treat them correctly.
+A member of `AppSettings` that the app writes for itself and that has no row is state, not a setting. Today
+that is `Output.NextCounter`. State members are listed in one explicit table (`SettingsSchema.StateKeys`):
+reset-all leaves them alone, the history never sees them, and the coverage test accepts them without a
+descriptor. A member is in that table or has a descriptor, never both.
+
+A member that has a row and is also written elsewhere is a setting: the editor's colour and stroke (the editor
+remembers the last ones picked) and launch at sign-in (the stored flag is a cache; its row reads the Run key).
+Such a setting is undoable like any other, and the history's stale check (4.4) covers the other writer.
 
 ### 3.5 Window state
 
@@ -300,7 +314,9 @@ internal sealed record SettingRow(SettingDescriptor Descriptor,
   changed it (the editor remembering its style, the pipeline taking a counter), the entry is dropped.
 - If a gate refuses (the old shortcut is now taken), the history does not move and the row shows the error.
 - One history operation at a time; Undo and Redo are disabled while a gate is pending.
-- Only changes made in the window are recorded. State keys (3.4) and window state (3.5) are not.
+- Only changes made in the window are recorded. State members (3.4) have no row and so never enter the
+  history; window state (3.5) is not recorded either.
+- A stale entry is skipped and the next one is applied in the same Undo. Redo commits with the origin `Undo`.
 - Coalescing: one entry per slider drag (thumb drag start to end); one entry for typing while focus stays in a
   box; otherwise the same key within 1 s.
 - After an undo or redo the screen with that row is shown and the row's control gets the focus.
@@ -472,7 +488,8 @@ the desktop lock.
 - History: coalescing and stale entries with a fake clock; a refused undo leaves the history where it was.
 - Schema: unique keys; lens laws for every descriptor (get after set returns the value; set of the current
   value changes nothing); each default equals the value in `new AppSettings()`.
-- **Coverage**: reflect over the leaves of `AppSettings`; each has a descriptor or is in `StateKeys`.
+- **Coverage**: reflect over the leaves of `AppSettings` (not `Version`, not the unknown-member holders); each
+  has a descriptor or is in `StateKeys`, never both.
 - Alt+digit routing; "On this page" selection for given offsets.
 
 **Self-tests**
@@ -487,6 +504,8 @@ the desktop lock.
   `SystemControlFocusVisualPrimaryBrush`) resolve to the Shotgun accent in both variants; the toolbar and
   toast use the tokens; sample sheets are written to `--shots-dir` (synthetic content, kept local).
 - `--selftest-dpi` case 7 keeps its frame and snap checks on the new window and drops the Mica check.
+- A self-test that seeds a corrupt or newer-version file gets a start-up toast; it waits for that toast to
+  clear before it expects any other toast.
 
 **By hand**: tray click, recording a physical shortcut, IME in the text fields, the folder picker, snap layouts
 on the maximise button.

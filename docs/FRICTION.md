@@ -322,3 +322,39 @@ isolated profile.
 - **My-mistake count:** 4 (P7-1, -2, -5, -6).
 - **Runtime fix rounds:** 4 (P7-3 twice, P7-4, P7-5), each found by a unit test or `--selftest-onscreen`, never by a
   person looking at the screen.
+
+## Phase 8: settings model and service (settings redesign phase 1, 2026-11-11)
+
+`docs/SETTINGS.md` sections 3.1 to 3.4, the schema types of 4.1 and `SettingsHistory` (4.4), with no visible change:
+`SettingsService` took the current value, updates, gates and the save loop out of `AppHost`, which keeps one-line
+forwarders, so the Settings window and the harness are unchanged. Loading went to ordered migration steps over
+`System.Text.Json.Nodes`, unknown members are kept at every level, and an unknown enum word no longer quarantines the
+file. Stack unchanged. Every visible run went through `tools/with-lock.ps1` with an isolated profile.
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P8-1 | MY-MISTAKE (tooling) | — | Two Bash heredocs (a C# file, a Python edit script) failed to parse again ("unexpected EOF while looking for matching `'`"), although P7-1 already said to write edit scripts as files. Both were rewritten as files. | 2 |
+| P8-2 | MY-MISTAKE | 3 | CA1000 (static members on the generic `LenientEnumConverter<TEnum>`), then CA1711 on the helper class I moved them to (`LenientEnum` ends in "Enum"); now `UnknownEnumValue.Of<T>()` / `Is<T>()`. CA1001: `SettingsService` owns the `SemaphoreSlim` that serializes gated updates, so it is `IDisposable` and `AppHost.Dispose` disposes it. | 2 |
+| P8-3 | MY-MISTAKE | 9 | A multi-line raw string literal inside an `[InlineData]` attribute (CS8997: the closing quotes must be on their own line); a plain string with `\n` now. xUnit2013 on `Assert.Equal(n, steps.Count)` with n = 1; the test now compares the list of `FromVersion`s with `Enumerable.Range`. | 2 |
+| P8-4 | — | 0 | **Trim and AOT check.** `[JsonExtensionData]` on a property of a `Dictionary<string, JsonElement>` subclass (`UnknownJsonMembers`, with structural `Equals`) is accepted by the source generator and round-trips; `JsonNode.Parse`, `JsonSerializer.Deserialize(JsonNode, JsonTypeInfo<T>)`, `JsonObject` indexer assignment of `string` and `int` (implicit conversions), `JsonValue.TryGetValue<T>`, `Enum.TryParse<T>`, `Enum.IsDefined<T>` and `Enum.ToObject` produce no IL2xxx or IL3xxx warning, neither in Core (`IsAotCompatible`) nor in the trimmed self-contained publish. The source-generation options' `Converters` list replaces `UseStringEnumConverter`. | — |
+
+### Runtime and design (found by tests, the self-tests or measurement)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P8-5 | MISSING-DOCS | `Utf8JsonReader` throws `JsonReaderException`, an internal subclass of `JsonException` (the docs name only `JsonException`), so `Assert.Throws<JsonException>` (exact type) failed for empty and truncated input. The store catches `JsonException`, which covers it; the test uses `Assert.ThrowsAny`. | 1 |
+| P8-6 | — | **Design: value equality with unknown members.** `SettingsService` treats an update whose result equals the current value as no change, and `--selftest-settings` requires the reloaded file to equal the live settings. A plain `Dictionary<string, JsonElement>` for `[JsonExtensionData]` compares by reference and would have made every two loads of the same file unequal. `UnknownJsonMembers` compares names and `JsonElement.DeepEquals` values (hash: names only, order-independent), and `Normalize` turns an empty one into null so that a file without unknown members still equals `new AppSettings()`. Unit tests: two loads are equal, a copy of every section is no change. | — |
+| P8-7 | — | **Design: an unknown enum word.** A `JsonConverter` knows neither the property it reads nor that property's default (`StrokeSize`'s is `Medium`, not 0), and cannot return issues. `LenientEnumConverter<TEnum>` therefore reads an unknown word as an undefined sentinel (`int.MinValue`) and reports the word through a thread-static collector that the store opens around deserialization; each section's `Normalize` replaces the sentinel with its own default without a second message. Numbers are still read as values, as `UseStringEnumConverter` did. | — |
+| P8-8 | — | **Design: the fast path.** The store reads the top-level `version` with one `Utf8JsonReader` pass (no allocation; it also rejects malformed JSON and a non-object top level) and only builds a `JsonNode` tree for a file older than the current version. A file without `version` counts as version 1; the v1 to v2 step decides by content and leaves a v2-shaped file unchanged. A migrated file is copied to `settings.json.v<old>.bak` and rewritten at load; if the copy fails it is not rewritten. A newer file keeps its own `version` in memory and saving is off for the session. | — |
+| P8-9 | — | `--selftest-output` fails ("timed out waiting for the Saved toast") whenever a startup toast is up: the 8 s "Settings were reset" warning does it as well as the new "Settings will not be saved" one (checked with a seeded corrupt file and a seeded version 3 file). Not a regression; a self-test that seeds such a file must wait for the startup toast first. The seeded version 3 run showed the rest of the path working: the file was byte-identical afterwards and the log said why nothing was saved. | 2 runs |
+| P8-10 | — | **Measured** (`tools/gate.ps1`, 5 runs, the self-contained publish of this phase; P7-8's numbers in brackets): cold start to tray 256.6 ms [280], hotkey to overlay 76.0 ms [73.3], confirm to editor 39.9 ms [33.6], after one capture 113.3 MB [121.7], idle 48.2 MB private working set and 126.7 MB private bytes [48.2, 126.6], UI block during output 29.3 ms [14.4], exe 61.3 MiB [61.2]; every budget passed. The start-up path gained one `Utf8JsonReader` pass over settings.json and builds no JSON tree for a current file. The default `publish\self-contained` could not be replaced (the file was in use), so this build was published with the same command to `publish\self-contained-next`, and the self-tests and the gate ran on that. | 1 gate run |
+
+### Totals (phase 8)
+
+- **Compile-error rounds:** 4 (P8-2 twice, P8-3 twice).
+- **Stale-knowledge count:** 0.
+- **Missing-docs count:** 1 (P8-5 `JsonReaderException`).
+- **My-mistake count:** 3 (P8-1, P8-2, P8-3).
+- **Runtime fix rounds:** 0: every unit test except P8-5 passed on its first run, and every self-test passed first time.

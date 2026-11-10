@@ -91,7 +91,8 @@ public sealed class SettingsStoreTests
     [InlineData("null")]
     [InlineData("[1, 2, 3]")]
     [InlineData("")]
-    [InlineData("{ \"general\": { \"theme\": \"Purple\" } }")]
+    [InlineData("{ \"output\": { \"copyToClipboard\": \"yes\" } }")]
+    [InlineData("{ \"version\": 2, \"output\": { \"nextCounter\": \"seven\" } }")]
     public void Corrupt_file_is_quarantined_and_defaults_are_used(string content)
     {
         var (store, fs, _) = Make();
@@ -102,6 +103,23 @@ public sealed class SettingsStoreTests
         Assert.Equal(File + ".bad-20261109-123456", r.QuarantinedPath);
         Assert.False(fs.FileExists(File));
         Assert.Equal(content, fs.Text(r.QuarantinedPath!));
+    }
+
+    [Theory]
+    [InlineData("{ \"general\": { \"theme\": \"Purple\" } }")]
+    [InlineData("{ \"version\": 2, \"general\": { \"theme\": \"Purple\" } }")]
+    public void Unknown_enum_word_loads_as_the_default_with_an_issue_instead_of_quarantine(string content)
+    {
+        // Until docs/SETTINGS.md 3.1 an unknown enum word quarantined the whole file; now only the one value is lost.
+        var (store, fs, _) = Make();
+        fs.Put(File, content);
+        var r = store.Load();
+        Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
+        Assert.Null(r.QuarantinedPath);
+        Assert.Equal(ThemePreference.System, r.Settings.General.Theme);
+        Assert.Equal(new AppSettings(), r.Settings);
+        Assert.Contains(r.Issues, i => i.Contains("Purple", StringComparison.Ordinal) && i.Contains("ThemePreference", StringComparison.Ordinal));
+        Assert.True(fs.FileExists(File));
     }
 
     [Fact]
@@ -168,7 +186,7 @@ public sealed class SettingsStoreTests
         var r = store.Load();
         Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
         Assert.Equal(expected, r.Settings.Capture.Annotate);
-        Assert.Null(r.Settings.Capture.LegacyOpenEditorAfterCapture);
+        Assert.Null(r.Settings.Capture.Unknown); // the old key is migrated away, not kept as an unknown member
         Assert.Equal(AppSettings.CurrentVersion, r.Settings.Version);
         // Written back in the new form only, and read back unchanged.
         store.Save(r.Settings);
