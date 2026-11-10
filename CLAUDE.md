@@ -40,11 +40,6 @@ Only one process may show windows or measure timing at a time.
   projects and hosts. Test evidence images must come from synthetic content, or stay local
   (`screenshots/` is gitignored).
 - **Never log window titles** unless `--debug-log-titles` is passed.
-- **The repo is public, history included.** No personal or machine details in anything committed
-  (files, comments, test data, commit messages): no names, emails, usernames or user-profile paths,
-  no machine name, no hardware or real monitor layout, no names of the user's other projects, apps
-  or hosts. Measurement output must not record the machine name or absolute paths. Use synthetic
-  fixtures. Run `python -I ~/.claude/pii-guard/scan.py audit` (local tool) before every push.
 - Agents do not commit, branch, push or rewrite history. The orchestrator commits at phase
   boundaries after verifying.
 
