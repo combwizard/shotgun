@@ -217,6 +217,14 @@ internal static unsafe partial class DxgiInterop
     /// <summary>ID3D11DeviceContext::Flush (slot 111).</summary>
     public static void Flush(void* context) => ((delegate* unmanaged[Stdcall]<void*, void>)Vtbl(context)[111])(context);
 
+    /// <summary>ID3D11DeviceContext::ClearState (slot 110).</summary>
+    public static void ClearState(void* context) => ((delegate* unmanaged[Stdcall]<void*, void>)Vtbl(context)[110])(context);
+
+    public static readonly Guid IID_IDXGIDevice3 = new("6007896c-3244-4afd-bf18-a6d3beda5023");
+
+    /// <summary>IDXGIDevice3::Trim (slot 17): lets the driver drop the memory it keeps for the device (ClearState first).</summary>
+    public static void Trim(void* dxgiDevice3) => ((delegate* unmanaged[Stdcall]<void*, void>)Vtbl(dxgiDevice3)[17])(dxgiDevice3);
+
     // ---------------------------------------------------------------- HRESULTs
 
     public static readonly int AccessLost = HRESULT.DXGI_ERROR_ACCESS_LOST.Value;

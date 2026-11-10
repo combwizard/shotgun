@@ -57,6 +57,16 @@ internal static class SelfTest
             await EnterSnapThenDoneAsync(host, r);
             await SecondInstanceOpensSettingsAsync(host, r);
 
+            lock (HdrToneMapMs)
+            {
+                // Every real capture of this run, not only the first: the tiering slowdown of issue #32 hit the later ones.
+                if (HdrToneMapMs.Count > 0)
+                {
+                    r["hdr_tone_map_ms_max"] = HdrToneMapMs.Max();
+                    r["hdr_tone_map_ms_values"] = new System.Text.Json.Nodes.JsonArray(HdrToneMapMs.Select(v => (System.Text.Json.Nodes.JsonNode?)Math.Round(v, 2)).ToArray());
+                }
+            }
+
             r["ok"] = true;
             exit = Program.ExitOk;
             Log.Info("SELFTEST PASSED");

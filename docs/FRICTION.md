@@ -251,3 +251,38 @@ copied in after review. Every visible run went through `tools/with-lock.ps1` wit
 - **Runtime fix rounds:** 4 (P5-9 twice: the wait, then the still desktop; P5-10 the posted message; P5-11 the toast
   check), each found by a self-test run, never by a person looking at the screen.
 - **New test project:** `tests/Shotgun.App.Tests` (App and Platform logic without a window).
+
+## Phase 6: HDR tone map speed and post-capture memory (issues #32, #33, 2026-11-10)
+
+First runs with one output in HDR (3440x1440, SDR white 264 nits, peak 450 nits, 10 bpc). The user switched HDR on;
+no test touched a display setting. Every visible run went through `tools/with-lock.ps1` with an isolated profile.
+Causes were measured before anything was changed: a temporary diagnostic build (slow-path pixel categories, a
+histogram of the halves around SDR white, per-band thread timing; then a resident-memory walk of the process and COM
+refcounts on release), the unchanged 07a93da build A/B on the same desktop, and runtime switches on the 07a93da
+build. All temporary code is gone.
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P6-1 | MY-MISTAKE | 12 | The temporary diagnostics broke analyzer rules: CA2211 (public static mutable fields), CA1305 (culture-sensitive `StringBuilder.Append`), CA2014 (`stackalloc` in a loop). Suppressed in the temporary code, which is deleted. | 2 |
+| P6-2 | MY-MISTAKE (tooling) | — | A Bash heredoc holding a Python edit script failed to parse again (P5-3), and Python text-mode writes turned the LF working copies it touched into CRLF (the index is LF either way; `core.autocrlf` is on). Edits now go through spec files that keep each file's line endings. | 1 |
+
+### Runtime and design (found by measurement)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P6-3 | MISSING-DOCS | **The tone map was slow because of tiered compilation, not content (#32).** With the 07a93da build on the same desktop, DISPLAY4's tone map took 4.9-6.0 ms on the first capture of each process and 28.5-43.8 ms on every later one. The frames themselves were easy: the diagnostic build counted 10 pixels per frame on the per-pixel path, the rest on the table. With `DOTNET_TieredCompilation=0` the same build took 2.9-3.8 ms on every capture. With `DOTNET_TieredPGO=0` the second capture still took 29 ms and the later ones 3 ms. Inlining the table lookup into the row loop alone gave 2.4-2.9 ms on every capture. The loop called `MapPixel` once per pixel, from 15 pool threads at once. While that method was being call-counted, and then (with dynamic PGO) running as instrumented code before its final tier, every pixel updated the same counters from 15 threads. That is the reading consistent with the switches; the runtime documents neither cost. The real captures kept tiering up slowly because the app JITs new code all the time. Fix: the row loop, the per-pixel path and the gamut and curve math are `[MethodImpl(AggressiveOptimization)]`, so they are fully optimized at first call and never call-counted or instrumented. The table lookup is inline. Float to half is bit arithmetic of our own, so there is no per-pixel call into `System.Half` (checked against `Half` for all 2^32 floats). | 6 runs |
+| P6-4 | — | **SDR white on the slow path: real, but not here.** At 264 nits SDR white is 3.3 in scRGB. The half nearest to it is 0x429A (3.3008), above the old knee, so it would take the per-pixel path; the half below is 0x4299 (3.2988). Our own pattern window on the HDR output came back as 0x4299 (11,872 white pixels per frame, none at 0x429A), so this GPU rounds down and white was already on the table. A GPU that rounds to nearest would put every white pixel on the per-pixel path. Anything up to 2^-10 above SDR white is now SDR content (identity, clamped at 1, so 255). Highlights above that map bit for bit as before (unit test against the 07a93da mapping). Inside the margin the other channels are no longer rescaled by up to 0.1 %, at most 1 code value. | 1 |
+| P6-5 | — | **Parallelism was not the problem.** Per-band timing showed 15 bands on 14-15 pool threads, 2.3-2.9 ms wall time, 22-44 ms summed over bands: the loop is memory-bound and spreads well, even with the GDI threads of the other outputs running. Capping it at 4 threads (as the SDR copy is) saved about 1 MB of thread stacks after a capture and doubled the tone map (5.9 vs 2.6 ms median): not taken. | 4 runs |
+| P6-6 | — | **An honest benchmark.** The old 4K benchmark ran after a dozen captures, when the code had long been tiered up, so it never saw P6-3. `--selftest-capture` now first runs a realistic synthetic desktop frame (white page, text, UI, a 480x270 HDR video): 16 runs about 60 ms apart in the still-cold process, single-threaded runs, and 4 concurrent conversions. It does this twice, with SDR white held just below and just above W / 80, and checks the highlight-path pixel count, exact SDR passthrough and every run's time. With the 07a93da row loop put back temporarily, its first three runs took 52-54 ms and the check failed (limit 20 ms). | 1 |
+| P6-7 | MISSING-DOCS | **The driver keeps the staging texture's memory after the device is gone (#33).** The resident-memory walk after a capture found one private block of exactly 37.81 MB (3440 x 1440 x 8 bytes, the float16 staging texture) per DXGI capture so far: one after the warm-up, two after the first capture, none in the GDI run. The staging texture, duplication, output, context and device all reached refcount 0. The blocks went away only later, after several more captures and editor sessions. `ClearState` + `Flush` before releasing the device changed nothing. `IDXGIDevice3::Trim` (after `ClearState`) frees them at once and costs 3-11 ms on the pool thread that releases the device after a capture, off the hotkey path. Post-capture private working set went from 140.2-140.3 MB to 121.0-121.9 MB. Idle went from 87.6 MB (the warm-up's block, over the 60 MB budget, which #33 did not mention) to 48-50 MB. About 4 MB above GDI remains, 1 MB of it the pool threads of P6-5. The "driver keeps memory after the device is released" of P4-7 (DXGI on SDR at 135 MB) is the same effect with a BGRA8 staging texture. | 10 runs |
+
+### Totals (phase 6)
+
+- **Compile-error rounds:** 2, both in temporary diagnostic code.
+- **Stale-knowledge count:** 0.
+- **Missing-docs count:** 2 (P6-3 tiering cost on parallel per-pixel calls, P6-7 driver-held staging memory).
+- **My-mistake count:** 2 (P6-1, P6-2).
+- **Runtime fix rounds:** 2 (P6-3, P6-7), each found by measurement: an A/B against the unchanged build plus runtime
+  switches, and a resident-memory walk.

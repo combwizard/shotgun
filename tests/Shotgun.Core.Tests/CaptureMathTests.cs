@@ -33,6 +33,26 @@ public sealed class HalfFloatTests
     }
 
     [Fact]
+    public void Encode_matches_System_Half_for_all_2_pow_32_float_patterns()
+    {
+        long mismatches = 0;
+        string? first = null;
+        Parallel.For(0, 65536, hi =>
+        {
+            for (int lo = 0; lo < 65536; lo++)
+            {
+                uint bits = (uint)hi << 16 | (uint)lo;
+                float f = BitConverter.UInt32BitsToSingle(bits);
+                ushort expected = BitConverter.HalfToUInt16Bits((Half)f);
+                ushort actual = HalfFloat.FromSingle(f);
+                bool ok = float.IsNaN(f) ? float.IsNaN(HalfFloat.ToSingle(actual)) : actual == expected;
+                if (!ok && Interlocked.Increment(ref mismatches) == 1) first = $"0x{bits:X8} ({f}): 0x{actual:X4}, Half gives 0x{expected:X4}";
+            }
+        });
+        Assert.True(mismatches == 0, $"{mismatches} mismatches, first {first}");
+    }
+
+    [Fact]
     public void Positive_finite_bit_order_is_numeric_order()
     {
         for (int i = 1; i < HalfFloat.PositiveInfinityBits; i++) Assert.True(HalfFloat.ToSingle((ushort)i) > HalfFloat.ToSingle((ushort)(i - 1)));
@@ -243,6 +263,176 @@ public sealed class HdrToneMapperTests
             }
             Assert.Equal(0u, dst.GetPixel(0, 0)); // untouched outside the target
         }
+    }
+
+    /// <summary>The white levels of <see cref="Whites"/> plus the one issue #32 was measured at and a few odd ones.</summary>
+    private static readonly double[] MoreWhites = [.. Whites, 264, 203, 300, 157.6];
+
+    [Fact]
+    public void White_and_near_white_halves_take_the_fast_path_and_give_255()
+    {
+        foreach (double w in MoreWhites)
+        {
+            var m = new HdrToneMapper(w, 1000);
+            double exact = w / HdrToneMapper.ScRgbReferenceNits;
+            ushort nearest = HalfFloat.FromSingle((float)exact);
+            ushort below = HalfFloat.ToSingle(nearest) > exact ? (ushort)(nearest - 1) : nearest;
+            ushort above = HalfFloat.ToSingle(nearest) < exact ? (ushort)(nearest + 1) : nearest;
+            foreach (ushort h in new[] { below, nearest, above })
+            {
+                // SDR white however the GPU rounded it: the table, and exactly 255.
+                Assert.True(m.IsFastChannel(h), $"white {w}: half 0x{h:X4} ({HalfFloat.ToSingle(h)}) is not on the fast path");
+                Assert.Equal(0xFFFFFFFFu, m.MapPixel(h, h, h));
+                // Near-white colours next to it stay exact SDR content.
+                ushort c254 = ScRgb(254, w), c128 = ScRgb(128, w);
+                Assert.True(m.IsFastChannel(c254) && m.IsFastChannel(c128));
+                uint px = m.MapPixel(h, c254, h);
+                Assert.Equal((255, 254, 255), (R(px), G(px), B(px)));
+                px = m.MapPixel(c128, h, c254);
+                Assert.Equal((128, 255, 254), (R(px), G(px), B(px)));
+            }
+            Assert.True(m.IsFastChannel((ushort)(below - 1)));
+            Assert.Equal(255, R(m.MapPixel((ushort)(below - 1), (ushort)(below - 1), (ushort)(below - 1))));
+
+            // The first half beyond the margin is a highlight; still white as a gray.
+            ushort first = 0;
+            while (!(HalfFloat.ToSingle(first) * (float)(HdrToneMapper.ScRgbReferenceNits / w) > HdrToneMapper.SdrLimit)) first++;
+            Assert.False(m.IsFastChannel(first));
+            Assert.True(m.IsFastChannel((ushort)(first - 1)));
+            Assert.Equal(0xFFFFFFFFu, m.MapPixel(first, first, first));
+        }
+
+        // The output issue #32 was measured on: SDR white 264 nits arrives as 0x4299 (3.2988, just below 3.3); the half
+        // nearest to 3.3 is 0x429A (3.3008), which a GPU that rounds to nearest delivers. Both are fast.
+        var m264 = new HdrToneMapper(264, 450);
+        Assert.True(m264.IsFastChannel(0x4299) && m264.IsFastChannel(0x429A));
+        Assert.Equal(0xFFFFFFFFu, m264.MapPixel(0x4299, 0x4299, 0x4299));
+        Assert.Equal(0xFFFFFFFFu, m264.MapPixel(0x429A, 0x429A, 0x429A));
+    }
+
+    [Fact]
+    public void Sdr_grays_pass_through_exactly_at_264_nits_however_white_is_rounded()
+    {
+        var m = new HdrToneMapper(264, 450);
+        for (int c = 0; c < 256; c++)
+        {
+            double exact = HdrToneMapper.DecodeSrgb(c / 255.0) * 264 / HdrToneMapper.ScRgbReferenceNits;
+            ushort nearest = HalfFloat.FromSingle((float)exact);
+            ushort below = c > 0 && HalfFloat.ToSingle(nearest) > exact ? (ushort)(nearest - 1) : nearest;
+            Assert.True(m.IsFastChannel(nearest) && m.IsFastChannel(below), $"code {c}");
+            Assert.Equal(c, R(m.MapPixel(nearest, nearest, nearest)));
+            Assert.Equal(c, R(m.MapPixel(below, below, below)));
+        }
+    }
+
+    /// <summary>
+    /// The mapping of commit 07a93da (before the white margin and the inlined float-to-half), written out with
+    /// <see cref="Half"/>: the reference that highlights must still match. Also returns the normalized largest channel
+    /// after gamut mapping (0 on the old fast path).
+    /// </summary>
+    private static (uint Pixel, float M) PreviousMapPixel(double white, ushort r, ushort g, ushort b)
+    {
+        float scale = (float)(HdrToneMapper.ScRgbReferenceNits / white);
+        static float Dec(ushort h) => (float)BitConverter.UInt16BitsToHalf(h);
+        static byte Enc(float v)
+        {
+            float d = (float)(Half)v; // through the half, as the old encode table was indexed
+            return float.IsNaN(d) ? (byte)0 : HdrToneMapper.EncodeToByte(d);
+        }
+        bool Fast(ushort h) => h < HalfFloat.PositiveInfinityBits && Dec(h) * scale < HdrToneMapper.Knee;
+        if (Fast(r) && Fast(g) && Fast(b))
+        {
+            return (0xFF000000u | (uint)HdrToneMapper.EncodeToByte(Dec(r) * scale) << 16 | (uint)HdrToneMapper.EncodeToByte(Dec(g) * scale) << 8 | HdrToneMapper.EncodeToByte(Dec(b) * scale), 0);
+        }
+        static float San(float v) => float.IsNaN(v) ? 0 : float.IsPositiveInfinity(v) ? 65504f : float.IsNegativeInfinity(v) ? -65504f : v;
+        float lr = San(Dec(r)) * scale, lg = San(Dec(g)) * scale, lb = San(Dec(b)) * scale;
+        float min = MathF.Min(lr, MathF.Min(lg, lb));
+        if (min < 0)
+        {
+            float y = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+            if (!(y > 0)) return (0xFF000000u, 0);
+            float s = y / (y - min);
+            lr = MathF.Max(0, y + (lr - y) * s);
+            lg = MathF.Max(0, y + (lg - y) * s);
+            lb = MathF.Max(0, y + (lb - y) * s);
+        }
+        float m = MathF.Max(lr, MathF.Max(lg, lb));
+        if (m > HdrToneMapper.Knee)
+        {
+            float k = (float)(HdrToneMapper.Curve(m) / m);
+            (lr, lg, lb) = (MathF.Min(1, lr * k), MathF.Min(1, lg * k), MathF.Min(1, lb * k));
+        }
+        return (0xFF000000u | (uint)Enc(lr) << 16 | (uint)Enc(lg) << 8 | Enc(lb), m);
+    }
+
+    [Fact]
+    public void Highlights_and_sdr_content_map_exactly_as_before()
+    {
+        var rng = new Random(32);
+        foreach (double w in MoreWhites)
+        {
+            var mapper = new HdrToneMapper(w, 1000);
+            float white = (float)(w / HdrToneMapper.ScRgbReferenceNits);
+            for (int i = 0; i < 60_000; i++)
+            {
+                ushort r, g, b;
+                switch (i % 4)
+                {
+                    case 0: // any bit patterns: negatives, NaN, infinities, huge values
+                        (r, g, b) = ((ushort)rng.Next(65536), (ushort)rng.Next(65536), (ushort)rng.Next(65536));
+                        break;
+                    case 1: // highlights up to 20x white, some out of gamut
+                        float k = white * (float)(1 + rng.NextDouble() * 19);
+                        r = HalfFloat.FromSingle(k * (float)rng.NextDouble());
+                        g = HalfFloat.FromSingle(k);
+                        b = HalfFloat.FromSingle(rng.Next(4) == 0 ? -0.05f * k : k * (float)rng.NextDouble());
+                        break;
+                    case 2: // SDR content
+                        (r, g, b) = (ScRgb(rng.Next(256), w), ScRgb(rng.Next(256), w), ScRgb(rng.Next(256), w));
+                        break;
+                    default: // just around white
+                        ushort wb = HalfFloat.FromSingle(white);
+                        (r, g, b) = ((ushort)(wb + rng.Next(-3, 4)), (ushort)(wb + rng.Next(-3, 4)), ScRgb(rng.Next(256), w));
+                        break;
+                }
+                uint now = mapper.MapPixel(r, g, b);
+                var (before, m) = PreviousMapPixel(w, r, g, b);
+                if (m <= HdrToneMapper.Knee || m > HdrToneMapper.SdrLimit)
+                {
+                    Assert.True(now == before, $"white {w}: 0x{r:X4} 0x{g:X4} 0x{b:X4} gave {now:X8}, before {before:X8}");
+                }
+                else
+                {
+                    // Within the precision margin above white: passed through instead of rescaled by up to 0.1 %.
+                    Assert.InRange(Math.Abs(R(now) - R(before)), 0, 1);
+                    Assert.InRange(Math.Abs(G(now) - G(before)), 0, 1);
+                    Assert.InRange(Math.Abs(B(now) - B(before)), 0, 1);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public unsafe void Convert_reports_how_many_pixels_took_the_highlight_path()
+    {
+        const double white = 264;
+        var desktop = new PxSize(7, 3);
+        int pitch = desktop.Width * 8;
+        var bytes = new byte[pitch * desktop.Height];
+        var halves = MemoryMarshal.Cast<byte, ushort>(bytes.AsSpan());
+        for (int i = 0; i < desktop.Width * desktop.Height; i++)
+        {
+            ushort v = i is 3 or 11 ? HalfFloat.FromSingle(4 * 3.3f) : i == 17 ? (ushort)0x429A : ScRgb(i * 10, white);
+            halves[i * 4] = halves[i * 4 + 1] = halves[i * 4 + 2] = v;
+            halves[i * 4 + 3] = HalfFloat.FromSingle(1);
+        }
+        using var dst = PixelBuffer.Allocate(desktop);
+        long slow;
+        fixed (byte* p = bytes) slow = new HdrToneMapper(white, 450).Convert((nint)p, pitch, desktop, SurfaceRotation.Identity, dst, PxPoint.Origin, maxParallelism: 1);
+        Assert.Equal(2, slow); // the two highlights; white held just above 3.3 is SDR white
+        Assert.Equal(0xFFFFFFFFu, dst.GetPixel(3, 0));
+        Assert.Equal(0xFFFFFFFFu, dst.GetPixel(4, 1));
+        Assert.Equal(0xFFFFFFFFu, dst.GetPixel(3, 2));
     }
 }
 

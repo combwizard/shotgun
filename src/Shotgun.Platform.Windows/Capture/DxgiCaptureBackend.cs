@@ -224,7 +224,10 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
         }
         if (outcome.Ok)
         {
-            return new OutputCaptureReport(mon.DeviceName, CaptureMethod.Dxgi, CaptureMethod.Dxgi, Stopwatch.GetElapsedTime(ts).TotalMilliseconds, outcome.Hdr, null, outcome.Detail);
+            return new OutputCaptureReport(mon.DeviceName, CaptureMethod.Dxgi, CaptureMethod.Dxgi, Stopwatch.GetElapsedTime(ts).TotalMilliseconds, outcome.Hdr, null, outcome.Detail)
+            {
+                ConvertMs = outcome.ConvertMs,
+            };
         }
 
         if (outcome.AccessLost)

@@ -83,6 +83,9 @@ internal static class Harness
         return s.Length % 2 == 1 ? s[s.Length / 2] : (s[s.Length / 2 - 1] + s[s.Length / 2]) / 2;
     }
 
+    /// <summary>Tone-map time of every HDR output of every capture <see cref="BeginCaptureAsync"/> started in this process (lock it).</summary>
+    public static readonly List<double> HdrToneMapMs = [];
+
     /// <summary>A capture started by the harness: the pipeline run, its overlay session and the overlay timing.</summary>
     public sealed record StartedCapture(Task<PipelineResult> Run, OverlaySession Session, double OverlayRenderedMs, double OverlayVisibleMs);
 
@@ -101,6 +104,10 @@ internal static class Harness
             var run = host.StartCaptureAsync(trigger, automated: true);
             var session = await WithTimeout(sessionTcs.Task, 5000, $"{trigger}: overlay session");
             var (rendered, visible) = await WithTimeout(presented.Task, 5000, $"{trigger}: overlay presented");
+            lock (HdrToneMapMs)
+            {
+                foreach (var o in session.Frame.Outputs) if (o.Hdr && o.ConvertMs is { } ms) HdrToneMapMs.Add(ms);
+            }
             return new StartedCapture(run, session, rendered, visible);
         }
         finally

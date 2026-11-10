@@ -49,14 +49,37 @@ internal sealed unsafe class DxgiDevice : IDisposable
         return new DxgiDevice((void*)device, (void*)context, luid, ms);
     }
 
+    /// <summary>
+    /// Releases the device. ClearState, Flush and IDXGIDevice3::Trim come first: without them the driver kept the CPU
+    /// memory of the released staging texture (W x H x 8 bytes on an HDR output, 38 MB at 3440 x 1440) resident in this
+    /// process long after the device was gone, one more such block per capture until something else made the driver
+    /// let go (FRICTION P6-7, issue #33). Costs a few ms, off the hotkey path (the backend releases devices after a
+    /// capture, on the pool).
+    /// </summary>
     public void Dispose()
     {
         lock (Lock)
         {
+            if (Context == null && Device == null) return;
+            long t0 = Stopwatch.GetTimestamp();
+            if (Context != null)
+            {
+                DxgiInterop.ClearState(Context);
+                DxgiInterop.Flush(Context);
+            }
+            bool trimmed = false;
+            if (Device != null && DxgiInterop.QueryInterface(Device, DxgiInterop.IID_IDXGIDevice3, out var d3) >= 0 && d3 != null)
+            {
+                DxgiInterop.Trim(d3); // the runtime requires ClearState before Trim
+                DxgiInterop.Release(d3);
+                trimmed = true;
+            }
+            double trimMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
             DxgiInterop.Release(Context);
             Context = null;
             DxgiInterop.Release(Device);
             Device = null;
+            Log.Info($"dxgi: D3D11 device for adapter {Luid:X} released in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F1} ms ({(trimmed ? $"trim {trimMs:F1} ms" : "no IDXGIDevice3: not trimmed")})");
         }
     }
 }

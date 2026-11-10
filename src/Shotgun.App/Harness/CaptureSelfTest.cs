@@ -32,6 +32,10 @@ namespace Shotgun.App.Harness;
 /// must come back within ±1 code value of the pattern. Otherwise reported as not verifiable here.</item>
 /// <item>Tone-mapping cost on synthetic 3840 x 2160 float16 frames (SDR-only and highlight-heavy), and SDR passthrough
 /// on the SDR-only one.</item>
+/// <item>Tone-mapping cost on a realistic synthetic desktop frame (mostly SDR white, text, UI, a small HDR video), run
+/// first, while the process is cold: spread over about a second like real captures, alone and as four concurrent
+/// conversions (one per output thread), with SDR white held both just below and just above W / 80. It must stay fast
+/// on every run and pass SDR content exactly (issue #32: the per-pixel code was 10x slower while it was tiering up).</item>
 /// </list>
 /// Exit 0 when every check passes, 1 otherwise.
 /// </summary>
@@ -61,6 +65,9 @@ internal static class CaptureSelfTest
         int exit = Program.ExitFailure;
         try
         {
+            // ---- 0. tone map on a realistic desktop frame, before anything else has run the tone map (cold process)
+            await Task.Run(() => RealisticToneMapBench(r, Check));
+
             var mons = Monitors.Enumerate();
             var primary = MonitorLayout.Primary(mons);
 
@@ -470,6 +477,181 @@ internal static class CaptureSelfTest
             NativeMemory.Free((void*)hdr);
         }
     }
+
+    /// <summary>White level and peak of the HDR output this was first measured on (issue #32).</summary>
+    private const double BenchWhiteNits = 264, BenchPeakNits = 450;
+
+    /// <summary>
+    /// A synthetic desktop: 8-bit sRGB content (white page, dark title bar, text lines with anti-aliased greys, an
+    /// accent-coloured button row) and a 480 x 270 HDR video whose pixels are 1.5x to 6x SDR white. Returns the 8-bit
+    /// picture and the video rectangle.
+    /// </summary>
+    private static (PixelBuffer Sdr, PxRect Video) RealisticDesktop(PxSize size)
+    {
+        var img = PixelBuffer.Allocate(size, clear: false);
+        var rng = new Random(32);
+        var video = new PxRect(size.Width - 600, size.Height - 400, 480, 270);
+        for (int y = 0; y < size.Height; y++)
+        {
+            for (int x = 0; x < size.Width; x++)
+            {
+                uint c;
+                if (y < 40) c = 0x202020; // dark title bar
+                else if (y >= 60 && y < 96 && x % 400 < 160) c = 0x0078D7; // accent buttons
+                else if (y >= 120 && y % 24 >= 6 && y % 24 < 18 && x % 1200 < 1000)
+                {
+                    // Text line: about 30 % ink, anti-aliased edges.
+                    double u = rng.NextDouble();
+                    c = u < 0.18 ? 0x000000u : u < 0.30 ? (uint)(rng.Next(40, 230) * 0x010101) : 0xFFFFFFu;
+                }
+                else c = 0xFFFFFF; // white page
+                img.SetPixel(x, y, 0xFF000000u | c);
+            }
+        }
+        return (img, video);
+    }
+
+    /// <summary>
+    /// scRGB halves of the 256 sRGB codes at <paramref name="white"/> nits: each held at the half at or below the exact
+    /// value (<paramref name="roundDown"/>, what the GPU this was measured on delivers) or at the nearest one.
+    /// </summary>
+    private static ushort[] ScRgbCodes(double white, bool roundDown)
+    {
+        var t = new ushort[256];
+        for (int c = 0; c < 256; c++)
+        {
+            double exact = HdrToneMapper.DecodeSrgb(c / 255.0) * white / HdrToneMapper.ScRgbReferenceNits;
+            ushort h = HalfFloat.FromSingle((float)exact);
+            if (roundDown && h > 0 && HalfFloat.ToSingle(h) > exact) h--;
+            t[c] = h;
+        }
+        return t;
+    }
+
+    private static unsafe void FillScRgb(nint surface, int pitch, PixelBuffer sdr, PxRect video, ushort[] codes)
+    {
+        var rng = new Random(33);
+        ushort one = HalfFloat.FromSingle(1);
+        float white = (float)(BenchWhiteNits / HdrToneMapper.ScRgbReferenceNits);
+        for (int y = 0; y < sdr.Height; y++)
+        {
+            var row = (ushort*)((byte*)surface + (long)y * pitch);
+            for (int x = 0; x < sdr.Width; x++)
+            {
+                ushort* px = row + x * 4;
+                if (video.Contains(new PxPoint(x, y)))
+                {
+                    // HDR video: the largest channel is 1.5x to 6x SDR white, colourful.
+                    float k = white * (float)(1.5 + rng.NextDouble() * 4.5);
+                    px[0] = HalfFloat.FromSingle(k);
+                    px[1] = HalfFloat.FromSingle(k * (float)rng.NextDouble());
+                    px[2] = HalfFloat.FromSingle(k * (float)rng.NextDouble());
+                }
+                else
+                {
+                    uint c = sdr.GetPixel(x, y);
+                    px[0] = codes[(c >> 16) & 255];
+                    px[1] = codes[(c >> 8) & 255];
+                    px[2] = codes[c & 255];
+                }
+                px[3] = one;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tone map on a realistic desktop frame (<see cref="RealisticDesktop"/>), measured from a cold process: 16 runs
+    /// about 60 ms apart (the way captures arrive, so the runtime's tiering acts in between), 3 single-threaded runs,
+    /// then 8 rounds of four concurrent conversions (one per capture thread, as if every output were HDR). Twice: SDR
+    /// white just below and just above W / 80. Checks that only the video takes the per-pixel path, that SDR content
+    /// passes exactly, and that no run is slow.
+    /// </summary>
+    private static unsafe void RealisticToneMapBench(HarnessResult r, Action<string, bool, string> check)
+    {
+        var size = new PxSize(3840, 2160);
+        var mapper = new HdrToneMapper(BenchWhiteNits, BenchPeakNits); // its own tables: only the code is warm or cold
+        int pitch = size.Width * 8;
+        var (sdr, video) = RealisticDesktop(size);
+        nint src = (nint)NativeMemory.Alloc((nuint)((long)pitch * size.Height));
+        var dsts = Enumerable.Range(0, 4).Select(_ => PixelBuffer.Allocate(size, clear: false)).ToArray();
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        try
+        {
+            foreach (bool roundDown in new[] { true, false })
+            {
+                string tag = roundDown ? "white_below" : "white_above";
+                FillScRgb(src, pitch, sdr, video, ScRgbCodes(BenchWhiteNits, roundDown));
+
+                var alone = new List<double>();
+                long slow = 0;
+                for (int i = 0; i < 16; i++)
+                {
+                    long t0 = Stopwatch.GetTimestamp();
+                    long n = mapper.Convert(src, pitch, size, SurfaceRotation.Identity, dsts[0], PxPoint.Origin);
+                    alone.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                    slow = Math.Max(slow, n);
+                    Thread.Sleep(60);
+                }
+                var single = new List<double>();
+                for (int i = 0; i < 3; i++)
+                {
+                    long t0 = Stopwatch.GetTimestamp();
+                    mapper.Convert(src, pitch, size, SurfaceRotation.Identity, dsts[0], PxPoint.Origin, maxParallelism: 1);
+                    single.Add(Stopwatch.GetElapsedTime(t0).TotalMilliseconds);
+                }
+                var concurrent = new List<double>();
+                for (int round = 0; round < 8; round++)
+                {
+                    var times = new double[4];
+                    var threads = Enumerable.Range(0, 4).Select(k => new Thread(() =>
+                    {
+                        long t0 = Stopwatch.GetTimestamp();
+                        mapper.Convert(src, pitch, size, SurfaceRotation.Identity, dsts[k], PxPoint.Origin);
+                        times[k] = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
+                    }, maxStackSize: 256 * 1024) { IsBackground = true }).ToList();
+                    foreach (var t in threads) t.Start();
+                    foreach (var t in threads) t.Join();
+                    concurrent.AddRange(times);
+                    Thread.Sleep(60);
+                }
+
+                // Exactness: everything outside the video is SDR content and must come back as the 8-bit picture.
+                long off = 0;
+                int max = 0;
+                for (int y = 0; y < size.Height; y++)
+                {
+                    for (int x = 0; x < size.Width; x++)
+                    {
+                        if (video.Contains(new PxPoint(x, y))) continue;
+                        int dlt = MaxChannelDelta(dsts[0].GetPixel(x, y), sdr.GetPixel(x, y));
+                        max = Math.Max(max, dlt);
+                        if (dlt > 1) off++;
+                    }
+                }
+                double steadyMax = alone.Skip(1).Max(), median = Median(alone) ?? double.NaN, singleMs = Median(single) ?? double.NaN;
+                double concMedian = Median(concurrent) ?? double.NaN, concMax = concurrent.Max();
+                r[$"tonemap_4k_realistic_{tag}_first_ms"] = alone[0];
+                r[$"tonemap_4k_realistic_{tag}_ms"] = median;
+                r[$"tonemap_4k_realistic_{tag}_max_ms"] = steadyMax;
+                r[$"tonemap_4k_realistic_{tag}_single_thread_ms"] = singleMs;
+                r[$"tonemap_4k_realistic_{tag}_4_concurrent_ms"] = concMedian;
+                r[$"tonemap_4k_realistic_{tag}_4_concurrent_max_ms"] = concMax;
+                r[$"tonemap_4k_realistic_{tag}_highlight_path_px"] = slow;
+                check($"tone map 4K realistic desktop, cold process, SDR white {(roundDown ? "just below" : "just above")} W/80",
+                    slow == video.Area && off == 0 && max == 0 && steadyMax < 20 && concMedian < 40,
+                    $"{(double)slow / size.Width / size.Height:P2} of pixels on the highlight path (the {video.Width}x{video.Height} video is {video.Area} px); " +
+                    $"alone: first {alone[0]:F1} ms, median {median:F1}, max of the other 15 {steadyMax:F1} ({string.Join(" ", alone.Select(v => v.ToString("F1", inv)))}); " +
+                    $"single-threaded {singleMs:F1} ms; 4 concurrent: median {concMedian:F1} ms, max {concMax:F1}; SDR content: {off} px beyond ±1 (max delta {max})");
+            }
+        }
+        finally
+        {
+            NativeMemory.Free((void*)src);
+            foreach (var d in dsts) d.Dispose();
+            sdr.Dispose();
+        }
+    }
+
 
     private static string ShortName(string device) => device.StartsWith(@"\\.\", StringComparison.Ordinal) ? device[4..] : device;
 }

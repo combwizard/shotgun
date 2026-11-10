@@ -27,7 +27,8 @@ public enum DxgiKeepPolicy
 /// <param name="AccessLost">DXGI_ERROR_ACCESS_LOST (mode change, secure desktop, fullscreen exclusive); the duplication was released.</param>
 /// <param name="Failure">Why it failed (null on success).</param>
 /// <param name="Detail">Timing breakdown.</param>
-internal readonly record struct DxgiOutcome(bool Ok, bool AccessLost, string? Failure, bool Hdr, string Detail);
+/// <param name="ConvertMs">Time of the pixel conversion (tone map on HDR, copy on SDR) when it succeeded.</param>
+internal readonly record struct DxgiOutcome(bool Ok, bool AccessLost, string? Failure, bool Hdr, string Detail, double? ConvertMs = null);
 
 /// <summary>
 /// Desktop Duplication of one output: the duplication (BGRA8 on SDR, float16 on HDR via DuplicateOutput1) on its
@@ -96,6 +97,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
     {
         long t0 = Stopwatch.GetTimestamp();
         double tDevice = 0, tDup = 0, tAcquire = 0, tCopy = 0, tConvert = 0;
+        long highlights = 0;
         bool hdr = info.IsHdr;
         string? failure = null;
         bool lost = false;
@@ -156,7 +158,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
                 if (!fresh && _stagingHoldsLastFrame && _staging != null)
                 {
                     // Unchanged since the last capture (no present since): the staging texture is the current image.
-                    if (!MapAndConvert(_staging, _stagingDesc, rotation, frame, at, desktop, hdr, info, sdrWhite, out tConvert, out failure)) return Done();
+                    if (!MapAndConvert(_staging, _stagingDesc, rotation, frame, at, desktop, hdr, info, sdrWhite, out tConvert, out highlights, out failure)) return Done();
                     return Done(note: "unchanged since the last capture (kept frame)");
                 }
                 failure = fresh
@@ -192,7 +194,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
                         tCopy = Ms(ts);
                         long tc = Stopwatch.GetTimestamp();
                         var fmt = hdr && _dupHdr ? DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM;
-                        if (!Convert((nint)mapped.pBits, mapped.Pitch, fmt, rotation, frame, at, desktop, info, sdrWhite, out failure)) return Done();
+                        if (!Convert((nint)mapped.pBits, mapped.Pitch, fmt, rotation, frame, at, desktop, info, sdrWhite, out failure, out highlights)) return Done();
                         tConvert = Ms(tc);
                     }
                     finally
@@ -232,7 +234,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
                 try
                 {
                     long tc = Stopwatch.GetTimestamp();
-                    if (!Convert((nint)map.pData, (int)map.RowPitch, _stagingDesc.Format, rotation, frame, at, desktop, info, sdrWhite, out failure)) return Done();
+                    if (!Convert((nint)map.pData, (int)map.RowPitch, _stagingDesc.Format, rotation, frame, at, desktop, info, sdrWhite, out failure, out highlights)) return Done();
                     tConvert = Ms(tc);
                 }
                 finally
@@ -264,8 +266,9 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
 
         DxgiOutcome Done(string? note = null)
         {
-            string detail = $"device {tDevice:F1} + duplication {tDup:F1} + acquire {tAcquire:F1} + copy/map {tCopy:F1} + {(hdr ? "tone map" : "copy")} {tConvert:F1} = {Ms(t0):F1} ms" + (note != null ? $"; {note}" : "");
-            return new DxgiOutcome(failure == null, lost, failure, hdr, detail);
+            string detail = $"device {tDevice:F1} + duplication {tDup:F1} + acquire {tAcquire:F1} + copy/map {tCopy:F1} + {(hdr ? "tone map" : "copy")} {tConvert:F1} = {Ms(t0):F1} ms" +
+                            (hdr && failure == null ? $"; {highlights} px on the highlight path" : "") + (note != null ? $"; {note}" : "");
+            return new DxgiOutcome(failure == null, lost, failure, hdr, detail, failure == null ? tConvert : null);
         }
     }
 
@@ -297,9 +300,10 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
     }
 
     private bool MapAndConvert(void* staging, D3D11_TEXTURE2D_DESC desc, SurfaceRotation rotation, PixelBuffer frame, PxPoint at, PxSize desktop, bool hdr,
-        DisplayOutput info, Func<double>? sdrWhite, out double convertMs, out string? failure)
+        DisplayOutput info, Func<double>? sdrWhite, out double convertMs, out long highlightPixels, out string? failure)
     {
         convertMs = 0;
+        highlightPixels = 0;
         int hm;
         D3D11_MAPPED_SUBRESOURCE map;
         lock (_dev!.Lock) hm = DxgiInterop.Map(_dev.Context, staging, D3D11_MAP.D3D11_MAP_READ, out map);
@@ -311,7 +315,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
         try
         {
             long tc = Stopwatch.GetTimestamp();
-            bool ok = Convert((nint)map.pData, (int)map.RowPitch, desc.Format, rotation, frame, at, desktop, info, sdrWhite, out failure);
+            bool ok = Convert((nint)map.pData, (int)map.RowPitch, desc.Format, rotation, frame, at, desktop, info, sdrWhite, out failure, out highlightPixels);
             convertMs = Ms(tc);
             return ok;
         }
@@ -321,10 +325,12 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
         }
     }
 
+    /// <param name="highlightPixels">HDR: pixels that took the tone map's per-pixel (highlight or out-of-gamut) path.</param>
     private static bool Convert(nint bits, int pitch, DXGI_FORMAT format, SurfaceRotation rotation, PixelBuffer frame, PxPoint at, PxSize desktop,
-        DisplayOutput info, Func<double>? sdrWhite, out string? failure)
+        DisplayOutput info, Func<double>? sdrWhite, out string? failure, out long highlightPixels)
     {
         failure = null;
+        highlightPixels = 0;
         switch (format)
         {
             case DXGI_FORMAT.DXGI_FORMAT_B8G8R8A8_UNORM:
@@ -332,7 +338,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
                 return true;
             case DXGI_FORMAT.DXGI_FORMAT_R16G16B16A16_FLOAT:
                 double white = sdrWhite?.Invoke() ?? info.SdrWhiteNits;
-                HdrToneMapper.For(white, info.MaxLuminanceNits).Convert(bits, pitch, desktop, rotation, frame, at);
+                highlightPixels = HdrToneMapper.For(white, info.MaxLuminanceNits).Convert(bits, pitch, desktop, rotation, frame, at);
                 return true;
             default:
                 failure = $"unexpected duplication format {format}";

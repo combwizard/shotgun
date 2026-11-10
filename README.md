@@ -208,7 +208,13 @@ capture creates a new duplication (also with kept duplications, where an unchang
 frame and is still exact); an unexpected (non-DXGI) exception costs only that output's DXGI read; on an output that is
 already in HDR, SDR content in our window must come back within ±1 code value, otherwise that is reported as not
 verifiable; and the tone-mapping cost on synthetic 3840x2160 float16 frames (SDR only, and 30 % highlights), with the
-SDR one checked for passthrough. `--selftest` and `--selftest-dpi` pass with `--capture-backend gdi` and `dxgi` too.
+SDR one checked for passthrough. Before all of that, while the process is still cold, it tone-maps a realistic
+synthetic desktop frame (white page, text, UI, a small HDR video) 16 times about 60 ms apart, single-threaded and as
+four concurrent conversions, with SDR white held just below and just above its exact level. Only the video may take
+the per-pixel path, SDR content must come back exactly, and no run may be slow (this catches the tiering slowdown of
+`docs/FRICTION.md` P6-3). `--selftest` reports the tone-map time of every HDR capture it makes, and `--measure`
+collects them (`hdr_tone_map_ms_per_capture`). `--selftest` and `--selftest-dpi` pass with `--capture-backend gdi`
+and `dxgi` too.
 
 Launch at sign-in writes the HKCU Run key only for the real profile; any run with `--profile-dir` keeps the value in
 a file inside the profile instead, and every automated run reads the real Run key before and after and fails if it
@@ -338,10 +344,38 @@ outputs** (GDI cannot read HDR). DXGI keeps nothing between captures: one device
 capture (17-19 ms) and released afterwards off the hotkey path. A new duplication delivers its image with the next
 present of that output, usually within a refresh. Empty frames and WAIT_TIMEOUTs are waited through, in slices of
 at most 5 ms, until 100 ms have passed; then that output falls back to GDI. DWM presents only what changes, so on a
-still desktop no image comes at all (phase 5; see Known gaps). Tone mapping a 3840x2160 float16
-frame takes 3.9 ms for SDR content and 9.4 ms with 30 % highlights (parallel); SDR content stays within ±1 code
-value. HDR end to end could not be checked here (no output was in HDR; tests never switch it on): the tone mapping
-is unit-tested on synthetic float16 frames.
+still desktop no image comes at all (phase 5; see Known gaps).
+
+The "driver keeps memory" above was the driver holding the released staging texture's memory after the device was
+gone. Releasing the device with `ClearState`, `Flush` and `IDXGIDevice3::Trim` first frees it (3-11 ms, off the
+hotkey path; `docs/FRICTION.md` P6-7). Re-measured with one output in HDR (`--compare-backends gdi,dxgi`, 4 runs each,
+medians), DXGI for every output is now within budget: hotkey to overlay 81.9 ms vs GDI 87.0 ms, capture 54.8 vs
+61.7 ms, after one capture 121.5 vs 117.1 MB, idle 49.9 vs 47.6 MB. `auto` still uses GDI for SDR outputs; switching
+needs the full A/B of the decision rule (V1.md 2.4).
+
+**HDR, measured** (one output in HDR: 3440x1440, SDR white 264 nits, peak 450 nits, 10 bpc; the other three SDR;
+`auto`; the user switched HDR on, no test touches it). SDR content in our own window on the HDR output comes back
+exact: 0 pixels beyond ±1, max delta 0, in every `--selftest-capture` run. On this GPU SDR white arrives as the half
+just below 264 / 80 (3.2988). The tone map counts anything up to 2^-10 above white as SDR content too, so a GPU that
+rounds to the nearest half (3.3008) also stays on the fast path. `--measure`, 10 fresh processes each, same desktop,
+before (07a93da) and after the fixes of issues #32 and #33 (`docs/FRICTION.md` P6-3 to P6-7):
+
+| Measure | Budget | Before | After |
+| --- | --- | --- | --- |
+| HDR output tone map, every capture after the warm-up (40) | | 2.9 / 37.3 / 45.2 ms (min / median / max) | 2.2 / 2.6 / 3.2 ms |
+| Hotkey to overlay on screen | 100 ms | 95.5 ms (75.5-104.9) | 77.2 ms (69.3-89.6) |
+| Capture, whole desktop | | 73.4 ms | 46.3 ms |
+| After one capture, private working set / private bytes | 130 MB | 145.9 / 240.9 MB | 121.6 / 205.1 MB |
+| Idle, private working set / private bytes | 60 / 150 MB | 87.2 / 172.7 MB | 53.1 / 135.7 MB |
+
+The gate (`tools/gate.ps1`, 5 runs, 60 s idle) passes with HDR on: hotkey to overlay 75.4 ms, editor 30.9 ms, cold
+start 261 ms, after one capture 121.2 MB, idle 49.9 / 128.6 MB, UI block during output 7.8 ms. The tone map was slow
+because of tiered compilation, not because of the content (P6-3): the per-pixel loop called a method that the
+runtime was still call-counting or profiling, from 15 threads at once. Tone mapping a synthetic 3840x2160 float16
+frame now takes 1.8-2.2 ms for SDR content and 3.3-3.8 ms with 30 % highlights. A realistic desktop frame (white page,
+text, a small HDR video) takes 2.4 ms from a cold process (first run 5 ms), 9.9 ms single-threaded and 6.7 ms each
+for four concurrent conversions. The highlight path now handles 0 pixels on a normal desktop (it was 10 before the
+white margin).
 
 ## Adding a tool / annotation kind
 
@@ -370,8 +404,9 @@ these files, and the compiler names every one you miss:
   while nothing on that output moves, and the output falls back to GDI after 100 ms. For SDR outputs `auto` uses GDI
   anyway. For an **HDR** output the fallback is Windows' own clipped SDR conversion instead of the tone-mapped image.
   Keeping the duplication alive for HDR outputs would fix it, at the memory cost measured in P4-7; that is a decision
-  for later. `--selftest-capture` keeps its own test window presenting (unchanged pixels) so it measures what it
-  should (`docs/FRICTION.md` P5-9).
+  for later (issue #34). In practice it is rare: with one output in HDR, 51 of 51 real `auto` captures on a normal
+  desktop got a DXGI frame for it. `--selftest-capture` keeps its own test window presenting (unchanged pixels) so it
+  measures what it should (`docs/FRICTION.md` P5-9).
 - High-contrast themes are not supported: the editor, toolbar, overlay, toasts and Settings use their own colours and
   do not switch to the system's high-contrast palette. (Icon-only controls do have accessible names, and colours can
   be picked from the keyboard.)

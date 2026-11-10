@@ -25,7 +25,7 @@ internal static class MeasureHarness
         "post_capture_private_bytes_mb", "post_capture_private_working_set_mb",
         "hotkey_to_overlay_rendered_ms", "confirm_to_editor_rendered_ms", "main_to_tray_ms", "process_start_to_main_ms",
         "overlay_frame_interval_ms_median", "overlay_frame_interval_ms_max", "overlay_render_cpu_ms_median",
-        "ui_thread_max_block_ms_during_output", "capture_ms",
+        "ui_thread_max_block_ms_during_output", "capture_ms", "hdr_tone_map_ms_max",
     ];
 
     public static int Run(AppOptions o, ProfilePaths profile)
@@ -79,6 +79,8 @@ internal static class MeasureHarness
                 ["values"] = new JsonArray(values.Select(v => (JsonNode?)JsonValue.Create(Math.Round(v, 2))).ToArray()),
             };
         }
+        var perCapture = PerCaptureToneMap(runs);
+        if (perCapture.Count > 0) json["hdr_tone_map_ms_per_capture"] = Stats(perCapture);
         var errors = runs.Where(r => r["ok"]?.GetValue<bool>() != true).Select(r => r["error"]?.GetValue<string>()).OfType<string>().ToList();
         if (errors.Count > 0) json["selftest_errors"] = new JsonArray(errors.Select(e => (JsonNode?)JsonValue.Create(e)).ToArray());
 
@@ -98,7 +100,8 @@ internal static class MeasureHarness
             "ui_thread_max_block_ms_during_output: longest wait of a highest-priority dispatcher heartbeat (polled every ~1 ms) from Enter in the editor (Done) until the output toast is on screen: editor close, encode, clipboard, spool write, move to the folder, toast. The budget applies to the max over all runs.",
             "post_capture_*: after the first selftest cycle (editor closed) plus --post-wait 5 s. idle_*: one process sat in the tray for idle_seconds. private_bytes = commit (PrivateUsage), private_working_set = resident private memory.",
             "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).",
-            "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).");
+            "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).",
+            "hdr_tone_map_ms_*: only with an HDR output. _max is the slowest tone map of each run; _per_capture is every HDR output of every capture of every run.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
@@ -107,6 +110,9 @@ internal static class MeasureHarness
     }
 
     private static double? Round(double? v) => v is { } d ? Math.Round(d, 2) : null;
+
+    private static List<double> PerCaptureToneMap(IEnumerable<JsonObject> runs) =>
+        runs.SelectMany(r => r["hdr_tone_map_ms_values"] as JsonArray ?? []).OfType<JsonNode>().Select(v => v.GetValue<double>()).ToList();
 
     private static JsonObject Stats(IEnumerable<double> values)
     {
@@ -162,6 +168,8 @@ internal static class MeasureHarness
                 var values = runs.Select(r => r[key]).OfType<JsonNode>().Select(v => v.GetValue<double>()).ToList();
                 if (values.Count > 0) o2[key] = Stats(values);
             }
+            var perCapture = PerCaptureToneMap(runs);
+            if (perCapture.Count > 0) o2["hdr_tone_map_ms_per_capture"] = Stats(perCapture);
             o2["frame_backends"] = new JsonArray(runs.Select(r => (JsonNode?)JsonValue.Create(r["capture_backend"]?.GetValue<string>())).ToArray());
             var errors = runs.Where(r => r["ok"]?.GetValue<bool>() != true).Select(r => r["error"]?.GetValue<string>()).OfType<string>().ToList();
             if (errors.Count > 0) o2["selftest_errors"] = new JsonArray(errors.Select(e => (JsonNode?)JsonValue.Create(e)).ToArray());

@@ -57,4 +57,8 @@ public sealed class CapturedFrame : IDisposable
 /// <param name="Hdr">The output was in HDR and its pixels were tone-mapped.</param>
 /// <param name="FallbackReason">Why the planned method was not used (null when it was).</param>
 /// <param name="Detail">Short timing breakdown for logs and the harness.</param>
-public sealed record OutputCaptureReport(string DeviceName, CaptureMethod Method, CaptureMethod Planned, double Ms, bool Hdr, string? FallbackReason, string Detail);
+public sealed record OutputCaptureReport(string DeviceName, CaptureMethod Method, CaptureMethod Planned, double Ms, bool Hdr, string? FallbackReason, string Detail)
+{
+    /// <summary>Time of a DXGI capture's pixel conversion (the tone map on an HDR output); null for GDI.</summary>
+    public double? ConvertMs { get; init; }
+}
