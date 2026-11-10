@@ -5,8 +5,11 @@
 
 .DESCRIPTION
   - Takes D:\Projects\Shotgun\.desktop.lock atomically (CreateNew). If it is held, waits 5-10 s and retries; a lock
-    whose file is older than 6 minutes is stale and removed. While the run lasts the lock is touched every 30 s, so
-    a long --measure is never mistaken for stale.
+    whose file is older than 6 minutes is stale. A stale lock is taken over by an atomic rename to a name of our own
+    (only one waiter's rename can succeed), and the renamed file is checked to be the stale lock that was seen; then
+    the waiter competes for a new lock with CreateNew like everyone else. (Deleting it instead let two waiters that
+    both saw it stale each delete it, the second deleting the first one's new lock.) While the run lasts the lock is
+    touched every 30 s, so a long --measure is never mistaken for stale.
   - Refuses to run without --exit-after.
   - Adds an isolated --profile-dir under .test-profiles\ unless one was passed, and deletes it afterwards
     (rule 7). A profile passed by the caller is left for the caller to delete.
@@ -35,12 +38,14 @@ param(
     [int] $LockWaitSec = 1200,
     [string] $Owner = "shotgun-test",
     [switch] $KeepProfile,
+    # Tests of this script only (tools/test-with-lock.ps1): a lock file other than the shared desktop lock.
+    [string] $LockPath = "",
     [Parameter(ValueFromRemainingArguments)] [string[]] $AppArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
-$lock = Join-Path $repo '.desktop.lock'
+$lock = if ($LockPath) { $LockPath } else { Join-Path $repo '.desktop.lock' }
 $staleAfter = [TimeSpan]::FromMinutes(6)
 
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
@@ -78,8 +83,22 @@ try {
             $item = Get-Item -LiteralPath $lock -ErrorAction SilentlyContinue
             $holder = Get-Content -LiteralPath $lock -Raw -ErrorAction SilentlyContinue
             if ($item -and ((Get-Date) - $item.LastWriteTime) -gt $staleAfter) {
-                Write-Step "stale lock (older than $($staleAfter.TotalMinutes) min, held by: $holder) - removing"
-                Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
+                $seenWrite = $item.LastWriteTimeUtc
+                $grave = "$lock.stale-$([Guid]::NewGuid().ToString('N'))"
+                $took = $false
+                try { [System.IO.File]::Move($lock, $grave); $took = $true } catch { } # another waiter got there first
+                if ($took) {
+                    $moved = Get-Item -LiteralPath $grave
+                    if ($moved.LastWriteTimeUtc -eq $seenWrite -and ((Get-Content -LiteralPath $grave -Raw) -eq $holder)) {
+                        Write-Step "stale lock (older than $($staleAfter.TotalMinutes) min, held by: $holder) - taken over"
+                        Remove-Item -LiteralPath $grave -Force -ErrorAction SilentlyContinue
+                    }
+                    else {
+                        # Between our look and our rename someone replaced the stale lock with a live one: put it back.
+                        try { [System.IO.File]::Move($grave, $lock) } catch { Write-Step "WARNING: could not restore a live lock moved by mistake: $_" }
+                        Start-Sleep -Seconds (Get-Random -Minimum 5 -Maximum 11)
+                    }
+                }
             }
             elseif ((Get-Date) -gt $deadline) {
                 throw "desktop lock still held after $LockWaitSec s by: $holder"

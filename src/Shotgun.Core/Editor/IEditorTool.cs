@@ -75,8 +75,15 @@ public interface IToolGesture
     /// <summary>Pointer released: commits (or discards a no-op).</summary>
     void Complete(ToolPointer sample);
 
-    /// <summary>Esc, tool switch, window closing: discards the preview.</summary>
+    /// <summary>Esc, tool switch, window closing, lost pointer capture: discards the preview.</summary>
     void Cancel();
+
+    /// <summary>
+    /// A colour or stroke pick while the gesture is in progress: apply <paramref name="restyle"/> to the annotation
+    /// being drawn, moved or resized and preview it; the commit at the end then carries the new style (one undo step).
+    /// The function already restricts the change to the style fields the kind uses.
+    /// </summary>
+    void Restyle(Func<Annotation, Annotation> restyle) { }
 }
 
 /// <summary>What a tool can see and do. Implemented by <see cref="EditorController"/>.</summary>
@@ -98,6 +105,10 @@ public interface IToolContext
 
     /// <summary>Handle grab radius in image pixels.</summary>
     double HandleRadius { get; }
+
+    /// <summary>What hit tests need: the tolerance, the unit scale, text layout and the selection (outline shapes are
+    /// hit inside only when selected).</summary>
+    HitContext HitContext { get; }
 
     /// <summary>Style for new annotations (colour already resolved).</summary>
     AnnotationStyle Style { get; }

@@ -42,14 +42,54 @@ public sealed class SpoolTests : IDisposable
 
     private Spooler Start()
     {
+        var s = Create();
+        s.Start(() => Fallback);
+        return s;
+    }
+
+    /// <summary>A spooler that is not started yet (its worker and recovery run from <see cref="Spooler.Start"/>).</summary>
+    private Spooler Create()
+    {
         _spooler = new Spooler(SpoolDir, _spool, _target, _time);
         _spooler.Changed += e =>
         {
             lock (_events) _events.Add(e);
+            lock (_timeline) _timeline.Add((e, null));
         };
-        _spooler.Start(() => Fallback);
+        _spooler.Parked += wake =>
+        {
+            lock (_timeline) _timeline.Add((null, wake));
+        };
         return _spooler;
     }
+
+    /// <summary>Events and worker parks in the order they happened (a park has a null event).</summary>
+    private readonly List<(SpoolEvent? Event, DateTimeOffset? Wake)> _timeline = [];
+
+    /// <summary>
+    /// Waits until the worker, after the <paramref name="occurrence"/>-th event matching <paramref name="match"/>, is
+    /// idle with its timer armed for <paramref name="wake"/>. Only then may a test move the fake clock: a move between
+    /// the worker reading the clock and arming its timer would make the timer fire late (and the test hang).
+    /// </summary>
+    private Task ParkedAfter(Func<SpoolEvent, bool> match, int occurrence, DateTimeOffset wake) => WaitFor(() =>
+    {
+        lock (_timeline)
+        {
+            int seen = 0;
+            for (int i = 0; i < _timeline.Count; i++)
+            {
+                if (_timeline[i].Event is not { } e || !match(e) || ++seen < occurrence) continue;
+                for (int j = i + 1; j < _timeline.Count; j++)
+                {
+                    if (_timeline[j].Event == null && _timeline[j].Wake == wake) return true;
+                }
+                return false;
+            }
+            return false;
+        }
+    }, $"the worker to wait for {wake:HH:mm:ss}");
+
+    private static Func<SpoolEvent, bool> FailureOf(string id) => e => e.Kind == SpoolEventKind.AttemptFailed && e.Item?.Id == id;
 
     private static byte[] Png(int seed) => Encoding.UTF8.GetBytes($"\x89PNG fake image {seed}");
 
@@ -216,7 +256,7 @@ public sealed class SpoolTests : IDisposable
         {
             var due = Single().NextAttemptUtc!.Value;
             Assert.Equal(gaps[n], due - _time.GetUtcNow());
-            await Task.Delay(50, TestContext.Current.CancellationToken); // let the worker arm its timer before time moves
+            await ParkedAfter(FailureOf(id), n + 1, due); // the worker's timer is armed before time moves
             _time.Advance(gaps[n] - TimeSpan.FromSeconds(1));
             await Task.Delay(60, TestContext.Current.CancellationToken);
             Assert.Equal(n + 1, Attempts(id)); // not yet
@@ -252,12 +292,17 @@ public sealed class SpoolTests : IDisposable
         var s = Start();
         var a = await s.EnqueueAsync(Png(20), Target, "a", ".png", TestContext.Current.CancellationToken);
         await Within(a.FirstAttempt, "a");
+        await ParkedAfter(FailureOf(a.Item.Id), 1, T0 + TimeSpan.FromSeconds(30));
         _time.Advance(TimeSpan.FromSeconds(20));
         var b = await s.EnqueueAsync(Png(21), Target, "b", ".png", TestContext.Current.CancellationToken);
         await Within(b.FirstAttempt, "b"); // b is due 30 s after t = 20 s, a after t = 30 s
+        // Under load the clock used to move before the worker had armed a's timer, which then fired 10 s late: hang.
+        await ParkedAfter(FailureOf(b.Item.Id), 1, T0 + TimeSpan.FromSeconds(30));
         _target.Open();
         _time.Advance(TimeSpan.FromSeconds(10)); // a's retry succeeds; b goes right away instead of at t = 50 s
         await WaitFor(() => s.PendingCount == 0, "both delivered");
+        Assert.Equal(T0 + TimeSpan.FromSeconds(30), _time.GetUtcNow()); // b went before its own retry was due
+        Assert.Equal(["a.png", "b.png"], _targetStore.FilesIn(Target).Select(Path.GetFileName));
     }
 
     // ------------------------------------------------------------------ startup and crash recovery
@@ -344,6 +389,232 @@ public sealed class SpoolTests : IDisposable
         await WaitFor(() => s.PendingCount == 0 && SpoolFiles.Count == 0, "clean spool");
         Assert.True(_targetStore.FileExists(Path.Combine(Fallback, "orphan.png")));
         Assert.False(_targetStore.FileExists(Path.Combine(Target, "gone.png")));
+    }
+
+    // ------------------------------------------------------------------ robustness (review findings, phase 5)
+
+    [Fact]
+    public async Task A_missing_spool_image_is_dropped_instead_of_retried_forever()
+    {
+        _target.Fail(new IOException("The network path was not found."));
+        var s = Start();
+        var t = await s.EnqueueAsync(Png(40), Target, "gone", ".png", TestContext.Current.CancellationToken);
+        Assert.Equal(SpoolOutcome.Pending, (await Within(t.FirstAttempt, "first attempt")).Outcome);
+        await WaitFor(() => Single().State == SpoolItemState.WaitingRetry, "waiting retry");
+
+        _spool.Delete(t.Item.ImagePath); // someone cleaned the spool folder by hand
+        _target.Open();
+        var results = await Within(s.RetryNowAsync(), "retry now");
+
+        var r = Assert.Single(results);
+        Assert.Equal(SpoolOutcome.Lost, r.Outcome);
+        Assert.Contains("gone", r.Error, StringComparison.Ordinal);
+        Assert.Equal(0, s.PendingCount);
+        Assert.Empty(SpoolFiles); // the sidecar went with it
+        lock (_events) Assert.Contains(_events, e => e.Kind == SpoolEventKind.Dropped && e.Item!.Id == t.Item.Id && e.PendingCount == 0);
+        _time.Advance(TimeSpan.FromHours(1));
+        Assert.Empty(await Within(s.RetryNowAsync(), "nothing left"));
+        Assert.Empty(_targetStore.FilesIn(Target));
+    }
+
+    [Fact]
+    public async Task A_missing_target_folder_is_an_ordinary_failure_that_is_retried()
+    {
+        // "Not found" from the TARGET side (a share that is not there) must not be mistaken for a lost spool image.
+        _target.Fail(new DirectoryNotFoundException(@"Could not find a part of the path '\\nas\shots'."));
+        var s = Start();
+        var t = await s.EnqueueAsync(Png(41), Target, "later", ".png", TestContext.Current.CancellationToken);
+        Assert.Equal(SpoolOutcome.Pending, (await Within(t.FirstAttempt, "first attempt")).Outcome);
+        await WaitFor(() => Single().State == SpoolItemState.WaitingRetry, "waiting retry");
+        Assert.Equal(2, SpoolFiles.Count);
+
+        _target.Open();
+        var r = Assert.Single(await Within(s.RetryNowAsync(), "retry now"));
+        Assert.Equal(SpoolOutcome.Delivered, r.Outcome);
+        Assert.Equal(Png(41), _targetStore.Bytes(Path.Combine(Target, "later.png")));
+    }
+
+    [Fact]
+    public async Task An_image_spooled_before_start_is_not_taken_for_an_orphan_by_recovery()
+    {
+        // The image is in the spool, its sidecar is still being written when recovery lists the folder.
+        using var sidecarGate = new ManualResetEventSlim(false);
+        using var sidecarReached = new SemaphoreSlim(0);
+        int once = 0;
+        _spool.Hook = (op, path) =>
+        {
+            if (op == "write" && Path.GetFileName(path).Contains(".json.", StringComparison.Ordinal) && Interlocked.Exchange(ref once, 1) == 0)
+            {
+                sidecarReached.Release();
+                sidecarGate.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+        var s = Create();
+        var enqueue = s.EnqueueAsync(Png(42), Target, "early", ".png", TestContext.Current.CancellationToken);
+        Assert.True(await sidecarReached.WaitAsync(5000, TestContext.Current.CancellationToken), "the sidecar write never started");
+        Assert.Single(SpoolFiles); // the image only
+
+        s.Start(() => Fallback);
+        await Within(s.Recovered.ContinueWith(_ => true, TaskScheduler.Default), "recovery");
+        sidecarGate.Set();
+        var ticket = await Within(enqueue, "enqueue");
+        var r = await Within(ticket.FirstAttempt, "first attempt");
+
+        Assert.Equal(SpoolOutcome.Delivered, r.Outcome);
+        Assert.Equal(Path.Combine(Target, "early.png"), r.FinalPath);
+        await WaitFor(() => s.PendingCount == 0 && SpoolFiles.Count == 0, "spool empty");
+        Assert.Empty(_targetStore.FilesIn(Fallback));
+        Assert.Equal(["early.png"], _targetStore.FilesIn(Target).Select(Path.GetFileName));
+        lock (_events) Assert.DoesNotContain(_events, e => e.Kind == SpoolEventKind.Recovered);
+    }
+
+    [Fact]
+    public async Task An_image_spooled_while_recovery_runs_waits_for_it_and_is_queued_once()
+    {
+        using var listGate = new ManualResetEventSlim(false);
+        using var listReached = new SemaphoreSlim(0);
+        int once = 0;
+        _spool.Hook = (op, path) =>
+        {
+            if (op == "enumerate" && Interlocked.Exchange(ref once, 1) == 0)
+            {
+                listReached.Release();
+                listGate.Wait(TimeSpan.FromSeconds(10));
+            }
+        };
+        var s = Start();
+        Assert.True(await listReached.WaitAsync(5000, TestContext.Current.CancellationToken), "recovery never listed the spool");
+        var enqueue = s.EnqueueAsync(Png(43), Target, "during", ".png", TestContext.Current.CancellationToken);
+        // Without the wait the enqueue writes its files now and recovery, once it goes on, queues them a second time.
+        var deadline = DateTime.UtcNow.AddMilliseconds(300);
+        while (!enqueue.IsCompleted && DateTime.UtcNow < deadline) await Task.Delay(5, TestContext.Current.CancellationToken);
+        Assert.False(enqueue.IsCompleted, "the enqueue did not wait for recovery");
+        Assert.Empty(SpoolFiles);
+
+        listGate.Set();
+        var ticket = await Within(enqueue, "enqueue");
+        Assert.Equal(SpoolOutcome.Delivered, (await Within(ticket.FirstAttempt, "first attempt")).Outcome);
+        await WaitFor(() => s.PendingCount == 0 && SpoolFiles.Count == 0, "spool empty");
+        Assert.Equal(["during.png"], _targetStore.FilesIn(Target).Select(Path.GetFileName));
+        lock (_events)
+        {
+            Assert.DoesNotContain(_events, e => e.Kind == SpoolEventKind.Recovered);
+            Assert.All(_events, e => Assert.True(e.PendingCount <= 1, $"{e.Kind}: {e.PendingCount} pending"));
+        }
+    }
+
+    [Fact]
+    public async Task A_failure_reported_after_the_target_rename_does_not_duplicate_on_retry()
+    {
+        // An SMB rename that the server applied but answered with an error: the image is at the target already.
+        _targetStore.ThrowAfterNextMove = new IOException("The specified network name is no longer available.");
+        var s = Start();
+        var t = await s.EnqueueAsync(Png(44), Target, "dup", ".png", TestContext.Current.CancellationToken);
+        Assert.Equal(SpoolOutcome.Pending, (await Within(t.FirstAttempt, "first attempt")).Outcome);
+        Assert.Equal(["dup.png"], _targetStore.FilesIn(Target).Select(Path.GetFileName));
+
+        var r = Assert.Single(await Within(s.RetryNowAsync(), "retry now"));
+        Assert.Equal(SpoolOutcome.Delivered, r.Outcome);
+        Assert.Equal(Path.Combine(Target, "dup.png"), r.FinalPath);
+        Assert.Equal(["dup.png"], _targetStore.FilesIn(Target).Select(Path.GetFileName)); // no dup-1.png
+        Assert.Empty(SpoolFiles);
+    }
+
+    [Fact]
+    public async Task Leftover_temp_files_of_dead_attempts_are_deleted_on_the_next_delivery_to_that_folder()
+    {
+        _targetStore.Clock = _time.GetUtcNow;
+        var old = T0 - TimeSpan.FromMinutes(5);
+        string Hex(char c) => new(c, 32);
+        static byte[] Bytes(string s) => Encoding.UTF8.GetBytes(s);
+        string In(string folder, string name) => Path.Combine(folder, name);
+        var stale = In(Target, $".shot.{Hex('a')}.tmp");                // a dead attempt's temp: deleted
+        var staleSpool = In(Target, $".shot~1a2b3c4d.png.{Hex('b')}.tmp"); // AtomicFile.Write's form: ours too
+        var fresh = In(Target, $".other.{Hex('c')}.tmp");               // younger than the timeout: may still be written
+        string[] notOurs =
+        [
+            In(Target, ".shot.notaguid.tmp"),
+            In(Target, $".upper.{Hex('A')}.tmp"),    // upper-case hex: Guid "N" never produces it
+            In(Target, $".shot.{Hex('d')}.tmp.bak"),
+            In(Target, $"shot.{Hex('e')}.tmp"),      // no leading dot
+            In(Target, $"..{Hex('f')}.tmp"),         // empty base name
+            In(Target, "shot.tmp"),
+            In(Target, "notes.txt"),
+            In(Fallback, $".shot.{Hex('a')}.tmp"),   // another folder: not delivered to
+        ];
+        _targetStore.Put(stale, Bytes("partial"), old);
+        _targetStore.Put(staleSpool, Bytes("partial"), old);
+        _targetStore.Put(fresh, Bytes("partial"), T0 - TimeSpan.FromSeconds(5));
+        foreach (var f in notOurs) _targetStore.Put(f, Bytes("keep"), old);
+
+        var s = Start();
+        var t = await s.EnqueueAsync(Png(45), Target, "new", ".png", TestContext.Current.CancellationToken);
+        Assert.Equal(SpoolOutcome.Delivered, (await Within(t.FirstAttempt, "delivery")).Outcome);
+        await Within(s.LastTempCleanup.ContinueWith(_ => true, TaskScheduler.Default), "clean-up");
+
+        Assert.False(_targetStore.FileExists(stale));
+        Assert.False(_targetStore.FileExists(staleSpool));
+        Assert.True(_targetStore.FileExists(fresh));
+        Assert.All(notOurs, f => Assert.True(_targetStore.FileExists(f), f));
+        Assert.True(_targetStore.FileExists(In(Target, "new.png")));
+    }
+
+    [Fact]
+    public void Temp_names_are_recognised_exactly()
+    {
+        var made = Path.GetFileName(Shotgun.Core.IO.AtomicFile.UniqueTempPath(Target, "2026-11-10_09-00-00 (2)"));
+        Assert.True(Shotgun.Core.IO.AtomicFile.IsUniqueTempName(made));
+        Assert.Equal("shot~1a2b.png", Shotgun.Core.IO.AtomicFile.TempFileFor($".shot~1a2b.png.{new string('0', 32)}.tmp"));
+        Assert.False(Shotgun.Core.IO.AtomicFile.IsUniqueTempName(".half.abc.tmp"));
+        Assert.Null(Shotgun.Core.IO.AtomicFile.TempFileFor("shot.png"));
+    }
+
+    [Fact]
+    public async Task A_changed_move_timeout_applies_to_retry_now()
+    {
+        _target.Fail(new IOException("unreachable"));
+        var s = Start();
+        var t = await s.EnqueueAsync(Png(46), Target, "slow", ".png", TestContext.Current.CancellationToken);
+        Assert.Equal(SpoolOutcome.Pending, (await Within(t.FirstAttempt, "first attempt")).Outcome);
+
+        s.Options = s.Options with { MoveTimeout = TimeSpan.FromSeconds(3) }; // Settings changed the timeout
+        _target.Close(thenThrow: new IOException("unreachable"));
+        var retry = s.RetryNowAsync();
+        var r = await AdvanceUntil(retry, TimeSpan.FromSeconds(9));
+        Assert.Contains("did not respond within 3 s", Assert.Single(r).Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_changed_move_timeout_applies_to_startup_recovery()
+    {
+        PutSpooled("slow~0008", Png(47), Sidecar(Target, "slow"));
+        _target.Close(thenThrow: new IOException("unreachable"));
+        var s = Create();
+        s.Options = s.Options with { MoveTimeout = TimeSpan.FromSeconds(3) };
+        s.Start(() => Fallback);
+        var timedOut = WaitFor(() =>
+        {
+            lock (_events) return _events.Any(e => e.Kind == SpoolEventKind.TimedOut);
+        }, "the recovered item's timeout", 15000);
+        await AdvanceUntil(timedOut.ContinueWith(_ => true, TaskScheduler.Default), TimeSpan.FromSeconds(9));
+        lock (_events) Assert.Contains("did not respond within 3 s", _events.First(e => e.Kind == SpoolEventKind.TimedOut).Error, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Moves the fake clock in 0.25 s steps until <paramref name="task"/> completes, at most <paramref name="limit"/>.
+    /// Steps (rather than one jump) make it independent of when exactly the attempt armed its timeout timer.
+    /// </summary>
+    private async Task<T> AdvanceUntil<T>(Task<T> task, TimeSpan limit)
+    {
+        var moved = TimeSpan.Zero;
+        Assert.True(await _target.Blocked.WaitAsync(5000, TestContext.Current.CancellationToken), "the attempt never reached the target");
+        while (!task.IsCompleted && moved < limit)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            _time.Advance(TimeSpan.FromSeconds(0.25));
+            moved += TimeSpan.FromSeconds(0.25);
+        }
+        return await Within(task, "the timeout");
     }
 
     [Fact]

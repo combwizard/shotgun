@@ -131,6 +131,8 @@ public sealed class EditorModelTests
             new([new TextLineInfo(0, text.Length, 0, height, width, [0, text.Length], [0, width])], width, height);
     }
 
+    private static HitContext Hit(double tolerance, ITextMeasurer text, long? selection = null) => new(tolerance, 1, text, selection);
+
     [Fact]
     public void Hit_testing_finds_the_topmost_annotation_within_tolerance()
     {
@@ -143,14 +145,56 @@ public sealed class EditorModelTests
             new StepAnnotation(4, Red, new PointD(200, 100)),
             new EllipseAnnotation(5, Red, new RectD(20, 20, 40, 40)), // on top of the rectangle
         ];
-        Assert.Equal(5, AnnotationGeometry.HitTop(list, new PointD(40, 40), 2, 1, text)?.Id);  // ellipse over rect
-        Assert.Equal(1, AnnotationGeometry.HitTop(list, new PointD(100, 15), 2, 1, text)?.Id); // rect, outside the ellipse
-        Assert.Equal(1, AnnotationGeometry.HitTop(list, new PointD(111, 40), 2, 1, text)?.Id); // rect edge + tolerance
-        Assert.Equal(2, AnnotationGeometry.HitTop(list, new PointD(50, 103), 2, 1, text)?.Id); // half stroke (2) + 2
-        Assert.Null(AnnotationGeometry.HitTop(list, new PointD(50, 106), 1, 1, text));
-        Assert.Equal(3, AnnotationGeometry.HitTop(list, new PointD(180, 25), 2, 1, text)?.Id);
-        Assert.Equal(4, AnnotationGeometry.HitTop(list, new PointD(214, 100), 1, 1, text)?.Id); // radius 15
-        Assert.Null(AnnotationGeometry.HitTop(list, new PointD(130, 140), 2, 1, text));
+        Assert.Equal(5, AnnotationGeometry.HitTop(list, new PointD(21, 40), Hit(2, text))?.Id);  // the ellipse's ring, over the rect
+        Assert.Equal(1, AnnotationGeometry.HitTop(list, new PointD(100, 15), Hit(2, text))?.Id); // rect stroke band, outside the ellipse
+        Assert.Equal(1, AnnotationGeometry.HitTop(list, new PointD(111, 40), Hit(2, text))?.Id); // rect edge + tolerance
+        Assert.Equal(2, AnnotationGeometry.HitTop(list, new PointD(50, 103), Hit(2, text))?.Id); // half stroke (2) + 2
+        Assert.Null(AnnotationGeometry.HitTop(list, new PointD(50, 106), Hit(1, text)));
+        Assert.Equal(3, AnnotationGeometry.HitTop(list, new PointD(180, 25), Hit(2, text))?.Id);
+        Assert.Equal(4, AnnotationGeometry.HitTop(list, new PointD(214, 100), Hit(1, text))?.Id); // radius 15
+        Assert.Null(AnnotationGeometry.HitTop(list, new PointD(130, 140), Hit(2, text)));
+    }
+
+    [Fact]
+    public void Outline_shapes_are_hit_on_their_stroke_band_and_inside_only_when_selected()
+    {
+        var text = new FixedText(60, 20);
+        // Medium stroke: 4 px; tolerance 4 px, so the band is the outline +- 4 px and 8 px deep inside.
+        var rect = new RectangleAnnotation(1, Red, new RectD(100, 100, 200, 120));
+        var ell = new EllipseAnnotation(2, Red, new RectD(100, 300, 200, 120));
+        Assert.True(rect.HitTest(new PointD(100, 160), Hit(4, text)));       // on the left edge
+        Assert.True(rect.HitTest(new PointD(107, 160), Hit(4, text)));       // inside the band
+        Assert.True(rect.HitTest(new PointD(97, 160), Hit(4, text)));        // tolerance outside
+        Assert.False(rect.HitTest(new PointD(110, 160), Hit(4, text)));      // just past the band
+        Assert.False(rect.HitTest(new PointD(200, 160), Hit(4, text)));      // the middle: what is under the box stays clickable
+        Assert.True(rect.HitTest(new PointD(200, 160), Hit(4, text, selection: 1))); // ... unless the box is selected (drag it)
+        Assert.False(rect.HitTest(new PointD(200, 160), Hit(4, text, selection: 2)));
+        Assert.True(ell.HitTest(new PointD(101, 360), Hit(4, text)));        // left of the ring
+        Assert.True(ell.HitTest(new PointD(200, 418), Hit(4, text)));        // bottom of the ring
+        Assert.False(ell.HitTest(new PointD(200, 360), Hit(4, text)));       // centre
+        Assert.True(ell.HitTest(new PointD(200, 360), Hit(4, text, selection: 2)));
+        Assert.False(ell.HitTest(new PointD(102, 302), Hit(4, text)));       // the bounding-box corner is not the ellipse
+        // A small box has no inside to speak of: all band.
+        Assert.True(new RectangleAnnotation(3, Red, new RectD(0, 0, 12, 12)).HitTest(new PointD(6, 6), Hit(4, text)));
+        // Highlighter and pixelate stay filled: they cover their area.
+        Assert.True(new HighlighterAnnotation(4, Red, new RectD(100, 100, 200, 120)).HitTest(new PointD(200, 160), Hit(4, text)));
+        Assert.True(new PixelateAnnotation(5, Red, new RectD(100, 100, 200, 120)).HitTest(new PointD(200, 160), Hit(4, text)));
+    }
+
+    [Fact]
+    public void Text_under_a_box_is_found_whatever_lies_above_it()
+    {
+        var text = new FixedText(60, 20);
+        Annotation[] list =
+        [
+            new TextAnnotation(1, Red, new PointD(110, 110), "label"),
+            new HighlighterAnnotation(2, Red, new RectD(100, 100, 100, 50)),   // above the text, filled
+            new RectangleAnnotation(3, Red, new RectD(105, 105, 80, 40)),      // a callout box around it
+        ];
+        var p = new PointD(140, 120);
+        Assert.Equal(2, AnnotationGeometry.HitTop(list, p, Hit(4, text))?.Id); // a plain click picks the topmost (the marker)
+        Assert.Equal(1, AnnotationGeometry.HitTopText(list, p, Hit(4, text))?.Id);
+        Assert.Null(AnnotationGeometry.HitTopText(list, new PointD(300, 300), Hit(4, text)));
     }
 
     [Fact]
@@ -158,8 +202,8 @@ public sealed class EditorModelTests
     {
         var pen = new PenAnnotation(1, Red, [new PointD(0, 0), new PointD(100, 100)]);
         var text = new FixedText(1, 1);
-        Assert.True(AnnotationGeometry.HitTest(pen, new PointD(50, 52), 2, 1, text));
-        Assert.False(AnnotationGeometry.HitTest(pen, new PointD(90, 10), 2, 1, text));
+        Assert.True(pen.HitTest(new PointD(50, 52), Hit(2, text)));
+        Assert.False(pen.HitTest(new PointD(90, 10), Hit(2, text)));
     }
 
     [Fact]
@@ -181,12 +225,12 @@ public sealed class EditorModelTests
     {
         var text = new FixedText(1, 1);
         var arrow = new ArrowAnnotation(1, Red, new PointD(0, 0), new PointD(100, 0));
-        var a2 = (ArrowAnnotation)AnnotationGeometry.Resize(arrow, HandleKind.Tip, new PointD(100, 90), constrain: true, 1, text);
+        var a2 = (ArrowAnnotation)arrow.Resize(HandleKind.Tip, new PointD(100, 90), constrain: true, 1, text);
         Assert.Equal(0, a2.Tail.X);
         Assert.Equal(a2.Tip.X, a2.Tip.Y, 6); // 45 degrees
         var pen = new PenAnnotation(2, Red, [new PointD(0, 0), new PointD(10, 20), new PointD(20, 10)]);
         var bounds = RectD.Bounds(pen.Points);
-        var scaled = (PenAnnotation)AnnotationGeometry.Resize(pen, HandleKind.SouthEast, new PointD(40, 40), false, 1, text);
+        var scaled = (PenAnnotation)pen.Resize(HandleKind.SouthEast, new PointD(40, 40), false, 1, text);
         Assert.Equal(new RectD(0, 0, 40, 40), RectD.Bounds(scaled.Points));
         Assert.Equal(new RectD(0, 0, 20, 20), bounds);
     }
@@ -195,10 +239,10 @@ public sealed class EditorModelTests
     public void Handles_by_kind()
     {
         var text = new FixedText(10, 10);
-        Assert.Equal(8, AnnotationGeometry.Handles(new RectangleAnnotation(1, Red, new RectD(0, 0, 10, 10)), 1, text).Count);
-        Assert.Equal([HandleKind.Tail, HandleKind.Tip], AnnotationGeometry.Handles(new LineAnnotation(1, Red, default, new PointD(5, 5)), 1, text).Select(h => h.Kind));
-        Assert.Empty(AnnotationGeometry.Handles(new TextAnnotation(1, Red, default, "x"), 1, text));
-        Assert.Empty(AnnotationGeometry.Handles(new StepAnnotation(1, Red, default), 1, text));
+        Assert.Equal(8, new RectangleAnnotation(1, Red, new RectD(0, 0, 10, 10)).HandlePoints(1, text).Count);
+        Assert.Equal([HandleKind.Tail, HandleKind.Tip], new LineAnnotation(1, Red, default, new PointD(5, 5)).HandlePoints(1, text).Select(h => h.Kind));
+        Assert.Empty(new TextAnnotation(1, Red, default, "x").HandlePoints(1, text));
+        Assert.Empty(new StepAnnotation(1, Red, default).HandlePoints(1, text));
         var handles = AnnotationGeometry.RectHandles(new RectD(0, 0, 100, 50));
         Assert.Equal(HandleKind.SouthEast, AnnotationGeometry.HandleAt(handles, new PointD(97, 48), 6));
         Assert.Equal(HandleKind.None, AnnotationGeometry.HandleAt(handles, new PointD(50, 25), 6));
@@ -235,6 +279,28 @@ public sealed class EditorModelTests
         {
             foreach (var scale in new[] { 0.25, 0.5, 1, 1.25, 1.5, 2, 3 }) Assert.True(StyleMetrics.PixelateBlock(size, scale) >= 10);
         }
+    }
+
+    [Theory]
+    [InlineData(StrokeSize.Small, 1.25, 3)]   // 2.5 px: half a pixel rounds up, not to the even 2
+    [InlineData(StrokeSize.Medium, 1.25, 5)]
+    [InlineData(StrokeSize.Large, 1.25, 10)]
+    [InlineData(StrokeSize.Small, 1.75, 4)]   // 3.5
+    [InlineData(StrokeSize.Medium, 1.125, 5)] // 4.5
+    public void Half_pixel_sizes_round_away_from_zero(StrokeSize size, double scale, int expected) =>
+        Assert.Equal(expected, StyleMetrics.StrokeWidth(size, scale));
+
+    [Fact]
+    public void Pixelate_block_at_125_percent_rounds_half_pixels_up() =>
+        Assert.Equal(13, StyleMetrics.PixelateBlock(StrokeSize.Small, 1.25)); // 12.5
+
+    [Fact]
+    public void Highlighter_maps_white_and_black_to_markers_that_show()
+    {
+        Assert.Equal(new Argb(0xFFFFFF00), EditorPalette.HighlighterInk(new Argb(0xFFFFFFFF)));
+        var grey = EditorPalette.HighlighterInk(new Argb(0xFF000000));
+        Assert.True(grey.R == grey.G && grey.G == grey.B && grey.R is > 100 and < 200, $"black should map to a neutral mid grey, got {grey}");
+        Assert.Equal(new Argb(0xFFE81123), EditorPalette.HighlighterInk(new Argb(0xFFE81123)));
     }
 
     [Fact]
@@ -277,14 +343,48 @@ public sealed class EditorModelTests
     // ------------------------------------------------------------------ pixelate maths
 
     [Fact]
-    public void Pixelate_blocks_tile_the_area_exactly()
+    public void Pixelate_blocks_tile_the_area_exactly_with_no_thin_edge_blocks()
     {
         var area = new PxRect(3, 4, 25, 21);
         var blocks = PixelateMath.Blocks(area, 10).ToList();
-        Assert.Equal(9, blocks.Count); // 3 x 3: 10, 10, 5 by 10, 10, 1
+        Assert.Equal(4, blocks.Count); // 2 x 2: 13, 12 by 11, 10 (the old grid left 5 px and 1 px edge blocks)
         Assert.Equal(area.Area, blocks.Sum(b => b.Area));
-        Assert.Equal(new PxRect(23, 24, 5, 1), blocks[^1]);
+        Assert.Equal(new PxRect(3, 4, 13, 11), blocks[0]);
+        Assert.Equal(new PxRect(16, 15, 12, 10), blocks[^1]);
+        // The reviewer's case: 161 x 33 at 16 px blocks left a 1 x 33 column of original pixels.
+        var wide = PixelateMath.Blocks(new PxRect(0, 0, 161, 33), 16).ToList();
+        Assert.All(wide, b => Assert.True(b.Width >= 16 && b.Height >= 16, $"block {b}"));
+        Assert.Equal(161 * 33, wide.Sum(b => b.Area));
         Assert.Equal(new PxRect(0, 0, 50, 40), PixelateMath.Area(new RectD(-10.2, -3, 70, 80), new PxSize(50, 40)));
+    }
+
+    [Fact]
+    public void Pixelate_blocks_are_never_smaller_than_the_block_size_except_a_smaller_area_whole()
+    {
+        var rng = new Random(1234);
+        for (int i = 0; i < 3000; i++)
+        {
+            var area = new PxRect(rng.Next(-50, 500), rng.Next(-50, 500), rng.Next(1, 700), rng.Next(1, 400));
+            int block = rng.Next(10, 41);
+            var blocks = PixelateMath.Blocks(area, block).ToList();
+            Assert.Equal(area.Area, blocks.Sum(b => b.Area));
+            // Exact tiling: every block inside the area, and no two overlap (rows / columns are contiguous runs).
+            Assert.All(blocks, b => Assert.True(area.Contains(b), $"{b} outside {area}"));
+            var xs = blocks.Select(b => (b.X, b.Width)).Distinct().OrderBy(c => c.X).ToList();
+            var ys = blocks.Select(b => (b.Y, b.Height)).Distinct().OrderBy(c => c.Y).ToList();
+            Assert.Equal(xs.Count * ys.Count, blocks.Count);
+            for (int k = 1; k < xs.Count; k++) Assert.Equal(xs[k - 1].X + xs[k - 1].Width, xs[k].X);
+            for (int k = 1; k < ys.Count; k++) Assert.Equal(ys[k - 1].Y + ys[k - 1].Height, ys[k].Y);
+            foreach (var b in blocks)
+            {
+                // At least the block size; only an axis shorter than the block is one block of the whole axis.
+                Assert.True(b.Width >= Math.Min(block, area.Width), $"area {area}, block {block}: {b} too narrow");
+                Assert.True(b.Height >= Math.Min(block, area.Height), $"area {area}, block {block}: {b} too short");
+                Assert.True(b.Width < 2 * block || area.Width < block, $"area {area}, block {block}: {b} wider than needed");
+                if (area.Width >= 10) Assert.True(b.Width >= 10);
+                if (area.Height >= 10) Assert.True(b.Height >= 10);
+            }
+        }
     }
 
     [Fact]
@@ -427,7 +527,7 @@ public sealed class EditorModelTests
         public void RenderRegion(RenderScene scene, PixelBuffer canvas, PxRect region) { }
 
         public IReadOnlyList<PxRect> Footprint(Annotation annotation, double unitScale) =>
-            [AnnotationGeometry.Bounds(annotation, unitScale, new FixedText(10, 10)).Inflate(2).ToPxRectOutside()];
+            [annotation.Bounds(unitScale, new FixedText(10, 10)).Inflate(2).ToPxRectOutside()];
 
         public IReadOnlyList<PxRect>? ChangeFootprint(Annotation before, Annotation after, double unitScale) => null;
 

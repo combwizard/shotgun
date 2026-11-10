@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Shotgun.Core.Capture;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Geometry;
 using Shotgun.Core.Imaging;
@@ -50,6 +51,7 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
     private D3D11_TEXTURE2D_DESC _stagingDesc;
     private bool _stagingHoldsLastFrame;
     private bool _injectAccessLost;
+    private bool _injectUnexpected;
 
     public DxgiOutputDuplicator(string deviceName, DxgiDevicePool pool)
     {
@@ -77,6 +79,12 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
     }
 
     /// <summary>
+    /// Test hook (<c>--selftest-capture</c>): the next capture throws an exception that is not a
+    /// <see cref="DxgiException"/> (a driver or interop bug), which must cost only this output, not the capture.
+    /// </summary>
+    public void SimulateUnexpectedError() => _injectUnexpected = true;
+
+    /// <summary>
     /// Captures the output into <paramref name="frame"/> at <paramref name="at"/> (frame-local position of the
     /// output's desktop rectangle).
     /// </summary>
@@ -93,6 +101,11 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
         bool lost = false;
         try
         {
+            if (_injectUnexpected)
+            {
+                _injectUnexpected = false;
+                throw new InvalidOperationException("simulated unexpected error in the DXGI capture (not a DXGI_ERROR)");
+            }
             if (_injectAccessLost)
             {
                 _injectAccessLost = false;
@@ -132,10 +145,13 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
             }
 
             ts = Stopwatch.GetTimestamp();
-            var (acq, fi, resourcePtr, waits) = AcquireImage(fresh, firstFrameTimeoutMs);
-            void* resource = (void*)resourcePtr;
+            long acquireStart = ts;
+            var source = new FrameSource(this);
+            var acq = DuplicationAcquire.Run(source, fresh, firstFrameTimeoutMs, () => Ms(acquireStart));
+            void* resource = source.Resource;
+            var fi = source.Info;
             tAcquire = Ms(ts);
-            if (acq == DxgiInterop.WaitTimeout)
+            if (acq.Hr == DxgiInterop.WaitTimeout)
             {
                 if (!fresh && _stagingHoldsLastFrame && _staging != null)
                 {
@@ -144,20 +160,21 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
                     return Done(note: "unchanged since the last capture (kept frame)");
                 }
                 failure = fresh
-                    ? $"a new duplication had no desktop image within {firstFrameTimeoutMs} ms ({waits} empty frame(s), then DXGI_ERROR_WAIT_TIMEOUT)"
+                    ? $"a new duplication had no desktop image within its {firstFrameTimeoutMs} ms budget: {acq.ElapsedMs:F1} ms elapsed, {acq.Calls} AcquireNextFrame call(s), {acq.EmptyFrames} empty frame(s), {acq.Timeouts} wait timeout(s)"
                     : "a kept duplication had no image (DXGI_ERROR_WAIT_TIMEOUT)";
                 ReleaseDuplication();
                 return Done();
             }
-            if (acq < 0)
+            if (acq.Hr < 0)
             {
-                lost = acq == DxgiInterop.AccessLost;
-                failure = $"AcquireNextFrame failed: {DxgiInterop.Describe(acq)}";
+                lost = acq.Hr == DxgiInterop.AccessLost;
+                failure = $"AcquireNextFrame failed after {acq.ElapsedMs:F1} ms: {DxgiInterop.Describe(acq.Hr)}";
                 ReleaseDuplication();
                 return Done();
             }
 
-            string frameNote = $"frame: accumulated {fi.AccumulatedFrames}{(waits > 0 ? $", after {waits} empty frame(s)" : "")}";
+            int waits = acq.EmptyFrames + acq.Timeouts;
+            string frameNote = $"frame: accumulated {fi.AccumulatedFrames}{(waits > 0 ? $", after {acq.EmptyFrames} empty frame(s) and {acq.Timeouts} wait timeout(s) in {acq.ElapsedMs:F1} ms" : "")}";
             bool released = false;
             try
             {
@@ -253,31 +270,30 @@ internal sealed unsafe class DxgiOutputDuplicator : IDisposable
     }
 
     /// <summary>
-    /// One frame that carries a desktop image. A new duplication's first AcquireNextFrame returns at once but with no
-    /// image yet (LastPresentTime 0, the surface black; FRICTION P4-5). Creating a duplication makes DWM present the
-    /// output again, so the image follows within about a refresh: empty frames are released and the next one awaited,
-    /// up to <paramref name="timeoutMs"/>, after which the output falls back to GDI. (Forcing a present with an
-    /// invisible window of our own was tried and made no difference.) For a kept duplication a frame without a present
-    /// (only the pointer moved) means the image is unchanged since the last capture, reported as a timeout. Returns
-    /// the number of empty frames skipped.
+    /// This duplication as <see cref="IDuplicationFrames"/> for <see cref="DuplicationAcquire.Run"/> (the waiting rules
+    /// live there and are unit-tested). Holds the last acquired frame's info and resource. (Forcing a present with an
+    /// invisible window of our own was tried and made no difference: FRICTION P4-5.)
     /// </summary>
-    private (int Hr, DXGI_OUTDUPL_FRAME_INFO Info, nint Resource, int Waits) AcquireImage(bool fresh, uint timeoutMs)
+    private sealed class FrameSource(DxgiOutputDuplicator owner) : IDuplicationFrames
     {
-        long start = Stopwatch.GetTimestamp();
-        int hr = DxgiInterop.AcquireNextFrame(_dup, 0, out var fi, out var resource);
-        int waits = 0;
-        while (hr >= 0 && fi.LastPresentTime == 0)
+        public DXGI_OUTDUPL_FRAME_INFO Info;
+        public void* Resource;
+
+        public int Acquire(uint timeoutMs, out bool hasImage)
         {
-            DxgiInterop.ReleaseFrame(_dup);
-            DxgiInterop.Release(resource);
-            resource = null;
-            if (!fresh) return (DxgiInterop.WaitTimeout, fi, 0, waits);
-            waits++;
-            double left = timeoutMs - Ms(start);
-            if (left <= 0) return (DxgiInterop.WaitTimeout, fi, 0, waits);
-            hr = DxgiInterop.AcquireNextFrame(_dup, (uint)Math.Ceiling(left), out fi, out resource);
+            int hr = DxgiInterop.AcquireNextFrame(owner._dup, timeoutMs, out var fi, out var resource);
+            Info = fi;
+            Resource = hr >= 0 ? resource : null;
+            hasImage = hr >= 0 && fi.LastPresentTime != 0;
+            return hr;
         }
-        return (hr, fi, (nint)resource, waits);
+
+        public void ReleaseEmpty()
+        {
+            DxgiInterop.ReleaseFrame(owner._dup);
+            DxgiInterop.Release(Resource);
+            Resource = null;
+        }
     }
 
     private bool MapAndConvert(void* staging, D3D11_TEXTURE2D_DESC desc, SurfaceRotation rotation, PixelBuffer frame, PxPoint at, PxSize desktop, bool hdr,

@@ -15,6 +15,10 @@
     <AdditionalFiles Include="NativeMethods.json" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Shotgun.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />
   </ItemGroup>
 </Project>

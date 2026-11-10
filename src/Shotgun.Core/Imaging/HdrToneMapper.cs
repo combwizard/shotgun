@@ -12,22 +12,23 @@ namespace Shotgun.Core.Imaging;
 /// </para>
 /// <para>
 /// Then, per pixel: (1) out-of-gamut colours (a negative channel) are desaturated towards their own luminance until
-/// the smallest channel is 0, which keeps hue and luminance; (2) the largest channel m is passed through a curve f
-/// that is the identity up to the knee <see cref="Knee"/> and above it rolls off smoothly (C1 at the knee,
-/// monotonic) to reach 1.0 exactly at the output's peak luminance; the pixel is scaled by f(m) / m, so channel ratios
-/// (hue and saturation) are kept, where per-channel clipping would turn a bright orange yellow; (3) sRGB encoding.
+/// the smallest channel is 0, which keeps hue and luminance; (2) the largest channel m goes through a curve f that is
+/// the identity up to SDR white (<see cref="Knee"/> = 1) and 1 above it; the pixel is scaled by f(m) / m, so a
+/// highlight keeps its channel ratios (hue and saturation) where per-channel clipping would turn a bright orange
+/// yellow; (3) sRGB encoding.
 /// </para>
 /// <para>
-/// An sRGB image has no headroom above SDR white, so the roll-off has very little room: the knee is chosen so that
-/// anything at or below SDR white leaves within ±1 code value of a straight sRGB encoding (it is 0.84 codes at
-/// most, before rounding), and every highlight lands in the top code values. SDR pixels, the overwhelming majority
-/// of a desktop, take a fast path: one table lookup per channel, indexed by the half's bit pattern.
+/// An sRGB image has no headroom above SDR white: there is nothing to roll off into. A knee below white (0.985 before)
+/// only bent SDR content itself, and SDR white, the most common pixel of a desktop, came out as 254 instead of 255.
+/// With the knee at white, SDR content is a straight sRGB encoding (exact up to rounding) and every highlight is the
+/// brightest colour of its hue. SDR pixels, the overwhelming majority of a desktop, take a fast path: one table
+/// lookup per channel, indexed by the half's bit pattern.
 /// </para>
 /// </summary>
 public sealed class HdrToneMapper
 {
-    /// <summary>Normalized linear level where the roll-off starts (see the class remarks for why so high).</summary>
-    public const double Knee = 0.985;
+    /// <summary>Normalized linear level above which the largest channel is held at 1: SDR white (see the class remarks).</summary>
+    public const double Knee = 1.0;
 
     /// <summary>scRGB: 1.0 is 80 nits.</summary>
     public const double ScRgbReferenceNits = 80;
@@ -78,19 +79,14 @@ public sealed class HdrToneMapper
     public double PeakRatio => _peak;
 
     /// <summary>
-    /// The highlight curve on the normalized largest channel m (SDR white = 1): identity up to <see cref="Knee"/>,
-    /// then an extended-Reinhard roll-off with slope 1 at the knee that reaches 1.0 at <see cref="PeakRatio"/>; 1.0
-    /// beyond. Monotonic, never above 1, 0 for NaN or negative input.
+    /// The highlight curve on the normalized largest channel m (SDR white = 1): identity up to <see cref="Knee"/>, 1.0
+    /// above it. Monotonic, never above 1, 0 for NaN or negative input. (<see cref="PeakRatio"/> is reported for
+    /// diagnostics; an 8-bit sRGB result has no levels above white to spread highlights over.)
     /// </summary>
-    public double Curve(double m)
+    public static double Curve(double m)
     {
         if (!(m > 0)) return 0; // NaN, zero, negative
-        if (m <= Knee) return m;
-        if (m >= _peak) return 1;
-        double t = (m - Knee) / (1 - Knee);
-        double T = (_peak - Knee) / (1 - Knee);
-        double h = t * (1 + t / (T * T)) / (1 + t);
-        return Math.Min(1, Knee + (1 - Knee) * h);
+        return m <= Knee ? m : 1;
     }
 
     /// <summary>

@@ -50,7 +50,9 @@ public static class StyleMetrics
 
     private static double Scale(double unitScale) => unitScale > 0 && double.IsFinite(unitScale) ? unitScale : 1;
 
-    private static int Px(double dips, double unitScale) => Math.Max(1, (int)Math.Round(dips * Scale(unitScale)));
+    // Away from zero: a half pixel rounds up at every scale (banker's rounding made 2 DIP at 125 % thinner, 2 px,
+    // than 10 DIP at 125 %, 13 px, rounded the other way).
+    private static int Px(double dips, double unitScale) => Math.Max(1, (int)Math.Round(dips * Scale(unitScale), MidpointRounding.AwayFromZero));
 }
 
 /// <summary>
@@ -76,6 +78,19 @@ public static class EditorPalette
 
     /// <summary>Display names for tooltips (same order as <see cref="Keys"/>).</summary>
     public static IReadOnlyList<string> Names { get; } = ["Accent colour", "Red", "Orange", "Yellow", "Green", "Purple", "Black", "White"];
+
+    /// <summary>
+    /// The ink a highlighter uses for a colour. A multiplied marker cannot show white (white multiplies to nothing),
+    /// and black multiplies to a dark wash that hides text, so the white swatch draws the classic yellow marker and
+    /// black a neutral grey one; every other colour is its own ink. The renderer applies this, so the preview while
+    /// dragging and the export show the same marker.
+    /// </summary>
+    public static Argb HighlighterInk(Argb color) => (color.Value & 0xFFFFFF) switch
+    {
+        0xFFFFFF => new Argb(0xFFFFFF00u), // classic yellow highlighter
+        0x000000 => new Argb(0xFF8C8C8Cu), // neutral grey marker
+        _ => color,
+    };
 
     /// <summary>The colour for a key; unknown or malformed keys resolve to the accent.</summary>
     public static Argb Resolve(string? key, Argb accent) =>

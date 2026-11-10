@@ -14,8 +14,8 @@ namespace Shotgun.Platform.Windows.Capture;
 /// fails (no first frame, access lost, any error) is captured with GDI in the same capture and the reason is logged;
 /// a lost duplication is recreated on the next capture. When the plan has no DXGI output at all (auto on an all-SDR
 /// desktop with GDI the faster backend) the GDI backend runs unchanged.
-/// <para>Comparison switches (environment, measurements only): SHOTGUN_DXGI_KEEP=nothing|device|duplication,
-/// SHOTGUN_SDR_BACKEND=gdi|dxgi, SHOTGUN_DXGI_FIRST_FRAME_MS=N.</para>
+/// <para>Comparison switches (<see cref="CaptureComparisonSwitches"/>, automated runs only): SHOTGUN_DXGI_KEEP,
+/// SHOTGUN_SDR_BACKEND, SHOTGUN_DXGI_FIRST_FRAME_MS.</para>
 /// </summary>
 public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
 {
@@ -28,24 +28,20 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
     private readonly object _captureLock = new();
     private int _accessLostCount;
 
-    public DxgiCaptureBackend(CaptureBackendRequest request, CaptureMethod? sdrPreference = null, DxgiKeepPolicy? keep = null)
+    /// <param name="switches">Comparison switches (automated runs only); null = the defaults.</param>
+    public DxgiCaptureBackend(CaptureBackendRequest request, CaptureMethod? sdrPreference = null, DxgiKeepPolicy? keep = null, CaptureComparisonSwitches? switches = null)
     {
         if (request == CaptureBackendRequest.Gdi) throw new ArgumentException("use GdiCaptureBackend for gdi", nameof(request));
+        switches ??= CaptureComparisonSwitches.Defaults;
         Request = request;
-        SdrPreference = sdrPreference ?? Environment.GetEnvironmentVariable("SHOTGUN_SDR_BACKEND") switch
+        SdrPreference = sdrPreference ?? switches.SdrBackend ?? CaptureBackendSelection.DefaultSdrPreference;
+        Keep = keep ?? switches.DxgiKeep switch
         {
-            "gdi" => CaptureMethod.Gdi,
-            "dxgi" => CaptureMethod.Dxgi,
-            _ => CaptureBackendSelection.DefaultSdrPreference,
-        };
-        Keep = keep ?? Environment.GetEnvironmentVariable("SHOTGUN_DXGI_KEEP") switch
-        {
-            "nothing" => DxgiKeepPolicy.Nothing,
             "duplication" => DxgiKeepPolicy.Duplication,
             "device" => DxgiKeepPolicy.Device,
             _ => DxgiKeepPolicy.Nothing, // a kept device breaks the idle memory budgets (FRICTION P4-7)
         };
-        FirstFrameTimeoutMs = uint.TryParse(Environment.GetEnvironmentVariable("SHOTGUN_DXGI_FIRST_FRAME_MS"), out var t) && t <= 2000 ? t : DefaultFirstFrameTimeoutMs;
+        FirstFrameTimeoutMs = switches.FirstFrameTimeoutMs ?? DefaultFirstFrameTimeoutMs;
     }
 
     public CaptureBackendRequest Request { get; }
@@ -206,7 +202,26 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
         var info = outputs.First(o => string.Equals(o.DeviceName, mon.DeviceName, StringComparison.OrdinalIgnoreCase));
         var dup = _duplicators.GetOrAdd(mon.DeviceName, n => new DxgiOutputDuplicator(n, _devices));
         Func<double>? white = info.IsHdr ? () => DisplayOutputs.CurrentSdrWhite(info.DeviceName, info.SdrWhiteNits) : null;
-        var outcome = dup.Capture(frame.Pixels, local.Position, local.Size, info, Keep, FirstFrameTimeoutMs, white);
+        DxgiOutcome outcome;
+        try
+        {
+            outcome = dup.Capture(frame.Pixels, local.Position, local.Size, info, Keep, FirstFrameTimeoutMs, white);
+        }
+        catch (Exception ex)
+        {
+            // Not a DXGI_ERROR (those come back as an outcome): an interop or driver bug. It costs this output its DXGI
+            // capture, never the whole capture; the duplication is dropped and created again next time.
+            try
+            {
+                dup.ReleaseDuplication();
+            }
+            catch (Exception rel)
+            {
+                Log.Warn($"capture dxgi {ShortName(mon.DeviceName)}: releasing the duplication after an error failed", rel);
+            }
+            outcome = new DxgiOutcome(false, false, $"unexpected {ex.GetType().Name}: {ex.Message}", info.IsHdr, "threw");
+            Log.Error($"capture dxgi {ShortName(mon.DeviceName)}: unexpected exception", ex);
+        }
         if (outcome.Ok)
         {
             return new OutputCaptureReport(mon.DeviceName, CaptureMethod.Dxgi, CaptureMethod.Dxgi, Stopwatch.GetElapsedTime(ts).TotalMilliseconds, outcome.Hdr, null, outcome.Detail);
@@ -267,6 +282,17 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
 
     /// <summary>D3D11 devices currently alive (one per adapter in use).</summary>
     public int DeviceCount => _devices.Count;
+
+    /// <summary>Test hook: the next DXGI capture of <paramref name="deviceName"/> throws a non-DXGI exception.</summary>
+    public bool SimulateUnexpectedError(string deviceName)
+    {
+        lock (_captureLock)
+        {
+            if (!_duplicators.TryGetValue(deviceName, out var d)) return false;
+            d.SimulateUnexpectedError();
+            return true;
+        }
+    }
 
     /// <summary>Test hook: the next DXGI capture of <paramref name="deviceName"/> sees DXGI_ERROR_ACCESS_LOST (our own duplication is released now).</summary>
     public bool SimulateAccessLost(string deviceName)

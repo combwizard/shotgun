@@ -15,6 +15,7 @@ using Shotgun.Core.Capture;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
+using Shotgun.Core.Imaging;
 using Shotgun.Core.IO;
 using Shotgun.Core.Output;
 using Shotgun.Core.Output.Spool;
@@ -54,6 +55,11 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private bool _quitting;
     private bool _warm;
     private bool _hotkeySuspended;
+    private readonly List<string> _warmupFailures = [];
+    private int _uiUnhandled, _unobserved;
+    private long _lastCrashToast;
+    private DispatcherTimer? _layoutTimer;
+    private string _layoutWhy = "";
 
     public AppHost(App app, IClassicDesktopStyleApplicationLifetime lifetime, StartupContext startup)
     {
@@ -112,7 +118,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     /// <summary>The one renderer (screen and export) and the encoder, shared by the pipeline and the harness.</summary>
     public SkiaImageRenderer Renderer { get; private set; } = null!;
 
-    public PngEncoder Encoder { get; private set; } = null!;
+    public IImageEncoder Encoder { get; private set; } = null!;
 
     /// <summary>Spool and move for the folder destination (V1.md 1.5).</summary>
     public Spooler Spool { get; private set; } = null!;
@@ -134,11 +140,36 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     public event Action<SpoolEvent>? SpoolChanged;
 
+    /// <summary>Warm-up steps that failed at startup (logged; the app runs without them).</summary>
+    public IReadOnlyList<string> WarmupFailures => _warmupFailures;
+
+    /// <summary>Exceptions that reached the UI dispatcher / went unobserved on a task (logged, the app keeps running).</summary>
+    public (int UiThread, int UnobservedTasks) UnhandledCounts => (Volatile.Read(ref _uiUnhandled), Volatile.Read(ref _unobserved));
+
+    /// <summary>--selftest-faults: what is injected (null in every other run).</summary>
+    public FaultPlan? Faults { get; private set; }
+
+    public FaultyCaptureBackend? FaultyCapture { get; private set; }
+
+    public FaultyEncoder? FaultyEncoder { get; private set; }
+
+    /// <summary>How often the monitor layout was re-read after a change, and the overlays re-warmed (harness).</summary>
+    public int LayoutRefreshes { get; private set; }
+
+    public int OverlayRewarms { get; private set; }
+
+    /// <summary>The hidden top-level window that receives display and setting broadcasts (harness: our own window).</summary>
+    public nint DisplayWatcherHwnd => _displayWatcher?.Handle ?? 0;
+
     public void Start()
     {
         Log.Info($"Avalonia up at +{Timing.SinceMainMs:F1} ms since Main");
+        InstallCrashHandlers();
+        if (Options.SelfTestFaults) Faults = new FaultPlan();
         ApplyForcedTheme();
         LoadSettings();
+        // Queued before the warm-up (whose overlay step fails on purpose in this mode): it must still be shown after it.
+        if (Faults != null) ShowStartupToast(new ToastContent(ToastKind.Info, "Fault test: startup toast", null, null, null, [], TimeSpan.FromSeconds(2), IsOutput: false));
         CurrentMonitors = Monitors.Enumerate();
         foreach (var m in CurrentMonitors) Log.Info("monitor " + m);
 
@@ -148,6 +179,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         _hotkeys.HotkeyPressed += OnHotkey;
         _displayWatcher = new DisplayChangeWatcher();
         _displayWatcher.DisplayChanged += OnDisplayChanged;
+        _displayWatcher.EnvironmentChanged += OnDisplayEnvironmentChanged;
         if (Options.IsAutomated)
         {
             // Automated runs must not grab the user's global hotkey (a real press would disturb the test, and the
@@ -192,36 +224,119 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
         Dispatcher.UIThread.Post(async () =>
         {
-            var primary = MonitorLayout.Primary(CurrentMonitors);
-            LogMemory("before warm-up");
-            await Task.Run(() => CaptureBackend.Warmup(primary));
-            LogMemory("after capture warm-up");
-            await Overlays.WarmupAsync(CurrentMonitors);
-            LogMemory("after overlay warm-up");
-            await Editor.WarmupAsync(primary);
-            LogMemory("after editor warm-up");
-            await Toasts.PrewarmAsync();
-            _warm = true;
-            foreach (var t in _startupToasts) Toasts.Show(t);
-            _startupToasts.Clear();
-            await Task.Delay(250); // let the warm-up windows finish hiding before any measured work
-            LogMemory("warm-up done");
-
-            if (Options.IdleMeasureSeconds is { } idle) _ = IdleMeasure.RunAsync(this, idle);
-            else if (Options.SelfTest) _ = SelfTest.RunAsync(this);
-            else if (Options.SelfTestDpi) _ = DpiSelfTest.RunAsync(this);
-            else if (Options.SelfTestWysiwyg) _ = WysiwygSelfTest.RunAsync(this);
-            else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
-            else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
-            else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
-            else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
-            else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
-            else
+            try
             {
-                if (Options.OpenSettings) ShowSettings();
-                if (Options.Capture) _ = StartCaptureAsync("--capture", automated: false);
+                await WarmUpThenRunAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("startup sequence failed after the tray was up; Shotgun keeps running", ex);
             }
         }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// The startup warm-up (each step on its own: a failing step is logged and skipped, it never stops the app or the
+    /// toasts that wait for the warm-up), then the startup toasts, then the harness mode if any.
+    /// </summary>
+    private async Task WarmUpThenRunAsync()
+    {
+        var primary = MonitorLayout.Primary(CurrentMonitors);
+        LogMemory("before warm-up");
+        await WarmStepAsync("capture", () => Task.Run(() => CaptureBackend.Warmup(primary)));
+        await WarmStepAsync("overlays", () => Overlays.WarmupAsync(CurrentMonitors));
+        await WarmStepAsync("editor", () => Editor.WarmupAsync(primary));
+        await WarmStepAsync("toast", () => Toasts.PrewarmAsync());
+        _warm = true;
+        foreach (var t in _startupToasts)
+        {
+            try
+            {
+                Toasts.Show(t);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"startup toast '{t.Title}' could not be shown", ex);
+            }
+        }
+        _startupToasts.Clear();
+        await Task.Delay(250); // let the warm-up windows finish hiding before any measured work
+        LogMemory("warm-up done");
+
+        if (Options.IdleMeasureSeconds is { } idle) _ = IdleMeasure.RunAsync(this, idle);
+        else if (Options.SelfTest) _ = SelfTest.RunAsync(this);
+        else if (Options.SelfTestDpi) _ = DpiSelfTest.RunAsync(this);
+        else if (Options.SelfTestWysiwyg) _ = WysiwygSelfTest.RunAsync(this);
+        else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
+        else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
+        else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
+        else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
+        else if (Options.SelfTestFaults) _ = FaultSelfTest.RunAsync(this);
+        else if (Options.SelfTestQuitFlush) QuitFlushCheck.Run(this);
+        else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
+        else
+        {
+            if (Options.OpenSettings) ShowSettings();
+            if (Options.Capture) _ = StartCaptureAsync("--capture", automated: false);
+        }
+    }
+
+    private async Task WarmStepAsync(string name, Func<Task> step)
+    {
+        try
+        {
+            if (Faults?.FailWarmupStep == name) throw FaultPlan.Fault($"warm-up step '{name}'");
+            await step();
+            LogMemory($"after {name} warm-up");
+        }
+        catch (Exception ex)
+        {
+            _warmupFailures.Add(name);
+            Log.Warn($"warm-up step '{name}' failed; Shotgun continues without it (the first use pays the cost instead)", ex);
+        }
+    }
+
+    /// <summary>
+    /// Last-resort handlers: an exception nobody caught is logged (message and stack, never window titles or clipboard
+    /// contents: no exception of ours carries either) and the tray app keeps running. One on the UI dispatcher (marked
+    /// handled, with an error toast at most every 10 s), one for unobserved task exceptions (marked observed), and one
+    /// for the process (cannot be stopped; it is logged before the process ends).
+    /// </summary>
+    private void InstallCrashHandlers()
+    {
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Interlocked.Increment(ref _uiUnhandled);
+            Log.Error("unhandled exception on the UI thread; Shotgun keeps running", e.Exception);
+            e.Handled = true;
+            if (Timing.Ms(_lastCrashToast, Timing.Now) > 10_000 || _lastCrashToast == 0)
+            {
+                _lastCrashToast = Timing.Now;
+                ShowErrorToast("Something went wrong", e.Exception.Message);
+            }
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Interlocked.Increment(ref _unobserved);
+            Log.Error("unobserved task exception", e.Exception);
+            e.SetObserved();
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            Log.Error($"unhandled exception (process terminating: {e.IsTerminating})", e.ExceptionObject as Exception);
+    }
+
+    /// <summary>An error toast that can never throw itself (it runs from error handlers).</summary>
+    public void ShowErrorToast(string title, string? detail)
+    {
+        try
+        {
+            ShowStartupToast(new ToastContent(ToastKind.Error, title, detail, "Details are in the log (Settings, Open logs folder).", null, [],
+                TimeSpan.FromSeconds(8), IsOutput: false));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"could not show the error toast '{title}'", ex);
+        }
     }
 
     // ------------------------------------------------------------------ composition
@@ -230,17 +345,23 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     {
         // V1.md 2.4: gdi = BitBlt everywhere; dxgi / auto = per output (DXGI for HDR outputs, the measured faster
         // backend for SDR outputs), falling back to GDI per output.
+        // Comparison switches (environment) change how the exe captures: only automated and measurement runs honour them.
+        var switches = CaptureComparisonSwitches.Read(Environment.GetEnvironmentVariable, allowed: Options.IsAutomated);
+        if (switches.IsCustom) Log.Info($"capture comparison switches: {switches}");
+        GdiCaptureBackend.Configure(switches);
         ICaptureBackend backend = Options.CaptureBackend == CaptureBackendRequest.Gdi
             ? new GdiCaptureBackend()
-            : new DxgiCaptureBackend(Options.CaptureBackend);
+            : new DxgiCaptureBackend(Options.CaptureBackend, switches: switches);
         if (Options.SyntheticFrame) backend = new SyntheticCaptureBackend();
+        if (Faults != null) backend = FaultyCapture = new FaultyCaptureBackend(backend);
         CaptureBackend = backend;
         Log.Info($"capture backend: {backend.Name} (requested {CaptureBackendSelection.ToFlag(Options.CaptureBackend)}{(Options.SyntheticFrame ? ", --synthetic-frame" : "")}" +
                  (backend is DxgiCaptureBackend d ? $"; SDR outputs prefer {d.SdrPreference}, DXGI keeps {d.Keep}, first-frame timeout {d.FirstFrameTimeoutMs} ms)" : ")"));
 
         var text = new TextEngine();
         var renderer = new SkiaImageRenderer(text);
-        var encoder = new PngEncoder();
+        IImageEncoder encoder = new PngEncoder();
+        if (Faults != null) encoder = FaultyEncoder = new FaultyEncoder(encoder);
         Renderer = renderer;
         Encoder = encoder;
 
@@ -281,11 +402,13 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         // Output destinations (seam 3), clipboard before folder.
         ClipboardThread = new ClipboardThread();
         Clipboard = new ClipboardDestination(ClipboardThread, () => Settings);
-        Folder = new FolderDestination(() => Settings, Profile, Spool, TakeCounter);
+        Folder = new FolderDestination(() => Settings, Profile, Spool, TakeCounter, ReturnCounter);
         var outputs = new OutputStage([Clipboard, Folder]);
 
         Editor = new EditorHost(() => CurrentMonitors, renderer, encoder, tools, text, () => Accent,
-            () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle, Options.IsAutomated);
+            () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle, Options.IsAutomated,
+            () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder));
+        Editor.CommandFailed += (command, ex) => ShowErrorToast(command == EditorCommand.Copy ? "Could not copy" : "Could not save", ex.Message);
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
     }
@@ -301,6 +424,10 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         UpdateSettings(s => s with { Output = s.Output with { NextCounter = n + 1 } }, $"file name counter {n + 1}");
         return n;
     }
+
+    /// <summary>A taken <c>{counter}</c> value whose image never reached the spool: the counter goes back to it, unless a later save moved it on.</summary>
+    private void ReturnCounter(int n) =>
+        UpdateSettings(s => s.Output.NextCounter == n + 1 ? s with { Output = s.Output with { NextCounter = n } } : s, $"file name counter back to {n} (the image was not saved)");
 
     /// <summary>Memory diagnostics: commit (private bytes), resident private memory, and the GC's share of commit.</summary>
     public static void LogMemory(string when)
@@ -336,8 +463,14 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Settings = after;
         Log.Info($"settings: {what}");
         QueueSave(after);
+        // The move timeout applies to the next attempt of every image, including Retry now (not only to new saves).
+        if (Spool != null && before.Output.FolderTimeoutSeconds != after.Output.FolderTimeoutSeconds)
+            Spool.Options = Spool.Options with { MoveTimeout = TimeSpan.FromSeconds(after.Output.FolderTimeoutSeconds) };
         SettingsChanged?.Invoke();
     }
+
+    /// <summary>--selftest-faults: settings writes take this long (to prove Quit waits for the last one).</summary>
+    public TimeSpan InjectedSettingsWriteDelay { get; set; }
 
     private readonly object _saveLock = new();
     private AppSettings? _pendingSave;
@@ -373,6 +506,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             }
             try
             {
+                if (InjectedSettingsWriteDelay > TimeSpan.Zero) Thread.Sleep(InjectedSettingsWriteDelay);
                 SettingsStore.Save(s);
             }
             catch (Exception ex)
@@ -538,21 +672,46 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     // ------------------------------------------------------------------ capture
 
     /// <summary>
-    /// Runs the pipeline once. Ignored while the overlay is up; a capture requested while the editor is open
-    /// closes that editor first. With "open editor after capture" off, the selection goes straight to the outputs.
+    /// Runs the pipeline once (hotkey, tray click, tray menu). Ignored while the overlay is up. With the editor open:
+    /// without edits it is closed and the capture starts; with annotations or a crop the capture does not start, the
+    /// editor comes forward and asks inline ("Discard your edits?"), and a second trigger (or the Discard button)
+    /// discards and starts the capture (V1.md 1.4). With "open editor after capture" off the selection goes straight to
+    /// the outputs. A failure is logged and shown as an error toast; it never escapes to the caller.
     /// </summary>
     public async Task<PipelineResult> StartCaptureAsync(string trigger, bool automated)
     {
         long t0 = Timing.Now;
-        if (_quitting || Overlays.IsActive) return new PipelineResult(PipelineStatus.Busy, null);
-        if (Pipeline.IsRunning && Pipeline.Current is { } current)
+        try
         {
-            Pipeline.CancelCurrent();
-            await current;
+            if (_quitting || Overlays.IsActive) return new PipelineResult(PipelineStatus.Busy, null);
+            if (Editor.Open is { } open && !open.AskBeforeNewCapture(() => _ = StartCaptureAsync(trigger, automated)))
+            {
+                Log.Info($"capture ({trigger}): the editor has edits; asking before discarding them");
+                return new PipelineResult(PipelineStatus.Busy, null);
+            }
+            if (Pipeline.IsRunning && Pipeline.Current is { } current)
+            {
+                Pipeline.CancelCurrent();
+                try
+                {
+                    await current;
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("the previous capture ended with an error", ex); // already reported by its own run
+                }
+            }
+            var result = await Pipeline.RunAsync(new CaptureRequest(trigger, t0, automated), Settings.Capture.OpenEditorAfterCapture);
+            MemoryTrim.Schedule();
+            return result;
         }
-        var result = await Pipeline.RunAsync(new CaptureRequest(trigger, t0, automated), Settings.Capture.OpenEditorAfterCapture);
-        MemoryTrim.Schedule();
-        return result;
+        catch (Exception ex)
+        {
+            Log.Error($"capture ({trigger}) failed", ex);
+            ShowErrorToast("Capture failed", ex.GetBaseException().Message);
+            MemoryTrim.Schedule();
+            return new PipelineResult(PipelineStatus.Failed, null);
+        }
     }
 
     // ------------------------------------------------------------------ output feedback: toasts and tray
@@ -579,7 +738,21 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         {
             Log.Warn("toast thumbnail failed", ex);
         }
-        _ = ShowDeliveryToastAsync(report, thumb);
+        _ = ShowDeliveryToastGuardedAsync(report, thumb);
+    }
+
+    /// <summary>The toast must never fault unobserved, and a thumbnail that no toast took is disposed here.</summary>
+    private async Task ShowDeliveryToastGuardedAsync(OutputReport report, Bitmap? thumb)
+    {
+        try
+        {
+            await ShowDeliveryToastAsync(report, thumb);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("the output toast failed", ex);
+            if (thumb != null && !Toasts.Holds(thumb)) thumb.Dispose();
+        }
     }
 
     private async Task ShowDeliveryToastAsync(OutputReport report, Bitmap? thumb)
@@ -752,14 +925,17 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         }
         // Harness processes never activate windows; topmost keeps their Settings above the user's foreground window.
         var w = new SettingsWindow(this) { ShowActivated = activate && !Options.IsAutomated, Topmost = Options.IsAutomated };
-        if (onMonitor != null)
-        {
-            // Centre on the requested monitor. Position is physical; Width/Height are DIPs of that monitor.
-            var m = onMonitor;
-            int pw = (int)Math.Round(w.Width * m.Scale), ph = (int)Math.Round(w.Height * m.Scale);
-            w.WindowStartupLocation = WindowStartupLocation.Manual;
-            w.Position = new PixelPoint(m.WorkArea.X + (m.WorkArea.Width - pw) / 2, m.WorkArea.Y + Math.Max(0, (m.WorkArea.Height - ph) / 2));
-        }
+        // Sized to the work area of its monitor (a 1366 x 768 laptop at 125 % has ~575 DIP of height: less than the
+        // designed 640), centred in it; the page scrolls. Position is physical; Width / Height are DIPs of that monitor.
+        var m = onMonitor ?? (Options.IsAutomated ? null : MonitorLayout.FromPoint(CurrentMonitors, NativeCursor.GetPosition())) ?? MonitorLayout.Primary(CurrentMonitors);
+        var place = SettingsPlacement.Fit(m.WorkArea, m.Scale, w.Width, w.Height, w.MinWidth, w.MinHeight);
+        w.Width = place.Width;
+        w.Height = place.Height;
+        w.MinWidth = Math.Min(w.MinWidth, place.Width);
+        w.MinHeight = Math.Min(w.MinHeight, place.Height);
+        w.MaxHeight = place.MaxHeight;
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        w.Position = new PixelPoint(place.X, place.Y);
         w.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow = w;
         w.Show();
@@ -769,6 +945,23 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     /// <summary>Raised when the Settings window opens (harness).</summary>
     public event Action? SettingsShown;
+
+    /// <summary>Where Settings goes on a work area (pure, unit-tested).</summary>
+    internal static class SettingsPlacement
+    {
+        /// <summary>Space kept free around the window inside the work area (DIP): its shadow and a little air.</summary>
+        public const double Margin = 16;
+
+        /// <returns>Size in DIPs, the largest height that still fits, and the top-left in physical pixels.</returns>
+        public static (double Width, double Height, double MaxHeight, int X, int Y) Fit(PxRect workArea, double scale, double width, double height, double minWidth, double minHeight)
+        {
+            double availW = workArea.Width / scale - 2 * Margin, availH = workArea.Height / scale - 2 * Margin;
+            double w = Math.Max(Math.Min(minWidth, availW), Math.Min(width, availW));
+            double h = Math.Max(Math.Min(minHeight, availH), Math.Min(height, availH));
+            int pw = (int)Math.Round(w * scale), ph = (int)Math.Round(h * scale);
+            return (w, h, Math.Max(h, availH), workArea.X + (workArea.Width - pw) / 2, workArea.Y + Math.Max(0, (workArea.Height - ph) / 2));
+        }
+    }
 
     public SettingsWindow? OpenSettingsWindow => _settingsWindow;
 
@@ -810,6 +1003,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         });
     }
 
+    /// <summary>How long Quit waits for a settings write still in progress (a change made just before Quit).</summary>
+    public static readonly TimeSpan SettingsFlushOnQuit = TimeSpan.FromSeconds(2);
+
     public void Quit(int exitCode)
     {
         if (_quitting) return;
@@ -824,6 +1020,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             _settingsWindow?.Close();
             Toasts.CloseForReal();
             Overlays.CloseAll();
+            FlushSettings();
             Dispose();
         }
         catch (Exception ex)
@@ -835,9 +1032,24 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     }
 
     /// <summary>
+    /// Settings changes are written on a worker; a change made just before Quit (the last colour picked, a counter
+    /// taken by the last save) would be lost with the process. Waits for it, at most <see cref="SettingsFlushOnQuit"/>.
+    /// </summary>
+    private void FlushSettings()
+    {
+        Task pending;
+        lock (_saveLock) pending = _settingsSave;
+        if (pending.IsCompleted) return;
+        long t0 = Timing.Now;
+        bool done = pending.Wait(SettingsFlushOnQuit);
+        if (done) Log.Info($"settings: last write finished {Timing.Ms(t0, Timing.Now):F0} ms into quit");
+        else Log.Warn($"settings: the last write did not finish within {SettingsFlushOnQuit.TotalSeconds:F0} s; quitting anyway");
+    }
+
+    /// <summary>
     /// WM_DISPLAYCHANGE (layout, resolution, rotation, HDR on or off): the HDR detection is re-run on the next capture
     /// and every DXGI duplication is recreated (they are lost anyway). Not done per capture: the cached description
-    /// costs nothing on the hotkey path.
+    /// costs nothing on the hotkey path. The monitor layout is re-read too (see <see cref="OnDisplayEnvironmentChanged"/>).
     /// </summary>
     private void OnDisplayChanged()
     {
@@ -847,7 +1059,65 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             // Off the UI thread: releasing duplications can wait for a capture in progress.
             _ = Task.Run(dxgi.OnDisplayChanged);
         }
+        OnDisplayEnvironmentChanged("WM_DISPLAYCHANGE");
     }
+
+    /// <summary>
+    /// A display change, a setting change (the work area moves with the taskbar; scale changes are broadcast as one) or
+    /// a DPI change: the monitor list is re-read 500 ms after the last of a burst (debounced, off the hotkey path), and
+    /// when it changed the overlays are rebuilt and warmed again for the new layout, so the next capture is not the one
+    /// paying for new windows. While a capture is choosing a region it waits until that ends.
+    /// </summary>
+    private void OnDisplayEnvironmentChanged(string why)
+    {
+        _layoutWhy = why;
+        _layoutTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => RefreshMonitorLayout());
+        _layoutTimer.Stop();
+        _layoutTimer.Start();
+    }
+
+    private void RefreshMonitorLayout()
+    {
+        _layoutTimer?.Stop();
+        if (_quitting) return;
+        if (Overlays.IsActive || (Pipeline.IsRunning && Pipeline.ActiveSession == null))
+        {
+            _layoutTimer?.Start(); // a capture is in progress: try again after it
+            return;
+        }
+        try
+        {
+            var fresh = Monitors.Enumerate();
+            if (fresh.SequenceEqual(CurrentMonitors)) return;
+            LayoutRefreshes++;
+            Log.Info($"monitor layout changed ({_layoutWhy}): {fresh.Count} monitors");
+            foreach (var m in fresh) Log.Info("monitor " + m);
+            CurrentMonitors = fresh;
+            Overlays.Prewarm(fresh);
+            _ = RewarmOverlaysAsync(fresh);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("could not re-read the monitor layout", ex);
+        }
+    }
+
+    private async Task RewarmOverlaysAsync(IReadOnlyList<MonitorInfo> monitors)
+    {
+        try
+        {
+            if (Overlays.IsActive) return;
+            await Overlays.WarmupAsync(monitors);
+            OverlayRewarms++;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("overlay warm-up after a layout change failed", ex);
+        }
+    }
+
+    /// <summary>Harness: forget the monitor list, as if it had been read before a layout change.</summary>
+    public void ForgetMonitorLayoutForTest() => CurrentMonitors = [];
 
     /// <summary>Releases the global hotkeys, the message windows, the tray icon, the spool worker and the capture devices.</summary>
     public void Dispose()

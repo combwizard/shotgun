@@ -74,7 +74,9 @@ internal sealed class RegionCaptureSource : ICaptureSource
                 if (tile.Contains(m.Bounds)) slices[m.DeviceName] = OverlayManager.CreateSlice(pixels, bounds, m.Bounds);
             }
         }
-        var captureTask = Task.Run(() => _backend.CaptureVirtualScreen(monitors, OnTileReady), cancellationToken);
+        // Not cancellable once asked for: a token cancelled before the task starts would skip the capture and leave the
+        // overlays below shown (cloaked) for nothing. Cancellation is checked once the frame exists, and cleans up.
+        var captureTask = Task.Run(() => _backend.CaptureVirtualScreen(monitors, OnTileReady), CancellationToken.None);
         long t1 = Timing.Now;
 
         // 2. Meanwhile, on the UI thread: the overlay windows get their monitor size back and are shown DWM-cloaked
@@ -89,14 +91,24 @@ internal sealed class RegionCaptureSource : ICaptureSource
         {
             frame = await captureTask;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // Whatever failed, nothing may stay behind: the slices built so far and the overlays shown cloaked. The
+            // failure goes on to the host, which logs it and shows an error toast (a silent "cancel" hid it).
             foreach (var s in slices.Values) s.Dispose();
             _overlays.AbortShown();
             Log.Error("capture failed", ex);
-            return null;
+            throw;
         }
         long t3 = Timing.Now;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            foreach (var s in slices.Values) s.Dispose();
+            frame.Dispose();
+            _overlays.AbortShown();
+            Log.Info($"capture ({request.Trigger}): cancelled before the overlay was shown");
+            return null;
+        }
 
         try
         {

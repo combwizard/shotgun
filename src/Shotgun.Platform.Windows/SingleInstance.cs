@@ -37,13 +37,18 @@ public sealed class SingleInstance : IDisposable
     /// <summary>Becomes the instance for <paramref name="scope"/>, or returns null if one is already running.</summary>
     public static SingleInstance? TryAcquire(string scope)
     {
+        // The event first, then the mutex: once a second launch can see the mutex (and so decides to signal instead of
+        // starting), the event it signals already exists. In the other order a launch in between found the mutex but no
+        // event, and its "open Settings" was lost. A signal that arrives before our wait is registered stays set (an
+        // auto-reset event stays signalled until a wait consumes it) and is delivered as soon as it is.
+        var evt = new EventWaitHandle(false, EventResetMode.AutoReset, EventName(scope));
         var mutex = new Mutex(initiallyOwned: true, MutexName(scope), out bool createdNew);
         if (!createdNew)
         {
             mutex.Dispose();
+            evt.Dispose(); // the running instance keeps its own handle: the event lives on
             return null;
         }
-        var evt = new EventWaitHandle(false, EventResetMode.AutoReset, EventName(scope));
         return new SingleInstance(mutex, evt);
     }
 

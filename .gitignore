@@ -18,6 +18,7 @@ screenshots/
 
 # Desktop lock for GUI test runs
 .desktop.lock
+.desktop.lock.stale-*
 
 # Isolated test profiles
 .test-profiles/

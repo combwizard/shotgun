@@ -29,6 +29,17 @@ public static unsafe class WindowSnapEnumerator
 
             var exStyle = (WINDOW_EX_STYLE)(uint)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
             if ((exStyle & WINDOW_EX_STYLE.WS_EX_TRANSPARENT) != 0) return true; // click-through overlays
+            if ((exStyle & WINDOW_EX_STYLE.WS_EX_LAYERED) != 0)
+            {
+                // Some apps keep an invisible layered window (alpha 0) over a whole monitor: it is "visible", not
+                // click-through, and would swallow every snap. Per-pixel-alpha windows (UpdateLayeredWindow) have no
+                // attributes to read and are kept.
+                COLORREF key;
+                byte alpha;
+                LAYERED_WINDOW_ATTRIBUTES_FLAGS flags;
+                bool got = PInvoke.GetLayeredWindowAttributes(hwnd, &key, &alpha, &flags);
+                if (IsFullyTransparent(got, (uint)flags, alpha)) return true;
+            }
 
             int cloaked = 0;
             if (PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(int)).Succeeded && cloaked != 0) return true;
@@ -49,6 +60,10 @@ public static unsafe class WindowSnapEnumerator
         }, 0);
         return result;
     }
+
+    /// <summary>A layered window whose constant alpha is 0: nothing of it is ever drawn, so it is no snap target.</summary>
+    internal static bool IsFullyTransparent(bool gotAttributes, uint flags, byte alpha) =>
+        gotAttributes && (flags & (uint)LAYERED_WINDOW_ATTRIBUTES_FLAGS.LWA_ALPHA) != 0 && alpha == 0;
 
     private static string GetText(HWND hwnd)
     {

@@ -59,6 +59,10 @@ public sealed record TextLineInfo(int Start, int Length, double Top, double Heig
 /// <summary>A text layout: line boxes and caret stops. Width / Height are the advance box (not ink bounds).</summary>
 public sealed record TextLayoutInfo(IReadOnlyList<TextLineInfo> Lines, double Width, double Height)
 {
+    /// <summary>Edges of the drawn glyphs relative to the layout origin (accents and descenders can leave the line
+    /// boxes), or null when nothing is drawn. Footprints include it.</summary>
+    public (double Left, double Top, double Right, double Bottom)? Ink { get; init; }
+
     /// <summary>Line containing a caret index (a caret at a '\n' belongs to the line it ends).</summary>
     public int LineOf(int index)
     {

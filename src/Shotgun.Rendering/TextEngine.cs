@@ -134,7 +134,7 @@ public sealed class TextEngine : ITextMeasurer, IDisposable
             if (nl < 0) break;
             lineStart = nl + 1;
         }
-        var info = new TextLayoutInfo(lines, maxWidth, lineIndex * lineHeight);
+        var info = new TextLayoutInfo(lines, maxWidth, lineIndex * lineHeight) { Ink = ink.IsEmpty ? null : (ink.Left, ink.Top, ink.Right, ink.Bottom) };
         return new TextLayout(runs, info, ink);
     }
 

@@ -17,9 +17,10 @@ namespace Shotgun.App.Harness;
 /// selection, draw one of every annotation type through the tools, read the editor's own client area back from the
 /// composed desktop, and compare it with the exported PNG pixel for pixel. Then crop and compare the crop again.
 /// Each comparison is made twice: with DWM corner rounding off on our window (only the DWM border ring, the outermost
-/// client pixel that DWM tints at 150 %, is excluded; this pass decides the exit code) and, for information, as shipped
-/// with rounded corners (corner squares excluded too). Everything is counted and reported. The toolbar is cloaked during
-/// the read-back (its shadow falls on the image).
+/// client pixel that DWM tints at 150 %, is excluded; this pass decides the exit code) and, for information, as
+/// shipped with rounded corners (ring and corner squares excluded). DWM's rounded-window composition also touches a
+/// pixel outside our bitmap now and then (FRICTION P2-11, P5-16), so that pass is logged, not gated. Everything is
+/// counted and reported. The toolbar is cloaked during the read-back (its shadow falls on the image).
 /// Exit 0 = 0 differing pixels everywhere; 3 = passed but no monitor above 100 %; 1 = differences or an error.
 /// Pass --synthetic-frame for a reproducible capture whose evidence images (--shots-dir) are safe to commit.
 /// </summary>
@@ -27,8 +28,8 @@ internal static class WysiwygSelfTest
 {
     private static readonly PxSize Selection = new(720, 420);
 
-    /// <param name="Gating">Decides the exit code (square corners). The rounded pass is informational: DWM's corner
-    /// treatment also touches a few pixels beyond the ring (FRICTION P2-11), which no exclusion rule pins down.</param>
+    /// <param name="Gating">Decides the exit code (square corners). The as-shipped rounded pass is informational: DWM
+    /// composites a stray pixel outside our bitmap now and then (FRICTION P2-11, P5-16).</param>
     private sealed record Comparison(string Monitor, string Stage, long Compared, long Differing, long Excluded, long ExcludedDiffering, int MaxChannelDelta, bool Gating);
 
     public static async Task RunAsync(AppHost host)
@@ -158,9 +159,9 @@ internal static class WysiwygSelfTest
         {
             // Pass 1, DWM corner rounding off on our editor window (a per-window attribute): DWM still draws its
             // border over the outermost client pixel ring at 150 %; that ring is all we exclude.
-            // Pass 2, as shipped (rounded), informational: DWM's corner treatment also touches pixels near the corners
-            // (and, rarely, a stray pixel by one level further in, FRICTION P2-11); corner squares (two radii) are
-            // excluded and everything is counted and reported, but only pass 1 decides the exit code.
+            // Pass 2, as shipped (rounded), informational: DWM's corner treatment touches pixels near the corners, and
+            // now and then one more pixel elsewhere (FRICTION P2-11, P5-16); corner squares (two radii) are excluded and
+            // everything is counted and logged, but only pass 1 decides the exit code.
             foreach (bool rounded in new[] { false, true })
             {
                 Dwm.SetCornerPreference(ed.Hwnd, rounded ? CornerPreference.Round : CornerPreference.DoNotRound);
@@ -177,6 +178,7 @@ internal static class WysiwygSelfTest
                 int corner = rounded ? (int)Math.Ceiling(16 * mon.Scale) : 0; // two corner radii (8 DIP each)
                 long compared = 0, diff = 0, excluded = 0, exDiff = 0;
                 int maxDelta = 0;
+                var where = new List<string>();
                 for (int y = 0; y < crop.Height; y++)
                 {
                     int cy = off.Y + crop.Y + y;
@@ -196,11 +198,13 @@ internal static class WysiwygSelfTest
                         compared++;
                         if (!differs) continue;
                         diff++;
+                        if (where.Count < 12) where.Add($"({cx},{cy}) screen {a:X6} export {b:X6}");
                         for (int sh = 0; sh < 24; sh += 8) maxDelta = Math.Max(maxDelta, Math.Abs((int)((a >> sh) & 255) - (int)((b >> sh) & 255)));
                     }
                 }
                 string mode = rounded ? "rounded corners (as shipped), ring + corner squares excluded" : "square corners, DWM ring excluded";
-                Log.Info($"WYSIWYG {tag} {stage}, {mode}: screen {screen} vs export {png.Size}: {diff} of {compared} pixels differ (max delta {maxDelta}); excluded {excluded} px, {exDiff} of them differ");
+                Log.Info($"WYSIWYG {tag} {stage}, {mode}: screen {screen} vs export {png.Size}: {diff} of {compared} pixels differ (max delta {maxDelta}); excluded {excluded} px, {exDiff} of them differ" +
+                         (where.Count > 0 ? $"; client {client.Size}, corner squares {corner} px; differing at (client px) {string.Join(", ", where)}" : ""));
                 list.Add(new Comparison(tag, $"{stage}, {mode}", compared, diff, excluded, exDiff, maxDelta, Gating: !rounded));
                 if (shots != null)
                 {

@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
@@ -47,6 +48,16 @@ public sealed partial class EditorToolbar : Window
         SaveButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Save);
         DoneButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Done);
         CloseButton.Click += (_, _) => CommandInvoked?.Invoke(EditorCommand.Close);
+
+        // Screen readers: every icon-only control gets a name (the tooltips are not read as names).
+        AutomationProperties.SetName(Grip, "Move the editor");
+        AutomationProperties.SetName(UndoButton, "Undo");
+        AutomationProperties.SetName(RedoButton, "Redo");
+        AutomationProperties.SetName(ZoomButton, "Zoom: fit or 100 percent");
+        AutomationProperties.SetName(CopyButton, "Copy to clipboard");
+        AutomationProperties.SetName(SaveButton, "Save to folder");
+        AutomationProperties.SetName(DoneButton, "Done");
+        AutomationProperties.SetName(CloseButton, "Close");
 
         Grip.PointerPressed += OnGripPressed;
         Grip.PointerMoved += OnGripMoved;
@@ -204,6 +215,8 @@ public sealed partial class EditorToolbar : Window
         }
         var button = new ToggleButton { Classes = { "tool" }, Content = content };
         ToolTip.SetTip(button, Tip($"{tool.DisplayName}", tool.Shortcut.ToString(), tool.Hint));
+        AutomationProperties.SetName(button, $"{tool.DisplayName} tool");
+        AutomationProperties.SetAcceleratorKey(button, tool.Shortcut.ToString());
         button.Click += (_, _) => ToolPicked?.Invoke(tool);
         _toolButtons[tool] = button;
         ToolsPanel.Children.Add(button);
@@ -224,7 +237,10 @@ public sealed partial class EditorToolbar : Window
             Classes = { "tool", "swatch" },
             Content = new Grid { Children = { ring, fill } },
         };
-        ToolTip.SetTip(button, Tip(name, null, "Colour for new annotations and the selected one"));
+        string shortcut = $"Shift+{_swatches.Count + 1}";
+        ToolTip.SetTip(button, Tip(name, shortcut, "Colour for new annotations and the selected one. [ and ] step through the colours"));
+        AutomationProperties.SetName(button, $"Colour {name}");
+        AutomationProperties.SetAcceleratorKey(button, shortcut);
         button.Click += (_, _) => ColorPicked?.Invoke(key);
         _swatches.Add((key, button, ring, fill));
         SwatchPanel.Children.Add(button);
@@ -235,6 +251,8 @@ public sealed partial class EditorToolbar : Window
         var e = new Ellipse { Width = dot, Height = dot, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var button = new ToggleButton { Classes = { "tool", "stroke" }, Content = e };
         ToolTip.SetTip(button, Tip(name.Split(' ')[0], name.Split(' ')[1].Trim('(', ')'), "Line width, text size, step size, pixelate block"));
+        AutomationProperties.SetName(button, $"Stroke {name.Split(' ')[0]}");
+        AutomationProperties.SetAcceleratorKey(button, name.Split(' ')[1].Trim('(', ')'));
         button.Click += (_, _) => StrokePicked?.Invoke(size);
         _strokes.Add((size, button));
         StrokePanel.Children.Add(button);
@@ -257,6 +275,38 @@ public sealed partial class EditorToolbar : Window
         panel.Children.Add(head);
         if (!string.IsNullOrEmpty(hint)) panel.Children.Add(new TextBlock { Text = hint, Classes = { "tiphint" }, TextWrapping = TextWrapping.Wrap });
         return panel;
+    }
+
+    /// <summary>The Done tooltip says what Done will do with the current output settings.</summary>
+    internal string DoneTip { get; private set; } = "";
+
+    internal void SetDoneOutputs(bool copy, bool save)
+    {
+        string what = (copy, save) switch
+        {
+            (true, true) => "copy and save, then close",
+            (true, false) => "copy to the clipboard, then close",
+            (false, true) => "save to the folder, then close",
+            _ => "close (copying and saving are off in Settings)",
+        };
+        if (what == DoneTip) return;
+        DoneTip = what;
+        ToolTip.SetTip(DoneButton, Tip("Done", "Enter", char.ToUpperInvariant(what[0]) + what[1..]));
+    }
+
+    /// <summary>Every control whose content is an icon, not text (harness: each must have an accessible name).</summary>
+    internal IEnumerable<Control> IconOnlyControls()
+    {
+        yield return Grip;
+        yield return UndoButton;
+        yield return RedoButton;
+        yield return CopyButton;
+        yield return SaveButton;
+        yield return DoneButton;
+        yield return CloseButton;
+        foreach (var b in _toolButtons.Values) yield return b;
+        foreach (var s in _swatches) yield return s.Button;
+        foreach (var s in _strokes) yield return s.Button;
     }
 
     // ------------------------------------------------------------------ state

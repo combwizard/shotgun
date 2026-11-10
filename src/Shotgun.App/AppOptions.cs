@@ -40,6 +40,13 @@ internal sealed class AppOptions
     /// <summary>--selftest-spool-recovery: child of --selftest-output; checks that the spool it was given is delivered at startup.</summary>
     public bool SelfTestSpoolRecovery { get; private set; }
 
+    /// <summary>--selftest-faults: injected failures (a warm-up step, a capture, an encode, uncaught exceptions), a capture
+    /// with edits in the editor, a monitor-layout refresh, the settings flush on quit.</summary>
+    public bool SelfTestFaults { get; private set; }
+
+    /// <summary>--selftest-quit-flush: child of --selftest-faults; changes a setting with slow writes and quits at once.</summary>
+    public bool SelfTestQuitFlush { get; private set; }
+
     /// <summary>--real-unc: --selftest-output also tries one real, unresolvable UNC path (<c>\\shotgun-test.invalid\share</c>), once.</summary>
     public bool RealUnc { get; private set; }
 
@@ -96,7 +103,7 @@ internal sealed class AppOptions
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
     public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery || SelfTestCapture
-        || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+        || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
@@ -108,9 +115,24 @@ internal sealed class AppOptions
         SelfTestSettings ? "settings-test" :
         SelfTestCapture ? "capture-test" :
         SelfTestSpoolRecovery ? "spool-recovery" :
+        SelfTestFaults ? "faults-test" :
+        SelfTestQuitFlush ? "quit-flush" :
         BenchEditorOut != null ? "bench-editor" : "app";
 
+    /// <summary>Parses the command line; every malformed value (including numbers out of range) is a <see cref="FormatException"/>.</summary>
     public static AppOptions Parse(IReadOnlyList<string> args)
+    {
+        try
+        {
+            return ParseCore(args);
+        }
+        catch (OverflowException ex)
+        {
+            throw new FormatException($"a number on the command line is out of range: {ex.Message}", ex);
+        }
+    }
+
+    private static AppOptions ParseCore(IReadOnlyList<string> args)
     {
         ArgumentNullException.ThrowIfNull(args);
         var o = new AppOptions();
@@ -131,6 +153,8 @@ internal sealed class AppOptions
                 case "--selftest-settings": o.SelfTestSettings = true; break;
                 case "--selftest-capture": o.SelfTestCapture = true; break;
                 case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
+                case "--selftest-faults": o.SelfTestFaults = true; break;
+                case "--selftest-quit-flush": o.SelfTestQuitFlush = true; break;
                 case "--real-unc": o.RealUnc = true; break;
                 case "--fake-target":
                     o.FakeTarget = Next().ToUpperInvariant() switch
@@ -177,6 +201,11 @@ internal sealed class AppOptions
         if (o.IsAutomated && o.ProfileDir == null)
             throw new FormatException("automated runs (--selftest*, --measure) require --profile-dir <temp dir>");
         if (o.Runs is < 1 or > 50) throw new FormatException("--runs must be 1..50");
+        // Seconds become TimeSpans and timers later: out of range there would throw at startup, not here with exit 2.
+        foreach (var (name, v) in new[] { ("--exit-after", o.ExitAfterSeconds), ("--idle-seconds", (double?)o.IdleSeconds), ("--idle-measure", o.IdleMeasureSeconds), ("--post-wait", (double?)o.PostWaitSeconds) })
+        {
+            if (v is { } s && (!double.IsFinite(s) || s < 0 || s > 86_400)) throw new FormatException($"{name} must be 0..86400 seconds, got {s}");
+        }
         if (o.FakeTarget != null && o.ProfileDir == null)
             throw new FormatException("--fake-target needs --profile-dir (a fake target is for testing; it must never meet the real profile)");
         return o;

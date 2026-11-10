@@ -36,6 +36,9 @@ internal sealed class EditorWindow : Window
     private readonly Border _toast;
     private readonly TextBlock _toastText;
     private readonly Border _banner;
+    private readonly TextBlock _bannerHint;
+    private Action? _proceedAfterDiscard;
+    private readonly Func<(bool Copy, bool Save)> _outputs;
     private readonly Func<IReadOnlyList<MonitorInfo>> _monitors;
     private readonly EditorToolRegistry _tools;
     private readonly ITextMeasurer _text;
@@ -58,11 +61,14 @@ internal sealed class EditorWindow : Window
     /// <param name="topmost">Harness processes only: they never activate windows (no focus stealing), and Windows
     /// does not let a non-activated window rise above the user's foreground window, so the editor would open behind it
     /// and screen read-back checks would see the other window. Set once here, never toggled.</param>
+    /// <param name="outputs">What Done delivers with the current settings (the Done tooltip says so).</param>
     public EditorWindow(Func<IReadOnlyList<MonitorInfo>> monitors, EditorToolRegistry tools, ITextMeasurer text, Func<Color> accent,
-        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool topmost = false)
+        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, Func<(bool Copy, bool Save)> outputs, bool topmost = false)
     {
         ArgumentNullException.ThrowIfNull(tools);
         _monitors = monitors;
+        _outputs = outputs;
+        _bannerHint = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         _tools = tools;
         _text = text;
         _accent = accent;
@@ -153,6 +159,12 @@ internal sealed class EditorWindow : Window
     /// <summary>The inline "discard your edits?" question is showing.</summary>
     public bool IsConfirmShown => _banner.IsVisible;
 
+    /// <summary>The question showing was asked by a capture trigger (a second trigger or Discard starts that capture).</summary>
+    public bool IsConfirmForCapture => _banner.IsVisible && _proceedAfterDiscard != null;
+
+    /// <summary>A Copy / Save failed with an exception (logged here; the host shows an error toast).</summary>
+    public event Action<EditorCommand, Exception>? CommandFailed;
+
     /// <summary>Real keyboard / pointer input applies (automated sessions ignore it: a user typing must not interfere with a test).</summary>
     private bool IsInteractive => _session is { Capture.Request.Automated: false };
 
@@ -213,15 +225,13 @@ internal sealed class EditorWindow : Window
         _view.Attach(controller);
         long r1 = Timing.Now;
 
-        // Client area = the image at 1:1, or fitted into 80 % of the monitor (view scaled down, never up).
+        // Client area = the image at 1:1, or fitted into 80 % of the monitor's work area (view scaled down, never up),
+        // centred in the work area: the taskbar is not room the editor can use.
         var size = session.ImageSize;
-        double s = Math.Min(1.0, Math.Min(monitor.Bounds.Width * 0.8 / size.Width, monitor.Bounds.Height * 0.8 / size.Height));
-        int vw = Math.Max(1, (int)Math.Round(size.Width * s));
-        int vh = Math.Max(1, (int)Math.Round(size.Height * s));
-        _target = new PxRect(monitor.Bounds.X + (monitor.Bounds.Width - vw) / 2, monitor.Bounds.Y + (monitor.Bounds.Height - vh) / 2, vw, vh);
+        _target = EditorPlacement.FitInWorkArea(size, monitor.WorkArea.IsEmpty ? monitor.Bounds : monitor.WorkArea);
         Position = new PixelPoint(_target.X, _target.Y);
-        Width = vw / monitor.Scale;
-        Height = vh / monitor.Scale;
+        Width = _target.Width / monitor.Scale;
+        Height = _target.Height / monitor.Scale;
 
         ShowActivated = !silent && activate;
         Dwm.Cloak(Hwnd, true);
@@ -259,7 +269,12 @@ internal sealed class EditorWindow : Window
 
     private static Argb ToArgb(Color c) => Argb.FromRgb(c.R, c.G, c.B);
 
-    private void RefreshToolbar() => _toolbar.Refresh(_controller, _view.DevicePixelsPerImagePixel, _accent());
+    private void RefreshToolbar()
+    {
+        _toolbar.Refresh(_controller, _view.DevicePixelsPerImagePixel, _accent());
+        var (copy, save) = _outputs();
+        _toolbar.SetDoneOutputs(copy, save);
+    }
 
     private void OnViewFirstFrame(long renderedTs)
     {
@@ -365,22 +380,33 @@ internal sealed class EditorWindow : Window
         // The image is exported as committed: a half-typed text is committed first, a drag is cancelled.
         _controller?.EndInteraction();
         string id = command == EditorCommand.Copy ? OutputIds.Clipboard : OutputIds.Folder;
-        var task = session.DeliverAsync(OutputSelection.Only(id), CancellationToken.None);
-        // Pending = until the image is encoded and handed over (for a save: safe in the local spool). The move to the
-        // target that follows is not waited for by the pipeline: closing the editor never waits for a slow share.
-        _pending.Add(task);
-        OutputReport accepted;
+        OutputReport report;
         try
         {
-            accepted = await task;
+            var task = session.DeliverAsync(OutputSelection.Only(id), CancellationToken.None);
+            // Pending = until the image is encoded and handed over (for a save: safe in the local spool). The move to the
+            // target that follows is not waited for by the pipeline: closing the editor never waits for a slow share.
+            _pending.Add(task);
+            OutputReport accepted;
+            try
+            {
+                accepted = await task;
+            }
+            finally
+            {
+                _pending.Remove(task);
+            }
+            var final = new List<OutputResult>(accepted.Results.Count);
+            foreach (var x in accepted.Results) final.Add(await x.FinalAsync());
+            report = new OutputReport(final);
         }
-        finally
+        catch (Exception ex)
         {
-            _pending.Remove(task);
+            // The toolbar and the keys start commands fire-and-forget: a failure must be reported here, not lost.
+            Log.Error($"editor {command} failed", ex);
+            report = new OutputReport([OutputResult.Failed(id, ex.GetBaseException().Message)]);
+            CommandFailed?.Invoke(command, ex);
         }
-        var final = new List<OutputResult>(accepted.Results.Count);
-        foreach (var x in accepted.Results) final.Add(await x.FinalAsync());
-        var report = new OutputReport(final);
         var r = report.For(id);
         if (_session == session)
         {
@@ -397,10 +423,36 @@ internal sealed class EditorWindow : Window
     {
         if (_controller is { HasEdits: true } && !_banner.IsVisible)
         {
-            ShowBanner();
+            ShowBanner(null);
             return;
         }
         EndSession(EditorOutcome.Closed);
+    }
+
+    /// <summary>
+    /// A capture was triggered (hotkey, tray) while this editor is open (V1.md 1.4). Without edits the session ends and
+    /// the capture may start (true). With annotations or a crop nothing is discarded: the editor comes forward and asks
+    /// inline, and the capture does not start (false); a second trigger while the question shows discards and lets it
+    /// start (true), and the Discard button discards and calls <paramref name="proceed"/>. Esc then discards without
+    /// a capture; any other key keeps editing.
+    /// </summary>
+    public bool AskBeforeNewCapture(Action proceed)
+    {
+        ArgumentNullException.ThrowIfNull(proceed);
+        if (_session == null || _silent) return true;
+        if (_controller is not { HasEdits: true } || _banner.IsVisible)
+        {
+            if (_controller?.HasEdits == true) Log.Info("editor: capture triggered again while asking; discarding the edits");
+            EndSession(EditorOutcome.Closed);
+            return true;
+        }
+        ShowBanner(proceed);
+        if (IsInteractive)
+        {
+            Activate();
+            Dwm.ForceForeground(Hwnd);
+        }
+        return false;
     }
 
     /// <summary>Deliveries started from the editor that have not finished yet (the host waits for them).</summary>
@@ -420,6 +472,7 @@ internal sealed class EditorWindow : Window
                 EndSession(EditorOutcome.Closed);
                 return true;
             }
+            if (IsModifierKey(key)) return false; // Shift on its own is not "another key": it does not answer the question
             HideBanner();
         }
 
@@ -495,6 +548,23 @@ internal sealed class EditorWindow : Window
             RefreshToolbar();
             return true;
         }
+        // Colour from the keyboard: Shift+1..8 picks a swatch, [ and ] step through them (shown in the swatch tooltips).
+        int digit = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 + 1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 + 1 : 0;
+        if (shift && digit is >= 1 && digit <= EditorPalette.Keys.Count)
+        {
+            c.SetColor(EditorPalette.Keys[digit - 1]);
+            RefreshToolbar();
+            return true;
+        }
+        if (key is Key.OemOpenBrackets or Key.OemCloseBrackets)
+        {
+            int i = Math.Max(0, EditorPalette.Keys.ToList().IndexOf(c.ColorKey));
+            int n = EditorPalette.Keys.Count;
+            c.SetColor(EditorPalette.Keys[(i + (key == Key.OemCloseBrackets ? 1 : n - 1)) % n]);
+            RefreshToolbar();
+            return true;
+        }
+        if (shift) return false;
         StrokeSize? stroke = key switch
         {
             Key.D1 or Key.NumPad1 => StrokeSize.Small,
@@ -560,14 +630,14 @@ internal sealed class EditorWindow : Window
     {
         var discard = new Button { Content = "Discard", Classes = { "accent" }, Padding = new Thickness(12, 4), MinWidth = 72, HorizontalContentAlignment = HorizontalAlignment.Center };
         var keep = new Button { Content = "Keep editing", Padding = new Thickness(12, 4), HorizontalContentAlignment = HorizontalAlignment.Center };
-        discard.Click += (_, _) => EndSession(EditorOutcome.Closed);
+        discard.Click += (_, _) => Discard();
         keep.Click += (_, _) =>
         {
             HideBanner();
             _view.Focus();
         };
         var title = new TextBlock { Text = "Discard your edits?", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        var hint = new TextBlock { Text = "Esc again to discard", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        var hint = _bannerHint;
         title.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextPrimary"));
         hint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextSecondary"));
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { title, hint, keep, discard } };
@@ -588,13 +658,31 @@ internal sealed class EditorWindow : Window
         return border;
     }
 
-    private void ShowBanner()
+    /// <param name="proceedCapture">Asked by a capture trigger: what Discard (or the trigger again) goes on to do.</param>
+    private void ShowBanner(Action? proceedCapture)
     {
+        _proceedAfterDiscard = proceedCapture;
+        _bannerHint.Text = proceedCapture == null ? "Esc again to discard" : "Shortcut again for a new capture, Esc discards";
         _banner.IsVisible = true;
-        Log.Info("editor: Esc with edits, asking inline before discarding");
+        Log.Info(proceedCapture == null ? "editor: Esc with edits, asking inline before discarding" : "editor: capture triggered with edits, asking inline before discarding");
     }
 
-    private void HideBanner() => _banner.IsVisible = false;
+    private void HideBanner()
+    {
+        _banner.IsVisible = false;
+        _proceedAfterDiscard = null;
+    }
+
+    /// <summary>The banner's Discard button (also the harness entry point): ends the session; asked by a capture
+    /// trigger, it then starts that capture.</summary>
+    public void Discard()
+    {
+        var proceed = _proceedAfterDiscard;
+        EndSession(EditorOutcome.Closed);
+        proceed?.Invoke();
+    }
+
+    private static bool IsModifierKey(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
 
     // ---------------------------------------------------------------- closing = hide + end session
 
@@ -644,5 +732,18 @@ internal sealed class EditorWindow : Window
         _toolbar.Close();
         Close();
         _view.Detach();
+    }
+}
+
+/// <summary>Where the editor's client area goes (pure, unit-tested).</summary>
+internal static class EditorPlacement
+{
+    /// <summary>The image 1:1, or scaled down to fit 80 % of <paramref name="area"/> (the work area), centred in it.</summary>
+    public static PxRect FitInWorkArea(PxSize image, PxRect area)
+    {
+        double s = Math.Min(1.0, Math.Min(area.Width * 0.8 / image.Width, area.Height * 0.8 / image.Height));
+        int vw = Math.Max(1, (int)Math.Round(image.Width * s));
+        int vh = Math.Max(1, (int)Math.Round(image.Height * s));
+        return new PxRect(area.X + (area.Width - vw) / 2, area.Y + (area.Height - vh) / 2, vw, vh);
     }
 }

@@ -102,6 +102,10 @@ public enum SpoolOutcome
 
     /// <summary>Still in the spool; it will be retried.</summary>
     Pending,
+
+    /// <summary>The spooled image disappeared (deleted outside Shotgun): the item and its sidecar were dropped and it
+    /// will never be delivered. A failure, not "will retry".</summary>
+    Lost,
 }
 
 /// <summary>Result of one attempt for one item.</summary>
@@ -121,6 +125,9 @@ public enum SpoolEventKind
     TimedOut,
     Recovered,
     Removed,
+
+    /// <summary>An item was dropped because its spool image no longer exists (<see cref="SpoolOutcome.Lost"/>).</summary>
+    Dropped,
 }
 
 /// <param name="IsRetry">For <see cref="SpoolEventKind.Delivered"/>: not the item's first attempt (a scheduled, startup or

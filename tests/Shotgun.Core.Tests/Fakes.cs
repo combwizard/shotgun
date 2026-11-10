@@ -9,6 +9,7 @@ internal sealed class FakeFileSystem : IFileSystem
 {
     private readonly object _lock = new();
     private readonly Dictionary<string, byte[]> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _times = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _dirs = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _operations = [];
 
@@ -25,6 +26,15 @@ internal sealed class FakeFileSystem : IFileSystem
 
     public Exception? FailMove { get; set; }
 
+    /// <summary>The next Move is carried out, then throws this (a share that applied a rename but reported an error).</summary>
+    public Exception? ThrowAfterNextMove { get; set; }
+
+    /// <summary>Stamps written files (last write time); a test with a fake clock points it there.</summary>
+    public Func<DateTimeOffset> Clock { get; set; } = () => DateTimeOffset.UtcNow;
+
+    /// <summary>Called before every operation, outside the lock, with the operation name and path (tests block in it to interleave threads).</summary>
+    public Action<string, string>? Hook { get; set; }
+
     public IReadOnlyCollection<string> Files
     {
         get
@@ -35,9 +45,14 @@ internal sealed class FakeFileSystem : IFileSystem
 
     public void Put(string path, string utf8) => Put(path, Encoding.UTF8.GetBytes(utf8));
 
-    public void Put(string path, byte[] bytes)
+    public void Put(string path, byte[] bytes, DateTimeOffset? writtenUtc = null)
     {
-        lock (_lock) _files[path] = bytes.ToArray();
+        var at = writtenUtc ?? Clock();
+        lock (_lock)
+        {
+            _files[path] = bytes.ToArray();
+            _times[path] = at;
+        }
     }
 
     public string Text(string path)
@@ -72,6 +87,7 @@ internal sealed class FakeFileSystem : IFileSystem
 
     public byte[] ReadAllBytes(string path)
     {
+        Hook?.Invoke("read", path);
         if (FailRead is { } e) throw e;
         lock (_lock) return _files.TryGetValue(path, out var b) ? b.ToArray() : throw new FileNotFoundException(path);
     }
@@ -81,18 +97,28 @@ internal sealed class FakeFileSystem : IFileSystem
         lock (_lock) return _files.TryGetValue(path, out var b) ? b.Length : throw new FileNotFoundException(path);
     }
 
+    public DateTimeOffset GetLastWriteTimeUtc(string path)
+    {
+        lock (_lock) return _times.TryGetValue(path, out var t) ? t : throw new FileNotFoundException(path);
+    }
+
     public void WriteAllBytes(string path, ReadOnlySpan<byte> data)
     {
         var copy = data.ToArray();
+        Hook?.Invoke("write", path);
+        var at = Clock();
         lock (_lock)
         {
             _operations.Add($"write {Path.GetFileName(path)}");
             _files[path] = copy;
+            _times[path] = at;
         }
     }
 
     public void Move(string sourcePath, string destinationPath, bool overwrite)
     {
+        Hook?.Invoke("move", destinationPath);
+        Exception? after;
         lock (_lock)
         {
             _operations.Add($"move {Path.GetFileName(sourcePath)} -> {Path.GetFileName(destinationPath)}");
@@ -101,19 +127,29 @@ internal sealed class FakeFileSystem : IFileSystem
             if (!overwrite && _files.ContainsKey(destinationPath)) throw new IOException($"'{destinationPath}' already exists");
             _files.Remove(sourcePath);
             _files[destinationPath] = b;
+            if (_times.Remove(sourcePath, out var t)) _times[destinationPath] = t;
+            after = ThrowAfterNextMove;
+            ThrowAfterNextMove = null;
         }
+        if (after != null) throw after;
     }
 
     public void Delete(string path)
     {
+        Hook?.Invoke("delete", path);
         lock (_lock)
         {
             _operations.Add($"delete {Path.GetFileName(path)}");
             _files.Remove(path);
+            _times.Remove(path);
         }
     }
 
-    public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) => FilesIn(directory);
+    public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
+    {
+        Hook?.Invoke("enumerate", directory);
+        return FilesIn(directory);
+    }
 }
 
 /// <summary>
@@ -211,6 +247,12 @@ internal sealed class GatedFileSystem(IFileSystem inner) : IFileSystem, IDisposa
     {
         Gate();
         return inner.GetLength(path);
+    }
+
+    public DateTimeOffset GetLastWriteTimeUtc(string path)
+    {
+        Gate();
+        return inner.GetLastWriteTimeUtc(path);
     }
 
     public void WriteAllBytes(string path, ReadOnlySpan<byte> data)

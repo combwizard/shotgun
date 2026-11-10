@@ -19,8 +19,11 @@ public enum PipelineStatus
     /// <summary>The final image was delivered to every enabled destination.</summary>
     Delivered,
 
-    /// <summary>Another run is in progress; nothing happened.</summary>
+    /// <summary>Another run is in progress, or the open editor asked before discarding its edits; nothing happened.</summary>
     Busy,
+
+    /// <summary>The run failed with an exception (the host logged it and showed an error).</summary>
+    Failed,
 }
 
 /// <param name="Report">Delivery of the final image (Done, or no editor). Null if nothing was delivered at the end.</param>

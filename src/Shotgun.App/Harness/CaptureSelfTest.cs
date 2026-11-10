@@ -18,13 +18,16 @@ namespace Shotgun.App.Harness;
 /// <item>Output description: every monitor has a DXGI output with the same rectangle; HDR state, SDR white level and
 /// rotation are reported; captures reuse the cached description.</item>
 /// <item>Static content: on every monitor in turn the editor shows a synthetic test pattern 1:1 (toolbar cloaked,
-/// square corners); GDI and DXGI capture the whole desktop, interleaved, three times each; inside our own window
-/// (DWM border ring excluded) GDI and DXGI must agree pixel for pixel and DXGI must really have read that output.
-/// A rotated output is covered by the same comparison (DXGI turns it upright, GDI is upright already).</item>
+/// square corners); GDI and DXGI capture the whole desktop, interleaved, three times each, DXGI both with a kept
+/// device and with the shipped policy that keeps nothing (a new device and duplication every capture: the first-frame
+/// wait of V1.md 2.4 on every one); inside our own window (DWM border ring excluded) GDI and DXGI must agree pixel for
+/// pixel and DXGI must really have read that output (no GDI fallback). A rotated output is covered by the same
+/// comparison (DXGI turns it upright, GDI is upright already).</item>
 /// <item>Per-output timing of later captures, both backends.</item>
 /// <item>Access-lost recovery, simulated by releasing our own duplication (no display setting is touched): the
 /// capture falls back to GDI for that output with the right pixels, and the next capture uses a new duplication.
-/// With kept duplications: an unchanged desktop is served from the kept frame, still pixel-exact.</item>
+/// With kept duplications: an unchanged desktop is served from the kept frame, still pixel-exact. An unexpected
+/// (non-DXGI) exception costs only that output's DXGI read: it falls back to GDI with the right pixels.</item>
 /// <item>HDR end to end when an output is already in HDR (never switched on by a test): SDR content in our window
 /// must come back within ±1 code value of the pattern. Otherwise reported as not verifiable here.</item>
 /// <item>Tone-mapping cost on synthetic 3840 x 2160 float16 frames (SDR-only and highlight-heavy), and SDR passthrough
@@ -79,6 +82,8 @@ internal static class CaptureSelfTest
 
             var gdi = new GdiCaptureBackend();
             using var dxgi = new DxgiCaptureBackend(CaptureBackendRequest.Dxgi, CaptureMethod.Dxgi, DxgiKeepPolicy.Device);
+            // The policy the exe ships with (P4-7): nothing kept, so every capture creates its duplications fresh.
+            using var dxgiFresh = new DxgiCaptureBackend(CaptureBackendRequest.Dxgi, CaptureMethod.Dxgi, DxgiKeepPolicy.Nothing);
             await Task.Run(() =>
             {
                 gdi.Warmup(primary);
@@ -88,6 +93,7 @@ internal static class CaptureSelfTest
 
             // ---- 2. static content on every monitor, both backends, interleaved
             var pairs = new List<Pair>();
+            var freshPairs = new List<Pair>();
             var timing = new Dictionary<string, List<double>>();
             void Time(CapturedFrame f, string backend)
             {
@@ -109,10 +115,14 @@ internal static class CaptureSelfTest
                     {
                         using var g = await Task.Run(() => gdi.CaptureVirtualScreen(mons));
                         using var d = await Task.Run(() => dxgi.CaptureVirtualScreen(mons));
+                        using var n = await Task.Run(() => dxgiFresh.CaptureVirtualScreen(mons));
                         Time(g, "gdi");
                         Time(d, "dxgi");
+                        Time(n, "dxgi-keep-nothing");
                         var rep = d.Outputs.First(o => o.DeviceName == mon.DeviceName);
                         pairs.Add(Compare(mon, interior, pattern, g, d, rep.Method.ToString()));
+                        var repFresh = n.Outputs.First(o => o.DeviceName == mon.DeviceName);
+                        freshPairs.Add(Compare(mon, interior, pattern, g, n, repFresh.Method.ToString()) with { DxgiMethod = repFresh.Method == CaptureMethod.Dxgi ? "Dxgi" : $"{repFresh.Method} ({repFresh.FallbackReason})" });
                         if (k == 2) LogWholeMonitorDiff(mon, g, d);
                     }
                 });
@@ -125,6 +135,15 @@ internal static class CaptureSelfTest
                     $"{list.Count} pairs, {list[0].Compared} px of our window each: GDI vs DXGI differ in {string.Join("/", list.Select(p => p.GdiVsDxgi))} px (max delta {list.Max(p => p.MaxDelta)}); " +
                     $"vs the pattern: GDI {string.Join("/", list.Select(p => p.GdiVsPattern))}, DXGI {string.Join("/", list.Select(p => p.DxgiVsPattern))}; DXGI read it with {string.Join("/", list.Select(p => p.DxgiMethod))}");
             }
+            foreach (var group in freshPairs.GroupBy(p => p.Monitor))
+            {
+                var list = group.ToList();
+                bool same = list.All(p => p.GdiVsDxgi == 0 && p.DxgiMethod == "Dxgi");
+                Check($"pixel identity, keep nothing (shipped) {group.Key}", same,
+                    $"{list.Count} pairs: GDI vs fresh DXGI differ in {string.Join("/", list.Select(p => p.GdiVsDxgi))} px; DXGI read it with {string.Join("/", list.Select(p => p.DxgiMethod))}");
+            }
+            r["pixel_identity_keep_nothing"] = freshPairs.Select(p => $"{p.Monitor}: gdi vs dxgi {p.GdiVsDxgi}, dxgi vs pattern {p.DxgiVsPattern}, dxgi method {p.DxgiMethod}").ToList();
+            r["gdi_fallbacks_in_pairs"] = pairs.Concat(freshPairs).Count(p => p.DxgiMethod != "Dxgi");
             r["pixel_identity"] = pairs.Select(p => $"{p.Monitor}: compared {p.Compared}, gdi vs dxgi {p.GdiVsDxgi}, gdi vs pattern {p.GdiVsPattern}, dxgi vs pattern {p.DxgiVsPattern}, max delta {p.MaxDelta}, dxgi method {p.DxgiMethod}").ToList();
             r["gdi_vs_dxgi_differing_pixels"] = pairs.Sum(p => p.GdiVsDxgi);
             r["compared_pixels"] = pairs.Sum(p => p.Compared);
@@ -160,6 +179,23 @@ internal static class CaptureSelfTest
                         int now = b.OutputStates.First(s => s.DeviceName == primary.DeviceName).DuplicationsCreated;
                         Check($"access lost ({keep}): next capture recreates the duplication", rep.Method == CaptureMethod.Dxgi && now > created && Differs(f2, interior, pattern) == 0,
                             $"{rep.Method}, duplications created {created} -> {now}; {rep.Detail}");
+                    }
+                    if (keep == DxgiKeepPolicy.Device)
+                    {
+                        // An exception that is not a DXGI_ERROR (a driver or interop bug) costs that output its DXGI read only.
+                        Require(b.SimulateUnexpectedError(primary.DeviceName), "no duplicator for the primary");
+                        using (var fu = await Task.Run(() => b.CaptureVirtualScreen(mons)))
+                        {
+                            var rep = Rep(fu, primary);
+                            Check("unexpected exception: that output falls back to GDI, the capture survives",
+                                rep.Method == CaptureMethod.Gdi && rep.Planned == CaptureMethod.Dxgi && rep.FallbackReason?.Contains("unexpected", StringComparison.Ordinal) == true && Differs(fu, interior, pattern) == 0,
+                                $"{rep.Method} (planned {rep.Planned}): {rep.FallbackReason}; pixels vs pattern differ in {Differs(fu, interior, pattern)}");
+                        }
+                        using (var fv = await Task.Run(() => b.CaptureVirtualScreen(mons)))
+                        {
+                            var rep = Rep(fv, primary);
+                            Check("unexpected exception: the next capture uses DXGI again", rep.Method == CaptureMethod.Dxgi && Differs(fv, interior, pattern) == 0, rep.Detail);
+                        }
                     }
                     if (keep == DxgiKeepPolicy.Duplication)
                     {
@@ -254,7 +290,21 @@ internal static class CaptureSelfTest
             var image = new PxRect(client.X + off.X, client.Y + off.Y, ImageSize.Width, ImageSize.Height);
             var interior = image.Intersect(client.Inflate(-1)); // the DWM border ring is DWM's, not ours (FRICTION P2-11)
             Require(mon.Bounds.Contains(interior) && interior.Area > ImageSize.Width * ImageSize.Height / 2, $"{mon.ShortName}: pattern window not where expected ({image}, client {client})");
-            await body(interior, new Shown(expected, image));
+            // Desktop Duplication only gets a frame when DWM presents the output, and DWM presents only what changes: on
+            // a desktop where nothing moves a new duplication gets nothing at all and falls back to GDI (FRICTION P5-9).
+            // While the captures run, our own window re-renders its (unchanged) pixels every frame, so its output is
+            // presented and a fresh duplication's first image arrives within its budget; no pixel changes.
+            using var keepPresenting = new CancellationTokenSource();
+            var presenter = KeepPresentingAsync(d, keepPresenting.Token);
+            try
+            {
+                await body(interior, new Shown(expected, image));
+            }
+            finally
+            {
+                keepPresenting.Cancel();
+                await presenter;
+            }
         }
         finally
         {
@@ -263,6 +313,15 @@ internal static class CaptureSelfTest
             cts.Cancel();
             await WithTimeout(edit, 5000, "pattern window closed");
             await Task.Delay(100);
+        }
+    }
+
+    /// <summary>Re-renders our own editor view every frame (same pixels) until cancelled, so DWM keeps presenting its output.</summary>
+    private static async Task KeepPresentingAsync(EditorDriver d, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.WhenAny(d.FrameAsync(), Task.Delay(50, CancellationToken.None));
         }
     }
 

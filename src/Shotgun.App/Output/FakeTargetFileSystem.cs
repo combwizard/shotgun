@@ -129,6 +129,12 @@ internal sealed class FakeTargetFileSystem : IFileSystem, IDisposable
         return _inner.GetLength(path);
     }
 
+    public DateTimeOffset GetLastWriteTimeUtc(string path)
+    {
+        Gate(false);
+        return _inner.GetLastWriteTimeUtc(path);
+    }
+
     public void WriteAllBytes(string path, ReadOnlySpan<byte> data)
     {
         var copy = data.ToArray();

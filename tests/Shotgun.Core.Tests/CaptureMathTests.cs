@@ -99,26 +99,41 @@ public sealed class HdrToneMapperTests
         for (int i = 0; i <= 200_000; i++)
         {
             double x = i * 8.0 / 200_000;
-            double y = m.Curve(x);
+            double y = HdrToneMapper.Curve(x);
             if (x <= HdrToneMapper.Knee) Assert.Equal(x, y);
             Assert.True(y >= prev, $"not monotonic at {x}");
             Assert.InRange(y, 0, 1);
             prev = y;
         }
-        Assert.Equal(1, m.Curve(m.PeakRatio));
-        Assert.Equal(1, m.Curve(1e9));
-        // C1 at the knee: the slope just above it is ~1.
-        double e = 1e-6;
-        Assert.Equal(1, (m.Curve(HdrToneMapper.Knee + e) - m.Curve(HdrToneMapper.Knee)) / e, 3);
+        Assert.Equal(1, HdrToneMapper.Curve(m.PeakRatio));
+        Assert.Equal(1, HdrToneMapper.Curve(1e9));
+        Assert.Equal(1.0, HdrToneMapper.Knee); // the knee is SDR white: nothing at or below it is bent
+        Assert.Equal(1, HdrToneMapper.Curve(1.0));
+    }
+
+    [Fact]
+    public void Sdr_white_255_comes_out_as_255_at_every_white_level()
+    {
+        foreach (double w in Whites)
+        {
+            foreach (double peak in new[] { 400.0, 1000, 4000 })
+            {
+                var m = new HdrToneMapper(w, peak);
+                Assert.Equal(0xFFFFFFFFu, m.MapPixel(ScRgb(255, w), ScRgb(255, w), ScRgb(255, w)));
+                Assert.Equal(254, R(m.MapPixel(ScRgb(254, w), ScRgb(254, w), ScRgb(254, w))));
+                uint red = m.MapPixel(ScRgb(255, w), ScRgb(0, w), ScRgb(0, w));
+                Assert.Equal(0xFFFF0000u, red);
+            }
+        }
     }
 
     [Fact]
     public void Curve_handles_nan_negative_and_infinity()
     {
         var m = new HdrToneMapper(200, 1000);
-        Assert.Equal(0, m.Curve(double.NaN));
-        Assert.Equal(0, m.Curve(-3));
-        Assert.Equal(1, m.Curve(double.PositiveInfinity));
+        Assert.Equal(0, HdrToneMapper.Curve(double.NaN));
+        Assert.Equal(0, HdrToneMapper.Curve(-3));
+        Assert.Equal(1, HdrToneMapper.Curve(double.PositiveInfinity));
     }
 
     [Fact]

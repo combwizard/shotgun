@@ -250,24 +250,45 @@ public sealed class AnnotationRenderingTests
         }
     }
 
+    /// <summary>The block grid of one axis, computed independently of PixelateMath: as many blocks of at least
+    /// <paramref name="block"/> as fit, the remainder spread one pixel each from the start.</summary>
+    private static List<(int Start, int End)> ExpectedRuns(int start, int length, int block)
+    {
+        int n = Math.Max(1, length / block);
+        var runs = new List<(int, int)>();
+        int at = start;
+        for (int i = 0; i < n; i++)
+        {
+            int len = length / n + (i < length % n ? 1 : 0);
+            runs.Add((at, at + len));
+            at += len;
+        }
+        return runs;
+    }
+
     [Theory]
-    [InlineData(StrokeSize.Small, 1.0)]
-    [InlineData(StrokeSize.Medium, 1.0)]
-    [InlineData(StrokeSize.Large, 1.5)]
-    [InlineData(StrokeSize.Small, 0.5)]
-    public void Pixelate_blocks_are_uniform_means_of_the_source_and_at_least_10_px(StrokeSize size, double scale)
+    [InlineData(StrokeSize.Small, 1.0, 37, 23, 151, 109)]
+    [InlineData(StrokeSize.Medium, 1.0, 37, 23, 151, 109)]
+    [InlineData(StrokeSize.Large, 1.5, 37, 23, 151, 109)]
+    [InlineData(StrokeSize.Small, 0.5, 37, 23, 151, 109)]
+    [InlineData(StrokeSize.Medium, 1.0, 20, 30, 161, 33)]  // the review's case: 161 = 10 x 16 + 1 left a 1 px column of originals
+    [InlineData(StrokeSize.Large, 1.0, 5, 5, 30, 7)]      // shorter than a block in both axes: one block
+    public void Pixelate_blocks_are_uniform_means_of_the_source_and_never_thinner_than_a_block(StrokeSize size, double scale, int left, int top, int width, int height)
     {
         using var source = Source();
-        var pix = new PixelateAnnotation(1, Style(0, size), new RectD(37, 23, 151, 109));
+        var pix = new PixelateAnnotation(1, Style(0, size), new RectD(left, top, width, height));
         using var r = Render(source, [pix], scale);
         int block = StyleMetrics.PixelateBlock(size, scale);
         Assert.True(block >= 10, $"block {block}");
         var area = PixelateMath.Area(pix.Rect, source.Size);
-        for (int by = area.Y; by < area.Bottom; by += block)
+        var cols = ExpectedRuns(area.X, area.Width, block);
+        var rows = ExpectedRuns(area.Y, area.Height, block);
+        Assert.All(cols, c => Assert.True(c.End - c.Start >= Math.Min(block, area.Width), $"column {c} thinner than {block}"));
+        Assert.All(rows, c => Assert.True(c.End - c.Start >= Math.Min(block, area.Height), $"row {c} thinner than {block}"));
+        foreach (var (by, y1) in rows)
         {
-            for (int bx = area.X; bx < area.Right; bx += block)
+            foreach (var (bx, x1) in cols)
             {
-                int x1 = Math.Min(bx + block, area.Right), y1 = Math.Min(by + block, area.Bottom);
                 // Independent mean (not through PixelateMath).
                 long sr = 0, sg = 0, sb = 0, n = 0;
                 for (int y = by; y < y1; y++)
@@ -291,6 +312,22 @@ public sealed class AnnotationRenderingTests
         // Outside the area the image is untouched.
         Assert.Equal(source.GetPixel(area.X - 1, area.Y + 5), r.GetPixel(area.X - 1, area.Y + 5));
         Assert.Equal(source.GetPixel(area.Right, area.Bottom), r.GetPixel(area.Right, area.Bottom));
+    }
+
+    [Fact]
+    public void White_and_black_highlighters_draw_a_yellow_and_a_light_grey_marker()
+    {
+        using var white = PixelBuffer.Allocate(new PxSize(40, 20));
+        white.Fill(new PxRect(0, 0, 40, 20), 0xFFFFFFFFu);
+        white.IsOpaque = true;
+        var area = new RectD(0, 0, 40, 20);
+        using var yellow = Render(white, [new HighlighterAnnotation(1, Style(0xFFFFFF), area)]);
+        // Multiplying white paper by white changed nothing before: now it is the classic yellow marker.
+        Assert.Equal(0xFFFFFF59u, yellow.GetPixel(10, 10));
+        using var grey = Render(white, [new HighlighterAnnotation(1, Style(0x000000), area)]);
+        uint g = grey.GetPixel(10, 10);
+        byte r = (byte)(g >> 16), gg = (byte)(g >> 8), b = (byte)g;
+        Assert.True(r == gg && gg == b && r is > 150 and < 230, $"black should be a light neutral grey marker, not a dark wash: {g:X8}");
     }
 
     // ------------------------------------------------------------------ geometry details

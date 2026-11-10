@@ -32,21 +32,25 @@ public interface ICaptureBackend
 /// every worker creates its own DIB section over that same section (same full-frame stride), so each BitBlt
 /// writes straight into its monitor's place in the shared frame: no per-monitor buffer, no copy. Each worker then
 /// sets alpha to 255 on its own tile. Areas covered by no monitor are filled black. BitBlt never includes the
-/// cursor. Monitors above 4 MP are split into two horizontal bands on two threads. For comparison runs:
-/// SHOTGUN_CAPTURE_MODE=serial (tiles one after another) or =single (one BitBlt of the whole virtual screen, the
-/// spike's method); SHOTGUN_CAPTURE_BANDS=N bands per large monitor (default 2).
+/// cursor. Monitors above 4 MP are split into two horizontal bands on two threads. For comparison runs only
+/// (<see cref="Configure"/> with <see cref="CaptureComparisonSwitches"/>): SHOTGUN_CAPTURE_MODE=serial (tiles one after
+/// another) or =single (one BitBlt of the whole virtual screen, the spike's method); SHOTGUN_CAPTURE_BANDS=N bands per
+/// large monitor (default 2).
 /// </summary>
 public sealed unsafe class GdiCaptureBackend : ICaptureBackend
 {
-    private static readonly string s_mode = Environment.GetEnvironmentVariable("SHOTGUN_CAPTURE_MODE") switch
-    {
-        "serial" => "serial",
-        "single" => "single",
-        _ => "parallel",
-    };
+    private static volatile string s_mode = "parallel";
 
-    /// <summary>Bands per monitor larger than <see cref="BandThresholdPixels"/> (SHOTGUN_CAPTURE_BANDS overrides, for comparisons).</summary>
-    internal static readonly int s_bands = int.TryParse(Environment.GetEnvironmentVariable("SHOTGUN_CAPTURE_BANDS"), out var b) && b is >= 1 and <= 8 ? b : 2;
+    /// <summary>Bands per monitor larger than <see cref="BandThresholdPixels"/> (a comparison switch can change it).</summary>
+    internal static int s_bands = 2;
+
+    /// <summary>Applies the comparison switches (once, at startup, before any capture; the defaults otherwise).</summary>
+    public static void Configure(CaptureComparisonSwitches switches)
+    {
+        ArgumentNullException.ThrowIfNull(switches);
+        s_mode = switches.GdiMode;
+        Volatile.Write(ref s_bands, switches.GdiBands);
+    }
 
     // Measured on the 4-monitor dev machine (FRICTION P1-25): splitting only the 3440x1440 primary (5 threads) beat
     // whole monitors (4 threads) and splitting every monitor (8 threads); 3 bands each (12 threads) was much worse.
@@ -209,12 +213,17 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
         var size = frame.Pixels.Size;
         var sectionHandle = frame.File.SafeMemoryMappedFileHandle;
         bool addRef = false;
-        sectionHandle.DangerousAddRef(ref addRef);
-        var screenDc = PInvoke.GetDC(HWND.Null);
-        if (screenDc.IsNull) throw new InvalidOperationException("GetDC(NULL) failed");
-        var memDc = PInvoke.CreateCompatibleDC(screenDc);
+        HDC screenDc = default;
+        HDC memDc = default;
+        // Every handle is released in the one finally below, whichever step fails (a failed GetDC used to leave the
+        // section's reference taken, and a failed CreateCompatibleDC went unchecked into CreateDIBSection).
         try
         {
+            sectionHandle.DangerousAddRef(ref addRef);
+            screenDc = PInvoke.GetDC(HWND.Null);
+            if (screenDc.IsNull) throw new InvalidOperationException("GetDC(NULL) failed");
+            memDc = PInvoke.CreateCompatibleDC(screenDc);
+            if (memDc.IsNull) throw new InvalidOperationException("CreateCompatibleDC failed");
             var bmi = new BITMAPINFO();
             bmi.bmiHeader.biSize = (uint)sizeof(BITMAPINFOHEADER);
             bmi.bmiHeader.biWidth = size.Width;
@@ -245,8 +254,8 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
         }
         finally
         {
-            PInvoke.DeleteDC(memDc);
-            _ = PInvoke.ReleaseDC(HWND.Null, screenDc);
+            if (!memDc.IsNull) PInvoke.DeleteDC(memDc);
+            if (!screenDc.IsNull) _ = PInvoke.ReleaseDC(HWND.Null, screenDc);
             if (addRef) sectionHandle.DangerousRelease();
         }
     }

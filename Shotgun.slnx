@@ -10,6 +10,7 @@
     <Project Path="tests/Shotgun.Core.Tests/Shotgun.Core.Tests.csproj" />
     <Project Path="tests/Shotgun.Rendering.Tests/Shotgun.Rendering.Tests.csproj" />
     <Project Path="tests/Shotgun.Tools.Tests/Shotgun.Tools.Tests.csproj" />
+    <Project Path="tests/Shotgun.App.Tests/Shotgun.App.Tests.csproj" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="Directory.Build.props" />

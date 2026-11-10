@@ -36,11 +36,15 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
 
 - **Ctrl+PrtScn** (or the shortcut set in Settings), a left click on the tray icon, or the tray's **Capture region**
   starts a capture. If the shortcut is taken by another app (for example ShareX), a toast says so, the tray tooltip
-  reads "hotkey unavailable" and Settings shows the conflict next to the shortcut.
+  reads "hotkey unavailable" and Settings shows the conflict next to the shortcut. While the editor is open, a
+  capture closes it first; if it has annotations or a crop, the capture does not start: the editor comes forward and
+  asks inline ("Discard your edits?"). The shortcut again (or **Discard**) discards them and captures, Esc discards
+  without capturing, any other key keeps editing.
 - **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Arrow keys
   move the cursor 1 px (Shift: 10 px); Enter takes the hovered snap rectangle; Esc or right-click cancels.
 - **Editor** (skipped when "Open the editor after capture" is off: the selection then goes straight to the outputs):
-  the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor), with a floating acrylic toolbar
+  the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor's work area, and centred in it),
+  with a floating acrylic toolbar
   below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
   1366x768 laptop at 125 %) the palette and stroke sizes move to a second row. Enter / Done copies and saves, then
   closes; Ctrl+C
@@ -49,21 +53,24 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
 
   | Tool | Key | Use |
   | --- | --- | --- |
-  | Select | V | Click to select (topmost wins), drag to move (Shift: one axis), handles to resize, Delete to remove, arrows nudge 1 px (Shift: 10). Double-click text to edit it. |
+  | Select | V | Click to select (topmost wins; rectangles and ellipses are picked on their outline, so what lies inside them stays clickable, and anywhere inside once selected), drag to move (Shift: one axis), handles to resize (a click on a handle changes nothing; the handle keeps where it was grabbed), Delete to remove, arrows nudge 1 px (Shift: 10). Double-click text to edit it, even under a box or a highlighter. |
   | Rectangle, Ellipse | R, E | Drag; Shift = square / circle. |
   | Line, Arrow | L, A | Drag; Shift = 45-degree steps. |
   | Pen | P | Freehand, smoothed. |
-  | Highlighter | H | Drag a marker rectangle; multiplied, so dark text under it stays dark. |
-  | Text | T | Click, type (Unicode, IME, emoji); Enter commits, Shift+Enter new line, Esc commits. |
+  | Highlighter | H | Drag a marker rectangle; multiplied, so dark text under it stays dark. The white swatch draws a yellow marker and black a light grey one (white would not show, black would hide the text). |
+  | Text | T | Click, type (Unicode, IME, emoji); Enter commits, Shift+Enter new line, Esc commits. A click on existing text edits it, even under a box or a highlighter. |
   | Step counter | N | Click to place 1, 2, 3...; deleting one renumbers the rest. |
-  | Pixelate | X | Drag; destructive in the saved image (block means of the original pixels; stroke size = block size, at least 10 px). |
-  | Crop | C | Drag the final image bounds, drag inside to move, handles to resize, double-click inside to reset. Applied on export. |
+  | Pixelate | X | Drag; destructive in the saved image (block means of the original pixels; stroke size = block size, at least 10 px; leftover pixels are spread over the blocks, so no block at the edges is thinner). |
+  | Crop | C | Drag the final image bounds (a drag back to where it started crops nothing), drag inside to move, handles to resize, double-click inside to reset. Applied on export. |
 
-  Palette: eight swatches (the first is the system accent) and three stroke sizes (also keys 1, 2, 3); a pick
-  restyles the selected annotation (or the text being typed) and is remembered in settings.json. Newly drawn shapes
-  are selected, so a colour picked right after drawing restyles them. Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo,
-  without limit (while typing, Ctrl+Z discards the typing). Ctrl+0 fits, Ctrl+1 shows 100 %, Ctrl+wheel zooms around
-  the cursor, the wheel / Shift+wheel / middle-drag pan, and the toolbar's percentage toggles fit and 100 %.
+  Palette: eight swatches (the first is the system accent; also Shift+1 to Shift+8, and [ / ] step through them) and
+  three stroke sizes (also keys 1, 2, 3); a pick restyles the selected annotation, the text being typed or the shape
+  being drawn or dragged (one undo step with it), only in what that kind shows (a stroke size does nothing to a
+  highlighter, a colour nothing to pixelate, and records no undo step), and is remembered in settings.json. Newly
+  drawn shapes are selected, so a colour picked right after drawing restyles them. Ctrl+Z undoes, Ctrl+Y and
+  Ctrl+Shift+Z redo, without limit (while typing, Ctrl+Z discards the typing and Ctrl+Y does nothing). Ctrl+0 fits,
+  Ctrl+1 shows 100 %, Ctrl+wheel zooms around the cursor, the wheel / Shift+wheel / middle-drag pan, and the toolbar's
+  percentage toggles fit and 100 %. The Done tooltip says what Done does with the current output settings.
 - **Output** (Done, or a capture with the editor off): the image is encoded to PNG once. The clipboard gets PNG +
   CF_DIBV5 first, on a dedicated clipboard thread (handing a 4K image to Windows copies ~58 MB, which the UI thread
   never waits for). Then the folder: the PNG is written to the local spool (`%LOCALAPPDATA%\Shotgun\spool`, temp file
@@ -116,14 +123,17 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
 | `--capture-backend gdi\|dxgi\|auto` | Capture backend (V1.md 2.4). `auto` (the default) uses DXGI Desktop Duplication for HDR outputs and the measured faster backend for SDR outputs; `gdi` and `dxgi` force one backend for every output (DXGI still falls back to GDI per output when duplication fails). |
 | `--selftest-capture` | GDI vs DXGI on the same static content, per-output timing, access-lost recovery, HDR state and tone-mapping cost (see Testing). |
+| `--selftest-faults` | Injected failures and edge cases through the app's own code paths (see Testing). |
 | `--debug-log-titles` | Allow window titles in the log (off by default). |
 
-Internal flags used by `--measure` and `--selftest-output` for their children: `--child-result FILE`,
-`--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`. Unknown flags make the app exit with code 2 instead of starting.
+Internal flags used by `--measure`, `--selftest-output` and `--selftest-faults` for their children: `--child-result
+FILE`, `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`, `--selftest-quit-flush`.
+Unknown flags and out-of-range numbers make the app exit with code 2 instead of starting.
 
-Comparison switches (environment, for measurements only): `SHOTGUN_CAPTURE_MODE=serial|single`,
-`SHOTGUN_CAPTURE_BANDS=N` (GDI); `SHOTGUN_SDR_BACKEND=gdi|dxgi` (what `auto` uses for SDR outputs),
-`SHOTGUN_DXGI_KEEP=nothing|device|duplication`, `SHOTGUN_DXGI_FIRST_FRAME_MS=N` (DXGI).
+Comparison switches (environment, honoured only by automated runs: `--selftest*`, `--measure` and its children; a
+normal start ignores them): `SHOTGUN_CAPTURE_MODE=serial|single`, `SHOTGUN_CAPTURE_BANDS=N` (GDI);
+`SHOTGUN_SDR_BACKEND=gdi|dxgi` (what `auto` uses for SDR outputs), `SHOTGUN_DXGI_KEEP=nothing|device|duplication`,
+`SHOTGUN_DXGI_FIRST_FRAME_MS=N` (DXGI).
 
 ## Testing (in-process only)
 
@@ -141,11 +151,14 @@ pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.ex
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-capture --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --capture-backend dxgi --exit-after 90
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-faults --exit-after 120
+pwsh -NoProfile -File tools\test-with-lock.ps1  # the lock script itself, on a temporary lock (no desktop)
 pwsh -NoProfile -File tools\gate.ps1          # --measure under the lock, compared to docs\budgets.json
 ```
 
-`with-lock.ps1` takes `.desktop.lock` atomically (waits, treats locks older than 6 minutes as stale, heartbeats
-during long runs), refuses to run without `--exit-after`, adds and afterwards deletes an isolated
+`with-lock.ps1` takes `.desktop.lock` atomically (waits, treats locks older than 6 minutes as stale and takes a stale
+one over by an atomic rename, so only one waiter wins; heartbeats during long runs), refuses to run without
+`--exit-after`, adds and afterwards deletes an isolated
 `--profile-dir` under `.test-profiles\` unless you pass one, passes each argument verbatim, kills only the PID it
 started on timeout, and releases the lock in `finally`. Put the app's flags last and do not insert a bare `--`.
 
@@ -185,11 +198,14 @@ settings.json must equal the live settings.
 `--selftest-capture` (V1.md 2.4; nothing is switched, HDR included): every monitor must have a DXGI output with the
 same rectangle (HDR state, SDR white level and rotation are reported); on every monitor in turn the editor shows a
 synthetic test pattern 1:1 (toolbar cloaked, square corners), GDI and DXGI capture the whole desktop three times
-each, interleaved, and inside our own window (DWM border ring excluded) they must agree pixel for pixel, with DXGI
-having really read that output (a rotated output is covered: DXGI turns it upright); per-output timing of both;
-captures reuse the cached output description; access lost, simulated by releasing our own duplication, falls back to
-GDI for that output with the right pixels and the next capture creates a new duplication (also with kept
-duplications, where an unchanged desktop is served from the kept frame and is still exact); on an output that is
+each, interleaved, DXGI both with a kept device and with the shipped policy that keeps nothing (so every one of those
+captures waits for a new duplication's first image; meanwhile the pattern window re-renders its unchanged pixels so
+DWM keeps presenting its output), and inside our own window (DWM border ring excluded) they must
+agree pixel for pixel, with DXGI having really read that output and no GDI fallback (a rotated output is covered:
+DXGI turns it upright); per-output timing of both; captures reuse the cached output description; access lost,
+simulated by releasing our own duplication, falls back to GDI for that output with the right pixels and the next
+capture creates a new duplication (also with kept duplications, where an unchanged desktop is served from the kept
+frame and is still exact); an unexpected (non-DXGI) exception costs only that output's DXGI read; on an output that is
 already in HDR, SDR content in our window must come back within ±1 code value, otherwise that is reported as not
 verifiable; and the tone-mapping cost on synthetic 3840x2160 float16 frames (SDR only, and 30 % highlights), with the
 SDR one checked for passthrough. `--selftest` and `--selftest-dpi` pass with `--capture-backend gdi` and `dxgi` too.
@@ -201,26 +217,47 @@ changed.
 `--selftest-wysiwyg` opens the editor 1:1 on a 720x420 selection on the 100 % primary and on the 150 % monitor,
 draws one of every annotation type through the tools, reads the editor's own client area back from the composed
 desktop (toolbar cloaked: its shadow falls on the image) and compares it with the exported PNG, then crops and
-compares again. Each comparison runs with DWM corner rounding off on our window, excluding only the DWM border ring
-(this decides the exit code), and as shipped with rounded corners, excluding corner squares too (informational:
-DWM's corner treatment touches a few pixels beyond the ring; `docs/FRICTION.md` P2-11).
+compares again. It must find 0 differing pixels with DWM corner rounding off on our window, ring excluded (this
+decides the exit code); the as-shipped rounded pass (ring and corner squares excluded) is logged for information:
+DWM's rounded-window composition touches a stray pixel outside our bitmap now and then (`docs/FRICTION.md` P2-11,
+P5-16).
 
-Unit tests (288): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
+`--selftest-faults`: the overlay warm-up step fails on purpose at startup (the app runs, the other steps run, the
+startup toast queued before it is shown); exceptions nobody catches (a dispatcher callback, an async void, an
+unobserved task) are logged and the app keeps running; a capture that throws ends in an error toast with nothing left
+on screen, and the next capture works; a Copy whose encode throws reports the failure with an error toast, and the
+next Copy works; a capture triggered while the editor has edits asks first (another key keeps editing, Esc discards
+without a capture, a second trigger or **Discard** captures; without edits it captures at once); a capture cancelled
+before its capture task starts leaves no overlay shown; every icon-only toolbar control has an accessible name,
+Shift+3, ] and [ pick colours, the Done tooltip follows the output settings; a WM_SETTINGCHANGE posted to our own
+watcher window re-reads the monitor layout and re-warms the overlays; a changed move timeout reaches the spool at once;
+and a child process with slow settings writes changes a setting and quits at once: it is on disk afterwards.
+
+Unit tests (338): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
 collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
 timeout, a late finish, the backoff schedule, retry now, a delivery waking the others, startup retry, both crash
-windows, corrupt and invalid sidecars, orphans; the shortcut recorder, chord validation, the launch-at-sign-in fake;
-plus capture maths: float16 decoding of all 65,536 patterns, the tone-mapping curve (SDR passthrough within ±1 at
-five white levels, monotonic, never above 1, hue kept, no NaN or negative output, gamut mapping), rotated surfaces
-copied upright, and the backend selection rule; plus the editor model: undo / redo invariants, hit
-testing, Shift constraints, resize, step numbering, palette and style persistence round-trip, pixelate maths, text
-editing with grapheme clusters and IME composition, scene diff and tile runs); Rendering (a golden image per
-annotation type and one with all of them at 150 %, region updates bit-identical to a full render over 160 random
-edits at two scales, footprints cover every changed pixel, pixelate reads only original pixels and is uniform block
-means, crisp rectangles, multiply highlighter, step renumbering, CJK / emoji fallback, caret stops); Tools (every
-tool through the real controller and renderer: creation, clicks that create nothing, Shift, select / move / resize,
-handles in drawing tools, Delete, nudges, text and IME, undo while typing, restyle and its persistence event, crop,
-committing changes no pixel, a 60-step random walk keeping the canvas exact with undo / redo through every state,
-pen smoothing, shortcuts).
+windows, corrupt and invalid sidecars, orphans, a spool image deleted by hand, an image spooled during recovery, a
+failure reported after the target rename, leftover temp files at the target, the move timeout read per attempt; the
+shortcut recorder, chord validation, the launch-at-sign-in fake; plus capture maths: float16 decoding of all 65,536
+patterns, the tone-mapping curve (SDR passthrough within ±1 at five white levels, SDR white stays 255, monotonic, never
+above 1, hue kept, no NaN or negative output, gamut mapping), rotated surfaces copied upright, the backend selection
+rule, the duplication acquire loop against a scripted fake, the comparison switches; plus the editor model: undo /
+redo invariants, hit testing (outline bands, text under other annotations), Shift constraints, resize, step
+numbering, palette and style persistence round-trip, half-pixel sizes, pixelate maths (a property test over 3,000
+random areas: exact tiling, no block thinner than the block size), text editing with grapheme clusters and IME
+composition, scene diff and tile runs); Rendering (a golden image per annotation type and one with all of them at
+150 %, region updates bit-identical to a full render over 160 random edits at two scales, footprints cover every
+changed pixel, pixelate reads only original pixels and is uniform block means with no thin edge blocks, crisp
+rectangles, multiply highlighter and its white / black markers, step renumbering, CJK / emoji fallback, caret stops);
+Tools (every tool through the real controller and renderer: creation, clicks that create nothing, Shift, select /
+move / resize, a click on a handle and the grab offset, no collapse on resize, handles in drawing tools, Delete,
+nudges, text and IME (a click elsewhere keeps an open composition), undo and redo while typing, restyle and its
+persistence event, a pick during a drag, picks with no visible effect, a lost pointer capture, crop (a drag back to
+its start), committing changes no pixel, a 60-step random walk keeping the canvas exact with undo / redo through every
+state, retired render buffers freed after ten copy cycles and after a borrowing delivery, pen smoothing, shortcuts);
+App (out-of-range command-line numbers, the Explorer reveal of a path with a comma, the snap filter for transparent
+layered windows, an invalidation during an output query, editor and Settings placement in the work area, the file
+name counter after a failed spool write).
 
 ## Measured (gate, 2026-11-10, mixed DPI: DISPLAY1 at 150 %, three monitors at 100 %)
 
@@ -298,11 +335,46 @@ Later captures (warm device, `--selftest-capture`): DXGI 21.8 ms vs GDI 45.2 ms 
 but only within the memory budgets when nothing is kept, and then its working set after a capture is over budget
 (the driver keeps memory after the device is released). **Decision: `auto` uses GDI for SDR outputs and DXGI for HDR
 outputs** (GDI cannot read HDR). DXGI keeps nothing between captures: one device per adapter is created for the
-capture (17-19 ms) and released afterwards off the hotkey path. A new duplication's first frame is empty; the image
-follows within about a refresh, after at most 100 ms that output falls back to GDI. Tone mapping a 3840x2160 float16
+capture (17-19 ms) and released afterwards off the hotkey path. A new duplication delivers its image with the next
+present of that output, usually within a refresh. Empty frames and WAIT_TIMEOUTs are waited through, in slices of
+at most 5 ms, until 100 ms have passed; then that output falls back to GDI. DWM presents only what changes, so on a
+still desktop no image comes at all (phase 5; see Known gaps). Tone mapping a 3840x2160 float16
 frame takes 3.9 ms for SDR content and 9.4 ms with 30 % highlights (parallel); SDR content stays within ±1 code
 value. HDR end to end could not be checked here (no output was in HDR; tests never switch it on): the tone mapping
 is unit-tested on synthetic float16 frames.
+
+## Adding a tool / annotation kind
+
+A tool that only edits existing kinds (a new way to draw a rectangle) is one class implementing `IEditorTool` in
+`src/Shotgun.Tools/` plus one `tools.Register(...)` line in `AppHost.Compose`. A new annotation kind touches exactly
+these files, and the compiler names every one you miss:
+
+1. `src/Shotgun.Core/Editor/Annotations.cs`: a `sealed record` deriving from `Annotation` (or from `BoxAnnotation` /
+   `SegmentAnnotation` for rectangle- or segment-shaped kinds, which bring bounds, handles, resize and move). The
+   abstract members are its geometry: `Kind`, `StyleUse`, `Translate`, `Bounds`, `HitTest`, `HandlePoints`, `Resize`,
+   `Footprint` (every pixel its painter can touch), and `Accept`. Add a `Visit` overload for it to
+   `IAnnotationVisitor<T>` in the same file.
+2. `src/Shotgun.Rendering/AnnotationPainter.cs`: the new `Visit` method draws it (the build fails until it exists).
+3. `src/Shotgun.Tools/`: the tool that creates it (`IEditorTool`; implement `IToolGesture.Restyle` so a colour or
+   stroke pick during the drag applies to it).
+4. `src/Shotgun.App/AppHost.cs`, `Compose`: `tools.Register(new YourTool())`.
+5. Tests: add the kind to `KindNames` / `Make` in `tests/Shotgun.Rendering.Tests/AnnotationRenderingTests.cs` (a
+   golden image, and the region == full render and footprint tests pick it up), a tool test in
+   `tests/Shotgun.Tools.Tests/ToolTests.cs`, and a line in `EditorDriver.DrawEverything` so `--selftest` and
+   `--selftest-wysiwyg` draw it.
+
+## Known gaps
+
+- DXGI on a still desktop: Desktop Duplication only gets a frame when DWM presents the output, and DWM presents only
+  what changes. A duplication created for the capture (nothing is kept between captures, P4-7) therefore gets no image
+  while nothing on that output moves, and the output falls back to GDI after 100 ms. For SDR outputs `auto` uses GDI
+  anyway. For an **HDR** output the fallback is Windows' own clipped SDR conversion instead of the tone-mapped image.
+  Keeping the duplication alive for HDR outputs would fix it, at the memory cost measured in P4-7; that is a decision
+  for later. `--selftest-capture` keeps its own test window presenting (unchanged pixels) so it measures what it
+  should (`docs/FRICTION.md` P5-9).
+- High-contrast themes are not supported: the editor, toolbar, overlay, toasts and Settings use their own colours and
+  do not switch to the system's high-contrast palette. (Icon-only controls do have accessible names, and colours can
+  be picked from the keyboard.)
 
 ## Layout
 
@@ -331,7 +403,9 @@ tests/Shotgun.Core.Tests/      pipeline order and encode-once, settings round-tr
 tests/Shotgun.Rendering.Tests/ golden images per annotation type (synthetic), region == full render, footprints,
                                pixelate, text, PNG round trip, flattening on white
 tests/Shotgun.Tools.Tests/     the tools through the real controller and renderer
-tools/                         build.ps1, with-lock.ps1, gate.ps1
+tests/Shotgun.App.Tests/       App and Platform logic with no window: command line, Explorer reveal, snap filter, the
+                               display-output cache, editor and Settings placement, the file name counter
+tools/                         build.ps1, with-lock.ps1 (+ test-with-lock.ps1), gate.ps1
 docs/                          V1.md (spec), budgets.json, FRICTION.md
 ```
 

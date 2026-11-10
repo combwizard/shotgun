@@ -19,7 +19,11 @@ internal static class Glyphs
     public static readonly string Crop = char.ConvertFromUtf32(0xE7A8);
 }
 
-/// <summary>V (Select): click selects the topmost annotation, drag moves it, handles resize it, double-click edits text.</summary>
+/// <summary>
+/// V (Select): click selects the topmost annotation (outline shapes are picked on their outline, and anywhere inside
+/// once selected), drag moves it, handles resize it, double-click edits the text under the pointer even if something
+/// lies above it.
+/// </summary>
 public sealed class SelectTool : IEditorTool
 {
     public string Id => "select";
@@ -40,19 +44,18 @@ public sealed class SelectTool : IEditorTool
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.TryBeginHandleGesture(sample) is { } resize) return resize;
-        var hit = Hit(context, sample.Point);
-        if (hit is TextAnnotation text && sample.ClickCount >= 2)
+        if (sample.ClickCount >= 2 && AnnotationGeometry.HitTopText(context.Document.Annotations, sample.Point, context.HitContext) is { } text)
         {
             context.BeginTextEdit(text, text.Origin, sample.Point);
             return null;
         }
+        var hit = Hit(context, sample.Point);
         if (hit != null) return context.BeginMoveGesture(hit, sample);
         context.Selection = null;
         return null;
     }
 
-    private static Annotation? Hit(IToolContext c, PointD p) =>
-        AnnotationGeometry.HitTop(c.Document.Annotations, p, c.HitTolerance, c.UnitScale, c.Text);
+    private static Annotation? Hit(IToolContext c, PointD p) => AnnotationGeometry.HitTop(c.Document.Annotations, p, c.HitContext);
 }
 
 /// <summary>Tools that drag out a rectangle (Rectangle, Ellipse, Highlighter, Pixelate). Shift keeps it square.</summary>
@@ -116,6 +119,13 @@ public abstract class DragRectTool : IEditorTool
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            if (_shape == null) return;
+            _shape = restyle(_shape);
+            c.Preview(c.Document.Put(_shape));
+        }
     }
 }
 
@@ -227,6 +237,13 @@ public abstract class DragSegmentTool : IEditorTool
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            if (_shape == null) return;
+            _shape = restyle(_shape);
+            c.Preview(c.Document.Put(_shape));
+        }
     }
 }
 
@@ -337,6 +354,13 @@ public sealed class PenTool : IEditorTool
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            if (_shape == null) return;
+            _shape = (PenAnnotation)restyle(_shape);
+            c.Preview(c.Document.Put(_shape));
+        }
     }
 }
 
@@ -360,8 +384,8 @@ public sealed class TextTool : IEditorTool
     {
         ArgumentNullException.ThrowIfNull(context);
         if (context.TryBeginHandleGesture(sample, drawing: true) is { } resize) return resize;
-        var hit = AnnotationGeometry.HitTop(context.Document.Annotations, sample.Point, context.HitTolerance, context.UnitScale, context.Text);
-        if (hit is TextAnnotation existing)
+        // Text under the pointer is edited even when a box, a highlighter or an arrow lies above it.
+        if (AnnotationGeometry.HitTopText(context.Document.Annotations, sample.Point, context.HitContext) is { } existing)
         {
             context.BeginTextEdit(existing, existing.Origin, sample.Point);
             return null;
@@ -418,6 +442,13 @@ public sealed class StepTool : IEditorTool
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            if (_shape == null) return;
+            _shape = (StepAnnotation)restyle(_shape);
+            c.Preview(c.Document.Put(_shape));
+        }
     }
 }
 
@@ -454,7 +485,7 @@ public sealed class CropTool : IEditorTool
         ArgumentNullException.ThrowIfNull(context);
         var crop = RectD.FromPx(context.Document.Crop);
         var handle = AnnotationGeometry.HandleAt(AnnotationGeometry.RectHandles(crop), sample.Point, context.HandleRadius);
-        if (handle != HandleKind.None) return new Gesture(context, sample.Point, (r, p, shift) => AnnotationGeometry.ResizeRect(r, handle, p, shift));
+        if (handle != HandleKind.None) return new Gesture(context, sample.Point, (r, p, shift) => AnnotationGeometry.ResizeRect(r, handle, p, shift), MinResizedPx);
         bool full = context.Document.Crop == new PxRect(PxPoint.Origin, context.ImageSize);
         if (!full && crop.Contains(sample.Point))
         {
@@ -463,11 +494,21 @@ public sealed class CropTool : IEditorTool
                 context.Commit(context.Document.WithCrop(new PxRect(PxPoint.Origin, context.ImageSize)), "Reset crop");
                 return null;
             }
-            return new Gesture(context, sample.Point, (r, p, _) => r, move: true);
+            return new Gesture(context, sample.Point, (r, p, _) => r, MinResizedPx, move: true);
         }
         var start = sample.Point.Round();
-        return new Gesture(context, sample.Point, (_, p, shift) => RectD.FromPoints(start, shift ? Constrain.Square(start, p) : p));
+        int min = Math.Max(MinResizedPx, (int)Math.Ceiling(MinNewCropDips * context.ImagePxPerDip));
+        return new Gesture(context, sample.Point, (_, p, shift) => RectD.FromPoints(start, shift ? Constrain.Square(start, p) : p), min, clearBelowMin: true);
     }
+
+    /// <summary>
+    /// Smallest crop a new drag makes, in DIPs: a drag that ends (or comes back) below it is a click, not a crop of a
+    /// few pixels. Moving and resizing an existing crop keep at least <see cref="MinResizedPx"/>.
+    /// </summary>
+    public const double MinNewCropDips = 8;
+
+    /// <summary>Smallest width and height a handle resize leaves.</summary>
+    public const int MinResizedPx = 2;
 
     /// <summary>Clamps a crop to the image, on whole pixels, at least 1 x 1.</summary>
     public static PxRect Clamp(RectD r, PxSize image)
@@ -476,7 +517,11 @@ public sealed class CropTool : IEditorTool
         return px.Intersect(new PxRect(PxPoint.Origin, image));
     }
 
-    private sealed class Gesture(IToolContext c, PointD start, Func<RectD, PointD, bool, RectD> shape, bool move = false) : IToolGesture
+    /// <param name="min">Smallest width and height accepted.</param>
+    /// <param name="clearBelowMin">A new crop: below <paramref name="min"/> there is no crop at all (back to the
+    /// document's), so dragging back to the start does not leave a crop of a few pixels. Otherwise the last accepted
+    /// size stays.</param>
+    private sealed class Gesture(IToolContext c, PointD start, Func<RectD, PointD, bool, RectD> shape, int min, bool move = false, bool clearBelowMin = false) : IToolGesture
     {
         private readonly RectD _original = RectD.FromPx(c.Document.Crop);
         private PxRect? _crop;
@@ -496,7 +541,15 @@ public sealed class CropTool : IEditorTool
             {
                 next = Clamp(shape(_original, sample.Point, sample.Shift), c.ImageSize);
             }
-            if (next.IsEmpty || next.Width < 2 || next.Height < 2) return;
+            if (next.IsEmpty || next.Width < min || next.Height < min)
+            {
+                if (clearBelowMin && _crop != null)
+                {
+                    _crop = null;
+                    c.Preview(null);
+                }
+                return;
+            }
             if (next == _crop) return;
             _crop = next;
             c.Preview(c.Document.WithCrop(next));

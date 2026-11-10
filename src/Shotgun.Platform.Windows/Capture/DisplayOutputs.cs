@@ -169,26 +169,45 @@ public static unsafe class DisplayOutputs
 
 /// <summary>
 /// The last <see cref="DisplayOutputs.Query"/> result, re-queried only after <see cref="Invalidate"/> (display change,
-/// lost duplication) or when the monitor layout no longer matches. Thread-safe.
+/// HDR switched, lost duplication) or when the monitor layout no longer matches. Thread-safe.
+/// <para>Every invalidation bumps a generation, and a query stores its result only if no invalidation happened while
+/// it ran: a query that started before an HDR switch and finished after the invalidation for it used to store its
+/// stale description (the layout key, device names and rectangles, does not change when only HDR does), and the
+/// next captures kept using it.</para>
 /// </summary>
 public static class DisplayOutputCache
 {
     private static readonly object s_lock = new();
     private static IReadOnlyList<DisplayOutput>? s_outputs;
     private static string s_layoutKey = "";
+    private static long s_generation;
     private static int s_queries;
+
+    /// <summary>The query behind the cache (tests replace it to interleave an invalidation with a query in progress).</summary>
+    internal static Func<IReadOnlyList<DisplayOutput>> Query { get; set; } = DisplayOutputs.Query;
 
     /// <summary>How many full queries have run (the harness checks that captures reuse the cache).</summary>
     public static int QueryCount => Volatile.Read(ref s_queries);
 
+    /// <summary>Bumped by every <see cref="Invalidate"/>.</summary>
+    public static long Generation
+    {
+        get
+        {
+            lock (s_lock) return s_generation;
+        }
+    }
+
     public static void Invalidate(string why)
     {
+        bool had;
         lock (s_lock)
         {
-            if (s_outputs == null) return;
+            s_generation++;
+            had = s_outputs != null;
             s_outputs = null;
         }
-        Log.Info($"display outputs: cache invalidated ({why})");
+        if (had) Log.Info($"display outputs: cache invalidated ({why})");
     }
 
     /// <summary>The outputs for this monitor layout (queried now if the cache is empty or the layout changed).</summary>
@@ -196,14 +215,16 @@ public static class DisplayOutputCache
     {
         ArgumentNullException.ThrowIfNull(monitors);
         string key = string.Join("|", monitors.Select(m => $"{m.DeviceName}:{m.Bounds}"));
+        long generation;
         lock (s_lock)
         {
             if (s_outputs != null && key == s_layoutKey) return s_outputs;
+            generation = s_generation;
         }
         IReadOnlyList<DisplayOutput> fresh;
         try
         {
-            fresh = DisplayOutputs.Query();
+            fresh = Query();
         }
         catch (Exception ex) when (ex is DxgiException or DllNotFoundException or EntryPointNotFoundException)
         {
@@ -211,12 +232,30 @@ public static class DisplayOutputCache
             fresh = [];
         }
         Interlocked.Increment(ref s_queries);
+        bool stored = false;
         lock (s_lock)
         {
-            s_outputs = fresh;
-            s_layoutKey = key;
+            if (s_generation == generation)
+            {
+                s_outputs = fresh;
+                s_layoutKey = key;
+                stored = true;
+            }
         }
-        foreach (var o in fresh) Log.Info("display output " + o);
+        if (stored) foreach (var o in fresh) Log.Info("display output " + o);
+        else Log.Info("display outputs: invalidated while querying; this result is used once and not cached");
         return fresh;
+    }
+
+    /// <summary>Tests: back to an empty cache and the real query.</summary>
+    internal static void ResetForTests()
+    {
+        lock (s_lock)
+        {
+            s_outputs = null;
+            s_layoutKey = "";
+            s_generation++;
+        }
+        Query = DisplayOutputs.Query;
     }
 }

@@ -429,7 +429,17 @@ internal sealed class EditorView : Control
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        HandleCaptureLost();
+    }
+
+    /// <summary>
+    /// The pointer capture went elsewhere (a window took the mouse, Alt+Tab mid-drag): the release will never come, so
+    /// a pan ends and a gesture is dropped uncommitted instead of following the next hover. Also the harness entry point.
+    /// </summary>
+    public bool HandleCaptureLost()
+    {
         _panFrom = null;
+        return _controller?.CancelGesture() == true;
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -547,11 +557,11 @@ internal sealed class EditorView : Control
         var c = _controller!;
         if (c.Selection is not { } id || c.Displayed.Find(id) is not { } a) return;
         var accent = new ImmutableSolidColorBrush(Accent());
-        var handles = AnnotationGeometry.Handles(a, c.UnitScale, c.Text);
-        if (a is not ISegmentAnnotation)
+        var handles = a.HandlePoints(c.UnitScale, c.Text);
+        if (a.Frame != SelectionFrame.HandlesOnly)
         {
-            var box = ViewFromImage(AnnotationGeometry.Bounds(a, c.UnitScale, c.Text));
-            if (a is TextAnnotation or StepAnnotation) box = box.Inflate(4);
+            var box = ViewFromImage(a.Bounds(c.UnitScale, c.Text));
+            if (a.Frame == SelectionFrame.PaddedBox) box = box.Inflate(4);
             var pen = new ImmutablePen(accent, 1, handles.Count == 0 ? new ImmutableDashStyle([3, 2], 0) : null);
             context.DrawRectangle(null, pen, Snap(box).Deflate(0.5 / Scaling));
         }

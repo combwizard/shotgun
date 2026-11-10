@@ -48,8 +48,9 @@ public static unsafe class ClipboardWriter
     }
 
     /// <summary>
-    /// Puts a prepared payload on the clipboard: open, empty, two SetClipboardData calls, close. UI thread (the
-    /// owner window lives there); well under a millisecond, so the clipboard is held open as briefly as possible.
+    /// Puts a prepared payload on the clipboard: open, empty, two SetClipboardData calls, close. Runs on the clipboard
+    /// thread, which owns <paramref name="ownerHwnd"/> (never on the UI thread: SetClipboardData copies each block on the
+    /// calling thread, 15-50 ms for a 4K image). Nothing else happens while the clipboard is open.
     /// </summary>
     public static void Set(nint ownerHwnd, ClipboardPayload payload)
     {

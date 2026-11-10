@@ -66,6 +66,16 @@ public sealed class TextEditSession
 
     public void NewLine() => Insert("\n");
 
+    /// <summary>
+    /// Turns the IME composition into typed text (at the caret), as if the IME had committed it: what the user sees
+    /// is what is kept when the edit ends while a composition is open.
+    /// </summary>
+    public void CompletePreedit()
+    {
+        if (Preedit.Length == 0) return;
+        Insert(Preedit);
+    }
+
     /// <summary>Sets (or clears, with null / "") the IME composition.</summary>
     public void SetPreedit(string? text, int? cursor)
     {

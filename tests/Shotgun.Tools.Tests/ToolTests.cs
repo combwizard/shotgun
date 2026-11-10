@@ -14,12 +14,12 @@ internal sealed class Rig : IDisposable
     public static readonly SkiaImageRenderer Renderer = new();
     public static readonly Argb Accent = Argb.FromRgb(0, 120, 212);
 
-    public Rig(int w = 400, int h = 300, double scale = 1.0)
+    public Rig(int w = 400, int h = 300, double scale = 1.0, OutputStage? outputs = null)
     {
         var mon = new MonitorInfo(@"\\.\DISPLAY9", new PxRect(0, 0, 1920, 1080), new PxRect(0, 0, 1920, 1040), (int)Math.Round(96 * scale), true);
         var px = TestPattern.Create(new PxRect(0, 0, w, h));
         var capture = new CaptureResult(px, new PxRect(0, 0, w, h), mon, [mon], DateTimeOffset.Now, "test", new CaptureRequest("test", 0, Automated: true));
-        Session = new EditorSession(capture, Renderer, new PngEncoder(), new OutputStage([]), new CaptureContext(capture.CapturedAt, capture.Selection, mon, 1, "test"));
+        Session = new EditorSession(capture, Renderer, new PngEncoder(), outputs ?? new OutputStage([]), new CaptureContext(capture.CapturedAt, capture.Selection, mon, 1, "test"));
         Session.ShowState(Session.Document);
         Tools = new EditorToolRegistry();
         foreach (var t in new IEditorTool[] { new SelectTool(), new RectangleTool(), new EllipseTool(), new LineTool(), new ArrowTool(), new PenTool(), new HighlighterTool(), new TextTool(), new StepTool(), new PixelateTool(), new CropTool() })
@@ -147,15 +147,18 @@ public sealed class ToolTests
         rig.Drag(60, 40, 160, 120);
         long ellipse = rig.Doc.Annotations[^1].Id, rect = rig.Doc.Annotations[0].Id;
         rig.Use("select");
-        rig.Click(110, 80);
+        rig.Click(61, 80);                                // the ellipse's outline (left)
         Assert.Equal(ellipse, rig.C.Selection);
-        rig.Click(200, 140);
+        rig.Click(218, 140);                              // the rectangle's outline (right)
         Assert.Equal(rect, rig.C.Selection);
         rig.Click(390, 290);
         Assert.Null(rig.C.Selection);
+        rig.Click(110, 80);                               // inside both outlines: nothing (what is under them stays clickable)
+        Assert.Null(rig.C.Selection);
+        rig.Click(61, 80);
 
         var before = rig.Doc;
-        rig.Drag(110, 80, 140.4, 90.6);                   // drag the ellipse
+        rig.Drag(110, 80, 140.4, 90.6);                   // drag the selected ellipse from its inside
         var moved = (EllipseAnnotation)rig.Doc.Find(ellipse)!;
         Assert.Equal(new RectD(90, 51, 100, 80), moved.Rect);
         rig.AssertCanvasIsExact();
@@ -189,6 +192,257 @@ public sealed class ToolTests
         Assert.Equal(new PointD(390, 120), ((ArrowAnnotation)rig.Doc.Find(arrow)!).Tip);
         Assert.Equal(2, rig.Doc.Annotations.Count);
         rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void A_click_on_a_handle_does_not_resize_and_a_drag_keeps_the_grab_offset()
+    {
+        using var rig = new Rig();
+        rig.Use("rectangle");
+        rig.Drag(50, 50, 150, 100);
+        long id = rig.Doc.Annotations[0].Id;
+        var original = rig.Doc.Find(id);
+        int undo = rig.Session.History.UndoDepth;
+        rig.Use("select");
+        rig.Click(100, 50);
+        rig.Click(153, 103);                               // 3 px off the south-east handle: press and release
+        Assert.Same(original, rig.Doc.Find(id));
+        Assert.Equal(undo, rig.Session.History.UndoDepth); // no "Resize" for a click
+        rig.C.PointerDown(new ToolPointer(153, 103, ToolModifiers.None));
+        rig.C.PointerMove(new ToolPointer(154, 104, ToolModifiers.None)); // below the 3-DIP threshold: nothing yet
+        Assert.Same(original, rig.C.Displayed.Find(id));
+        rig.C.PointerMove(new ToolPointer(183, 123, ToolModifiers.None));
+        rig.C.PointerUp(new ToolPointer(183, 123, ToolModifiers.None));
+        // The corner moved by the pointer's travel (30, 20), not to the pointer (which was grabbed 3 px off the corner).
+        Assert.Equal(new RectD(50, 50, 130, 70), ((RectangleAnnotation)rig.Doc.Find(id)!).Rect);
+        Assert.Equal("Resize", rig.Session.History.UndoLabel);
+        rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void A_resize_never_collapses_a_shape()
+    {
+        using var rig = new Rig();
+        rig.Use("rectangle");
+        rig.Drag(50, 50, 150, 100);
+        long rect = rig.Doc.Annotations[^1].Id;
+        rig.Drag(150, 100, 50.4, 50.4);                    // the south-east handle onto the north-west corner
+        var r = ((RectangleAnnotation)rig.Doc.Find(rect)!).Rect;
+        Assert.True(r.Width >= 2 && r.Height >= 2, $"collapsed to {r}");
+        rig.Use("arrow");
+        rig.Drag(200, 200, 300, 250);
+        long arrow = rig.Doc.Annotations[^1].Id;
+        rig.Drag(300, 250, 200.5, 200.5);                  // the tip onto the tail
+        var a = (ArrowAnnotation)rig.Doc.Find(arrow)!;
+        Assert.True(PointD.Distance(a.Tail, a.Tip) >= 3, $"arrow collapsed: {a.Tail} -> {a.Tip}");
+        rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void Text_under_a_callout_box_is_edited_by_the_text_tool_and_by_double_click()
+    {
+        using var rig = new Rig();
+        rig.Use("text");
+        rig.Click(80, 100);
+        rig.C.TextInput("label");
+        rig.C.KeyDown(EditorKey.Enter, ToolModifiers.None);
+        var text = (TextAnnotation)rig.Doc.Annotations[0];
+        rig.Use("highlighter");
+        rig.Drag(60, 70, 240, 140);                        // a marker over the label (filled, on top)
+        rig.Use("rectangle");
+        rig.Drag(50, 60, 250, 150);                        // and a box around both
+        Assert.Equal(3, rig.Doc.Annotations.Count);
+        var inside = new PointD(text.Origin.X + 10, text.Origin.Y + 8);
+        rig.Use("text");
+        rig.Click(inside.X, inside.Y);
+        Assert.Equal(text.Id, rig.C.TextEdit?.Id);         // the existing label, not a new text on the box
+        rig.C.KeyDown(EditorKey.Escape, ToolModifiers.None);
+        rig.Use("select");
+        rig.Click(inside.X, inside.Y);
+        rig.Click(inside.X, inside.Y, clicks: 2);
+        Assert.Equal(text.Id, rig.C.TextEdit?.Id);
+        rig.C.KeyDown(EditorKey.Escape, ToolModifiers.None);
+        Assert.Equal(3, rig.Doc.Annotations.Count);
+    }
+
+    [Fact]
+    public void A_stroke_or_colour_pick_during_a_drag_applies_to_the_gesture_as_one_undo_step()
+    {
+        using var rig = new Rig();
+        rig.Use("rectangle");
+        rig.C.PointerDown(new ToolPointer(40, 40, ToolModifiers.None));
+        rig.C.PointerMove(new ToolPointer(160, 120, ToolModifiers.None));
+        rig.C.SetStroke(StrokeSize.Large);                 // key 3 while drawing
+        Assert.Equal(StrokeSize.Large, rig.C.Displayed.Annotations[^1].Style.Size); // the preview shows it at once
+        rig.C.PointerUp(new ToolPointer(160, 120, ToolModifiers.None));
+        Assert.Equal(StrokeSize.Large, rig.Doc.Annotations[^1].Style.Size);
+        Assert.Equal(1, rig.Session.History.UndoDepth);   // the drawing only, no separate "Stroke size"
+        rig.AssertCanvasIsExact();
+
+        // Moving the selected rectangle and picking a colour while it is held: one "Move" with the new colour.
+        long id = rig.Doc.Annotations[^1].Id;
+        rig.Use("select");
+        rig.C.Selection = id;
+        rig.C.PointerDown(new ToolPointer(100, 80, ToolModifiers.None));
+        rig.C.PointerMove(new ToolPointer(120, 90, ToolModifiers.None));
+        rig.C.SetColor("#16C60C");
+        rig.C.PointerMove(new ToolPointer(130, 95, ToolModifiers.None));
+        Assert.Equal(new Argb(0xFF16C60C), rig.C.Displayed.Find(id)!.Style.Color);
+        rig.C.PointerUp(new ToolPointer(130, 95, ToolModifiers.None));
+        var moved = (RectangleAnnotation)rig.Doc.Find(id)!;
+        Assert.Equal(new Argb(0xFF16C60C), moved.Style.Color);
+        Assert.Equal(new RectD(70, 55, 120, 80), moved.Rect);
+        Assert.Equal(2, rig.Session.History.UndoDepth);
+        Assert.Equal("Move", rig.Session.History.UndoLabel);
+        rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void Style_picks_that_change_nothing_visible_record_no_undo_step()
+    {
+        using var rig = new Rig();
+        rig.Use("highlighter");
+        rig.Drag(40, 40, 200, 100);
+        int depth = rig.Session.History.UndoDepth;
+        rig.C.SetStroke(StrokeSize.Large);                 // a highlighter has no stroke
+        Assert.Equal(depth, rig.Session.History.UndoDepth);
+        Assert.Equal(StrokeSize.Medium, rig.Doc.Annotations[^1].Style.Size);
+        rig.Use("pixelate");
+        rig.Drag(220, 40, 380, 140);
+        depth = rig.Session.History.UndoDepth;
+        rig.C.SetColor("#E81123");                         // pixelate has no colour
+        Assert.Equal(depth, rig.Session.History.UndoDepth);
+        rig.C.SetStroke(StrokeSize.Small);                 // ... but its stroke size is its block size
+        Assert.Equal(depth + 1, rig.Session.History.UndoDepth);
+        Assert.Equal(StrokeSize.Small, rig.Doc.Annotations[^1].Style.Size);
+    }
+
+    [Fact]
+    public void A_lost_pointer_capture_cancels_the_gesture()
+    {
+        using var rig = new Rig();
+        rig.Use("rectangle");
+        rig.C.PointerDown(new ToolPointer(40, 40, ToolModifiers.None));
+        rig.C.PointerMove(new ToolPointer(160, 120, ToolModifiers.None));
+        Assert.Single(rig.C.Displayed.Annotations);
+        Assert.True(rig.C.CancelGesture());
+        Assert.False(rig.C.IsDragging);
+        Assert.Empty(rig.C.Displayed.Annotations);
+        rig.C.PointerMove(new ToolPointer(200, 200, ToolModifiers.None)); // hovering afterwards draws nothing
+        rig.C.PointerUp(new ToolPointer(200, 200, ToolModifiers.None));
+        Assert.Empty(rig.Doc.Annotations);
+        Assert.False(rig.C.CancelGesture());
+        rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void A_click_elsewhere_keeps_an_open_ime_composition()
+    {
+        using var rig = new Rig();
+        rig.Use("text");
+        rig.Click(50, 60);
+        rig.C.TextInput("ab");
+        rig.C.SetPreedit("\u306B\u307B\u3093", 3);
+        rig.Click(300, 250);                               // commits the edit (and starts a new one there)
+        var t = Assert.IsType<TextAnnotation>(Assert.Single(rig.Doc.Annotations));
+        Assert.Equal("ab\u306B\u307B\u3093", t.Text);
+        rig.C.EndInteraction();
+        rig.AssertCanvasIsExact();
+    }
+
+    [Fact]
+    public void Redo_while_typing_does_nothing_and_keeps_the_redo_stack()
+    {
+        using var rig = new Rig();
+        rig.Use("rectangle");
+        rig.Drag(20, 20, 120, 80);
+        rig.C.Undo();
+        Assert.True(rig.Session.History.CanRedo);
+        rig.Use("text");
+        rig.Click(200, 150);
+        rig.C.TextInput("typing");
+        Assert.False(rig.C.Redo());
+        Assert.NotNull(rig.C.TextEdit);                    // still typing
+        Assert.True(rig.Session.History.CanRedo);
+        rig.C.KeyDown(EditorKey.Escape, ToolModifiers.None); // commits the text: that is a new edit
+        Assert.Single(rig.Doc.Annotations);
+    }
+
+    [Fact]
+    public void A_crop_dragged_back_to_its_start_is_no_crop()
+    {
+        using var rig = new Rig();
+        rig.Use("crop");
+        rig.C.PointerDown(new ToolPointer(100, 100, ToolModifiers.None));
+        rig.C.PointerMove(new ToolPointer(160, 150, ToolModifiers.None));
+        Assert.Equal(new PxRect(100, 100, 60, 50), rig.C.Displayed.Crop);
+        rig.C.PointerMove(new ToolPointer(103, 102, ToolModifiers.None)); // back to (almost) where it started
+        Assert.Equal(new PxRect(0, 0, 400, 300), rig.C.Displayed.Crop);
+        rig.C.PointerUp(new ToolPointer(102, 102, ToolModifiers.None));
+        Assert.Equal(new PxRect(0, 0, 400, 300), rig.Doc.Crop);
+        Assert.False(rig.Session.History.CanUndo);
+        rig.Drag(100, 100, 110, 110);                      // 10 x 10: above the 8-DIP minimum, a real (small) crop
+        Assert.Equal(new PxRect(100, 100, 10, 10), rig.Doc.Crop);
+    }
+
+    [Fact]
+    public async Task Ten_copy_cycles_after_edits_release_every_retired_render_buffer()
+    {
+        using var rig = new Rig();
+        long baseline = -1;
+        for (int i = 0; i < 10; i++)
+        {
+            rig.Use("rectangle");
+            rig.Drag(10 + i * 5, 10, 100 + i * 5, 90);
+            var report = await rig.Session.DeliverAsync(OutputSelection.AllEnabled, TestContext.Current.CancellationToken);
+            Assert.NotNull(report);
+            if (baseline < 0) baseline = rig.Session.RetainedRenderBytes;
+            Assert.Equal(baseline, rig.Session.RetainedRenderBytes);
+        }
+        Assert.Equal((long)400 * 300 * 4, baseline); // exactly one final image: the current version's
+        Assert.Equal(0, rig.Session.RetiredRenderBuffers);
+    }
+
+    [Fact]
+    public async Task A_buffer_still_borrowed_by_a_delivery_is_freed_when_that_delivery_ends()
+    {
+        var gate = new TaskCompletionSource();
+        var slow = new GatedDestination(gate.Task);
+        using var rig = new Rig(outputs: new OutputStage([slow]));
+        rig.Use("rectangle");
+        rig.Drag(10, 10, 100, 90);
+        var first = rig.Session.DeliverAsync(OutputSelection.AllEnabled, TestContext.Current.CancellationToken);
+        Assert.True(slow.Started.Wait(5000, TestContext.Current.CancellationToken));
+        rig.Drag(150, 150, 250, 250);                      // a new version while the first one is being delivered
+        var second = rig.Session.Render();
+        Assert.Equal(1, rig.Session.RetiredRenderBuffers); // the first image is still borrowed
+        Assert.False(slow.Pixels!.IsDisposed);
+        gate.SetResult();
+        await first;
+        Assert.Equal(0, rig.Session.RetiredRenderBuffers);
+        Assert.True(slow.Pixels!.IsDisposed);
+        Assert.False(second.IsDisposed);
+    }
+
+    private sealed class GatedDestination(Task gate) : IOutputDestination
+    {
+        public ManualResetEventSlim Started { get; } = new();
+
+        public PixelBuffer? Pixels { get; private set; }
+
+        public string Id => "gated";
+
+        public DeliveryStage Stage => DeliveryStage.Background;
+
+        public bool IsEnabled => true;
+
+        public async Task<OutputResult> DeliverAsync(EncodedImage image, CaptureContext context, CancellationToken cancellationToken)
+        {
+            Pixels = image.Pixels;
+            Started.Set();
+            await gate.ConfigureAwait(false);
+            return OutputResult.Ok(Id);
+        }
     }
 
     [Fact]

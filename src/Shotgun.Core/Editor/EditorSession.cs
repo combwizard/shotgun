@@ -43,10 +43,11 @@ public sealed class EditorSession : IDisposable
     private readonly IImageRenderer _renderer;
     private readonly IImageEncoder _encoder;
     private readonly OutputStage _outputs;
-    private readonly List<PixelBuffer> _retired = [];
+    private readonly object _bufferLock = new();
+    private readonly List<RenderedImage> _retired = [];
     private PixelBuffer? _canvas;
     private DocumentState? _canvasState;
-    private PixelBuffer? _rendered;
+    private RenderedImage? _rendered;
     private int _renderedVersion = -1;
     private Task<EncodedImage>? _encoding;
     private int _encodedVersion = -1;
@@ -101,6 +102,24 @@ public sealed class EditorSession : IDisposable
     /// <summary>Raised after every delivery made through this session.</summary>
     public event Action<OutputSelection, OutputReport>? Delivered;
 
+    /// <summary>Bytes held by final images: the current version's plus older ones still borrowed by an encode or a delivery.</summary>
+    public long RetainedRenderBytes
+    {
+        get
+        {
+            lock (_bufferLock) return (_rendered?.Bytes ?? 0) + _retired.Sum(r => r.Bytes);
+        }
+    }
+
+    /// <summary>Older final images kept only because an encode or a delivery still borrows them (diagnostics, tests).</summary>
+    public int RetiredRenderBuffers
+    {
+        get
+        {
+            lock (_bufferLock) return _retired.Count;
+        }
+    }
+
     /// <summary>
     /// Brings the canvas to <paramref name="state"/>, re-rendering only what differs from what it showed before.
     /// Returns the rectangles that changed (the whole image the first time), for the UI to copy.
@@ -143,26 +162,65 @@ public sealed class EditorSession : IDisposable
     /// Owned by the session. If the canvas shows a preview (a gesture in progress), the committed state is rendered
     /// separately instead and the canvas is left alone.
     /// </summary>
-    public PixelBuffer Render()
+    public PixelBuffer Render() => CurrentImage().Pixels;
+
+    private RenderedImage CurrentImage()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_rendered == null || _renderedVersion != Version)
         {
-            if (_rendered != null) _retired.Add(_rendered); // may still be referenced by an in-flight delivery
             var doc = Document;
             if (_canvas == null) ShowState(doc);
+            PixelBuffer pixels;
             if (ReferenceEquals(_canvasState, doc) || (_canvasState != null && ReferenceEquals(_canvasState.Annotations, doc.Annotations)))
             {
-                _rendered = _canvas!.Copy(doc.Crop);
-                _rendered.IsOpaque = true;
+                pixels = _canvas!.Copy(doc.Crop);
+                pixels.IsOpaque = true;
             }
             else
             {
-                _rendered = ImageComposer.RenderFinal(_renderer, new RenderScene(Capture.Pixels, doc.Annotations, UnitScale), doc.Crop);
+                pixels = ImageComposer.RenderFinal(_renderer, new RenderScene(Capture.Pixels, doc.Annotations, UnitScale), doc.Crop);
             }
+            var previous = _rendered;
+            _rendered = new RenderedImage(pixels);
             _renderedVersion = Version;
+            if (previous != null) Retire(previous);
         }
         return _rendered;
+    }
+
+    /// <summary>
+    /// An older version's image: freed now unless an encode or a delivery still borrows it, then when the last one
+    /// ends. Every Copy or Save after an edit used to keep a whole image (up to ~33 MB at 4K) until the editor closed.
+    /// </summary>
+    private void Retire(RenderedImage image)
+    {
+        lock (_bufferLock)
+        {
+            if (image.Leases > 0)
+            {
+                image.Retired = true;
+                _retired.Add(image);
+                return;
+            }
+        }
+        image.Pixels.Dispose();
+    }
+
+    private RenderedImage Borrow(RenderedImage image)
+    {
+        lock (_bufferLock) image.Leases++;
+        return image;
+    }
+
+    private void GiveBack(RenderedImage image)
+    {
+        lock (_bufferLock)
+        {
+            if (--image.Leases > 0 || !image.Retired) return;
+            _retired.Remove(image);
+        }
+        image.Pixels.Dispose();
     }
 
     /// <summary>Encodes the current version once (on the thread pool); concurrent callers share the task.</summary>
@@ -171,10 +229,21 @@ public sealed class EditorSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_encoding == null || _encodedVersion != Version || _encoding.IsFaulted)
         {
-            var pixels = Render();
+            var image = Borrow(CurrentImage()); // until the encoder has read it
             EncodeCount++;
             _encodedVersion = Version;
-            _encoding = Task.Run(() => _encoder.Encode(pixels));
+            var pixels = image.Pixels;
+            _encoding = Task.Run(() =>
+            {
+                try
+                {
+                    return _encoder.Encode(pixels);
+                }
+                finally
+                {
+                    GiveBack(image);
+                }
+            });
         }
         return _encoding;
     }
@@ -182,11 +251,21 @@ public sealed class EditorSession : IDisposable
     /// <summary>Encodes (once per version) and delivers to the selected destinations, clipboard before folder.</summary>
     public async Task<OutputReport> DeliverAsync(OutputSelection selection, CancellationToken cancellationToken)
     {
-        // Resume on the caller's context: immediate destinations (clipboard) need the UI thread.
-        var encoded = await EncodeAsync();
-        var report = await _outputs.DeliverAsync(encoded, Context, selection, cancellationToken);
-        Delivered?.Invoke(selection, report);
-        return report;
+        // The image is borrowed for the whole delivery (the clipboard reads its pixels for CF_DIBV5), so an edit made
+        // meanwhile cannot free it underneath; it is freed when this delivery ends, not when the editor closes.
+        var image = Borrow(CurrentImage());
+        try
+        {
+            // Resume on the caller's context: immediate destinations (clipboard) need the UI thread.
+            var encoded = await EncodeAsync();
+            var report = await _outputs.DeliverAsync(encoded, Context, selection, cancellationToken);
+            Delivered?.Invoke(selection, report);
+            return report;
+        }
+        finally
+        {
+            GiveBack(image);
+        }
     }
 
     public void Dispose()
@@ -194,10 +273,29 @@ public sealed class EditorSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _canvas?.Dispose();
-        _rendered?.Dispose();
-        foreach (var b in _retired) b.Dispose();
-        _retired.Clear();
+        List<RenderedImage> images;
+        lock (_bufferLock)
+        {
+            images = [.. _retired];
+            if (_rendered != null) images.Add(_rendered);
+            _retired.Clear();
+            _rendered = null;
+            foreach (var i in images) i.Retired = false; // disposed here; a late give-back must not dispose again
+        }
+        foreach (var i in images) i.Pixels.Dispose();
         Capture.Dispose();
+    }
+
+    /// <summary>One version's final image and who still borrows it (guarded by the buffer lock).</summary>
+    private sealed class RenderedImage(PixelBuffer pixels)
+    {
+        public PixelBuffer Pixels { get; } = pixels;
+
+        public long Bytes => (long)Pixels.Stride * Pixels.Height;
+
+        public int Leases { get; set; }
+
+        public bool Retired { get; set; }
     }
 }
 

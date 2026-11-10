@@ -3,10 +3,9 @@ using Shotgun.Core.Geometry;
 namespace Shotgun.Core.Imaging;
 
 /// <summary>
-/// Pixelate (V1.md 1.4): the area is cut into blocks aligned to its top-left corner; every block becomes the mean of
-/// the ORIGINAL source pixels it covers (partial blocks at the right / bottom edge average what they cover). Reading
-/// only the source makes the redaction independent of anything drawn under it, and the exported image keeps nothing
-/// but the means: irreversible.
+/// Pixelate (V1.md 1.4): the area is cut into a grid of blocks; every block becomes the mean of the ORIGINAL source
+/// pixels it covers. Reading only the source makes the redaction independent of anything drawn under it, and the
+/// exported image keeps nothing but the means: irreversible.
 /// </summary>
 public static class PixelateMath
 {
@@ -15,17 +14,40 @@ public static class PixelateMath
         PxRect.FromEdges((int)Math.Round(rect.X), (int)Math.Round(rect.Y), (int)Math.Round(rect.Right), (int)Math.Round(rect.Bottom))
             .Intersect(new PxRect(PxPoint.Origin, imageSize));
 
-    /// <summary>Blocks of <paramref name="area"/> (row-major), each at most <paramref name="block"/> x <paramref name="block"/>.</summary>
+    /// <summary>
+    /// Blocks of <paramref name="area"/> (row-major) that tile it exactly. Each axis gets as many blocks of at least
+    /// <paramref name="block"/> pixels as fit, and the remainder is spread over them one pixel each (from the
+    /// top-left), so no block is ever narrower than <paramref name="block"/>: a thin leftover column of 1-15 pixels
+    /// would be a mean of so few source pixels that it barely redacts anything (a 161 px wide area at 16 px blocks
+    /// left a 1 px column, i.e. the original pixels). Only an axis shorter than <paramref name="block"/> has a
+    /// shorter block: the whole axis, one block.
+    /// </summary>
     public static IEnumerable<PxRect> Blocks(PxRect area, int block)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(block, 1);
-        for (int y = area.Y; y < area.Bottom; y += block)
+        if (area.IsEmpty) yield break;
+        var cols = Split(area.X, area.Width, block);
+        var rows = Split(area.Y, area.Height, block);
+        foreach (var (y, h) in rows)
         {
-            for (int x = area.X; x < area.Right; x += block)
-            {
-                yield return PxRect.FromEdges(x, y, Math.Min(x + block, area.Right), Math.Min(y + block, area.Bottom));
-            }
+            foreach (var (x, w) in cols) yield return new PxRect(x, y, w, h);
         }
+    }
+
+    /// <summary>One axis: floor(length / block) blocks (at least one), the remainder spread one pixel each from the start.</summary>
+    internal static IReadOnlyList<(int Start, int Length)> Split(int start, int length, int block)
+    {
+        int n = Math.Max(1, length / block);
+        int size = length / n, extra = length % n;
+        var parts = new (int, int)[n];
+        int at = start;
+        for (int i = 0; i < n; i++)
+        {
+            int len = size + (i < extra ? 1 : 0);
+            parts[i] = (at, len);
+            at += len;
+        }
+        return parts;
     }
 
     /// <summary>

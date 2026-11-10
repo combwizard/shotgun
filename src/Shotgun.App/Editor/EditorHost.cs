@@ -24,12 +24,15 @@ internal sealed class EditorHost : IEditorHost
     private readonly Func<(string, StrokeSize)> _loadStyle;
     private readonly Action<string, StrokeSize> _saveStyle;
     private readonly bool _automated;
+    private readonly Func<(bool Copy, bool Save)> _outputs;
     private EditorWindow? _window;
 
     /// <param name="automated">Harness process: the editor is created topmost (see <see cref="EditorWindow"/>).</param>
     public EditorHost(Func<IReadOnlyList<MonitorInfo>> monitors, IImageRenderer renderer, IImageEncoder encoder, EditorToolRegistry tools,
-        ITextMeasurer text, Func<Avalonia.Media.Color> accent, Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool automated)
+        ITextMeasurer text, Func<Avalonia.Media.Color> accent, Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool automated,
+        Func<(bool Copy, bool Save)> outputs)
     {
+        _outputs = outputs;
         _monitors = monitors;
         _automated = automated;
         _renderer = renderer;
@@ -54,13 +57,17 @@ internal sealed class EditorHost : IEditorHost
 
     public event Action<EditorOutcome>? EditorClosed;
 
+    /// <summary>An editor Copy / Save failed with an exception (the host shows an error toast).</summary>
+    public event Action<EditorCommand, Exception>? CommandFailed;
+
     public void Prewarm() => _ = Window;
 
     private EditorWindow Create()
     {
         long t0 = Timing.Now;
-        var w = new EditorWindow(_monitors, _tools, _text, _accent, _loadStyle, _saveStyle, topmost: _automated);
+        var w = new EditorWindow(_monitors, _tools, _text, _accent, _loadStyle, _saveStyle, _outputs, topmost: _automated);
         w.FirstFramePresented += (rendered, visible) => EditorPresented?.Invoke(rendered, visible);
+        w.CommandFailed += (command, ex) => CommandFailed?.Invoke(command, ex);
         Log.Info($"editor window pre-created (hidden) in {Timing.Ms(t0, Timing.Now):F1} ms");
         return w;
     }

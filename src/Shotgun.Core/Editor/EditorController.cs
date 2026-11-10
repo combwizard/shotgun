@@ -103,6 +103,11 @@ public sealed class EditorController : IToolContext
 
     public double HandleRadius => 8 * ImagePxPerDip;
 
+    /// <summary>A press must move this far (3 DIPs) before a move or resize starts: a click alone changes nothing.</summary>
+    public double DragThreshold => 3 * ImagePxPerDip;
+
+    public HitContext HitContext => new(HitTolerance, UnitScale, Text, _selection);
+
     public AnnotationStyle Style => new(EditorPalette.Resolve(ColorKey, _accent()), Stroke);
 
     public ITextMeasurer Text { get; }
@@ -150,18 +155,21 @@ public sealed class EditorController : IToolContext
 
     public IToolGesture? TryBeginHandleGesture(ToolPointer sample, bool drawing = false)
     {
-        var (a, handle) = HandleUnder(sample.Point, drawing);
-        return a == null ? null : new ResizeGesture(this, a, handle);
+        var (a, handle, at) = HandleUnder(sample.Point, drawing);
+        // The handle follows the pointer with the offset of the press: grabbing a handle a few pixels off its centre
+        // must not make the shape jump by that much.
+        return a == null ? null : new ResizeGesture(this, a, handle, sample.Point, at - sample.Point);
     }
 
-    private (Annotation? Annotation, HandleKind Handle) HandleUnder(PointD p, bool drawing)
+    private (Annotation? Annotation, HandleKind Handle, PointD At) HandleUnder(PointD p, bool drawing)
     {
-        if (_selection is not { } id || Displayed.Find(id) is not { } a) return (null, HandleKind.None);
-        if (drawing && a is PenAnnotation) return (null, HandleKind.None); // the next stroke often starts at a box corner
-        var handles = AnnotationGeometry.Handles(a, UnitScale, Text);
+        if (_selection is not { } id || Displayed.Find(id) is not { } a) return (null, HandleKind.None, default);
+        if (drawing && !a.HandlesWhileDrawing) return (null, HandleKind.None, default);
+        var handles = a.HandlePoints(UnitScale, Text);
         if (drawing) handles = handles.Where(h => h.Kind != HandleKind.Tail).ToList();
         var handle = AnnotationGeometry.HandleAt(handles, p, HandleRadius);
-        return handle == HandleKind.None ? (null, HandleKind.None) : (a, handle);
+        if (handle == HandleKind.None) return (null, HandleKind.None, default);
+        return (a, handle, handles.First(h => h.Kind == handle).Position);
     }
 
     public IToolGesture BeginMoveGesture(Annotation annotation, ToolPointer sample)
@@ -173,7 +181,7 @@ public sealed class EditorController : IToolContext
 
     public ToolCursor? HandleCursorAt(PointD p, bool drawing = false)
     {
-        var (a, handle) = HandleUnder(p, drawing);
+        var (a, handle, _) = HandleUnder(p, drawing);
         if (a == null) return null;
         return handle switch
         {
@@ -363,10 +371,11 @@ public sealed class EditorController : IToolContext
         return true;
     }
 
+    /// <summary>Ctrl+Y / Ctrl+Shift+Z. Nothing while typing: committing the typing would clear the redo stack it is about to use.</summary>
     public bool Redo()
     {
+        if (TextEdit != null) return false;
         CancelDrag();
-        CommitTextEdit();
         if (!Session.History.Redo()) return false;
         AfterHistoryMove();
         return true;
@@ -411,6 +420,11 @@ public sealed class EditorController : IToolContext
 
     // ------------------------------------------------------------------ internals
 
+    /// <summary>
+    /// Applies a palette or stroke pick: to the text being typed, to the gesture in progress (it previews the new style
+    /// and commits it with the gesture: one undo step), or else to the selection as its own undo step. Only the style
+    /// fields the kind uses change (<see cref="Annotation.StyleUse"/>), so a pick with no visible effect records nothing.
+    /// </summary>
     private void Restyle(Func<AnnotationStyle, AnnotationStyle> change, string label)
     {
         if (TextEdit is { } te)
@@ -419,11 +433,28 @@ public sealed class EditorController : IToolContext
             UpdateTextPreview();
             return;
         }
-        if (_selection is { } id && Document.Find(id) is { } a)
+        if (_drag != null)
         {
-            var s = change(a.Style);
-            if (s != a.Style) Commit(Document.Put(a with { Style = s }), label);
+            _drag.Restyle(a => Restyled(a, change));
+            return;
         }
+        if (_selection is { } id && Document.Find(id) is { } sel)
+        {
+            var b = Restyled(sel, change);
+            if (!ReferenceEquals(b, sel)) Commit(Document.Put(b), label);
+        }
+    }
+
+    /// <summary>The annotation with <paramref name="change"/> applied to the style fields its kind uses; itself if nothing changes.</summary>
+    public static Annotation Restyled(Annotation annotation, Func<AnnotationStyle, AnnotationStyle> change)
+    {
+        ArgumentNullException.ThrowIfNull(annotation);
+        ArgumentNullException.ThrowIfNull(change);
+        var old = annotation.Style;
+        var proposed = change(old);
+        var use = annotation.StyleUse;
+        var next = new AnnotationStyle(use.HasFlag(ToolStyleUse.Color) ? proposed.Color : old.Color, use.HasFlag(ToolStyleUse.Stroke) ? proposed.Size : old.Size);
+        return next == old ? annotation : annotation with { Style = next };
     }
 
     private void CancelDrag()
@@ -432,6 +463,19 @@ public sealed class EditorController : IToolContext
         if (g == null) return;
         _drag = null;
         g.Cancel();
+    }
+
+    /// <summary>
+    /// Drops the gesture in progress without committing it (the view lost the pointer capture: the release will never
+    /// arrive, and a gesture left alive would follow the next hover). False if nothing was in progress.
+    /// </summary>
+    public bool CancelGesture()
+    {
+        if (_drag == null) return false;
+        CancelDrag();
+        ChromeChanged?.Invoke();
+        StateChanged?.Invoke();
+        return true;
     }
 
     private void AfterHistoryMove()
@@ -451,6 +495,9 @@ public sealed class EditorController : IToolContext
     private void CommitTextEdit()
     {
         if (TextEdit is not { } te) return;
+        // An IME composition in progress is what the user sees typed: keep it (a click elsewhere, Done, Copy) rather
+        // than dropping it with the edit.
+        te.CompletePreedit();
         TextEdit = null;
         var text = te.Text;
         if (text.Trim().Length == 0)
@@ -504,7 +551,7 @@ public sealed class EditorController : IToolContext
         public void Update(ToolPointer p)
         {
             var d = p.Point - start;
-            if (!_moved && d.Length < 3 * c.ImagePxPerDip) return;
+            if (!_moved && d.Length < c.DragThreshold) return;
             _moved = true;
             if (p.Shift)
             {
@@ -521,21 +568,35 @@ public sealed class EditorController : IToolContext
         {
             Update(p);
             if (_moved && _last != (0, 0)) c.Commit(c.Document.Put(original.Translate(_last.Dx, _last.Dy)), "Move");
+            else if (!ReferenceEquals(original, c.Document.Find(original.Id))) c.Commit(c.Document.Put(original), "Restyle"); // restyled while held
             else c.Preview(null);
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            original = restyle(original);
+            c.Preview(c.Document.Put(original.Translate(_last.Dx, _last.Dy)));
+        }
     }
 
-    /// <summary>Drags one handle of the selected annotation (Shift: square / 45 degrees).</summary>
-    private sealed class ResizeGesture(EditorController c, Annotation original, HandleKind handle) : IToolGesture
+    /// <summary>
+    /// Drags one handle of the selected annotation (Shift: square / 45 degrees). Like a move, nothing happens until the
+    /// pointer has moved <see cref="DragThreshold"/>, so a click on a handle never resizes; the handle then follows the
+    /// pointer at the offset where it was grabbed.
+    /// </summary>
+    private sealed class ResizeGesture(EditorController c, Annotation original, HandleKind handle, PointD start, PointD grabOffset) : IToolGesture
     {
+        private bool _moved;
         private Annotation? _current;
 
         public void Update(ToolPointer p)
         {
-            var a = AnnotationGeometry.Resize(original, handle, p.Point, p.Shift, c.UnitScale, c.Text);
-            if (a == _current) return;
+            if (!_moved && (p.Point - start).Length < c.DragThreshold) return;
+            _moved = true;
+            var a = original.Resize(handle, p.Point + grabOffset, p.Shift, c.UnitScale, c.Text);
+            if (a.IsTooSmall || a == _current) return; // keeps the last size that was big enough
             _current = a;
             c.Preview(c.Document.Put(a));
         }
@@ -543,10 +604,18 @@ public sealed class EditorController : IToolContext
         public void Complete(ToolPointer p)
         {
             Update(p);
-            if (_current != null && _current != original) c.Commit(c.Document.Put(_current), "Resize");
+            var final = _current ?? original;
+            if (final != c.Document.Find(original.Id)) c.Commit(c.Document.Put(final), _moved ? "Resize" : "Restyle");
             else c.Preview(null);
         }
 
         public void Cancel() => c.Preview(null);
+
+        public void Restyle(Func<Annotation, Annotation> restyle)
+        {
+            original = restyle(original);
+            if (_current != null) _current = restyle(_current);
+            c.Preview(c.Document.Put(_current ?? original));
+        }
     }
 }

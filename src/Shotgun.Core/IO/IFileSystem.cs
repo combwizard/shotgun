@@ -18,6 +18,9 @@ public interface IFileSystem
     /// <summary>Size of a file in bytes; throws <see cref="FileNotFoundException"/> if it does not exist.</summary>
     long GetLength(string path);
 
+    /// <summary>Last write time of a file (UTC); throws <see cref="FileNotFoundException"/> if it does not exist.</summary>
+    DateTimeOffset GetLastWriteTimeUtc(string path);
+
     /// <summary>Creates or truncates the file, writes the bytes and flushes them to disk before returning.</summary>
     void WriteAllBytes(string path, ReadOnlySpan<byte> data);
 
@@ -44,6 +47,14 @@ public sealed class PhysicalFileSystem : IFileSystem
     public byte[] ReadAllBytes(string path) => File.ReadAllBytes(path);
 
     public long GetLength(string path) => new FileInfo(path).Length;
+
+    public DateTimeOffset GetLastWriteTimeUtc(string path)
+    {
+        // File.GetLastWriteTimeUtc returns 1601-01-01 for a missing file instead of throwing.
+        var fi = new FileInfo(path);
+        if (!fi.Exists) throw new FileNotFoundException("file not found", path);
+        return new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero);
+    }
 
     public void WriteAllBytes(string path, ReadOnlySpan<byte> data)
     {

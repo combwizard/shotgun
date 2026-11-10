@@ -1,7 +1,7 @@
 namespace Shotgun.Core.IO;
 
 /// <summary>Write-to-temp-then-rename helpers: readers never see a half-written file.</summary>
-public static class AtomicFile
+public static partial class AtomicFile
 {
     /// <summary>Replaces (or creates) <paramref name="path"/> atomically.</summary>
     public static void Write(IFileSystem fs, string path, ReadOnlySpan<byte> data)
@@ -43,6 +43,23 @@ public static class AtomicFile
 
     /// <summary>A temporary name next to the final one: <c>.baseName.&lt;guid&gt;.tmp</c> (same folder, so the rename is atomic).</summary>
     public static string UniqueTempPath(string directory, string baseName) => Path.Combine(directory, $".{baseName}.{Guid.NewGuid():N}.tmp");
+
+    /// <summary>
+    /// True for exactly the names this class gives temp files (<see cref="UniqueTempPath"/> and <see cref="Write"/>):
+    /// a dot, a non-empty name, a dot, 32 lower-case hex digits (<c>Guid.ToString("N")</c>), <c>.tmp</c>. Clean-up of
+    /// leftovers in a shared folder deletes nothing else.
+    /// </summary>
+    public static bool IsUniqueTempName(string fileName) => fileName != null && TempName().IsMatch(fileName);
+
+    /// <summary>The file a temp name was made for (<c>.shot~1a2b.png.&lt;guid&gt;.tmp</c> -> <c>shot~1a2b.png</c>), or null.</summary>
+    public static string? TempFileFor(string fileName)
+    {
+        var m = fileName == null ? null : TempName().Match(fileName);
+        return m is { Success: true } ? m.Groups["name"].Value : null;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\.(?<name>[^\\/]+)\.[0-9a-f]{32}\.tmp$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex TempName();
 
     /// <summary>
     /// Renames the complete file <paramref name="tempPath"/> (already in <paramref name="directory"/>) to

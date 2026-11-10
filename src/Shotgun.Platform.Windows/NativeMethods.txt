@@ -110,3 +110,12 @@ DISPLAYCONFIG_SDR_WHITE_LEVEL
 DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO
 // Display change watcher (a hidden top-level window: message-only windows get no broadcasts)
 WM_DISPLAYCHANGE
+// Window snap: fully transparent layered windows; Explorer reveal without a command line (a comma in a path breaks /select,)
+GetLayeredWindowAttributes
+ILCreateFromPath
+SHOpenFolderAndSelectItems
+ILFree
+CoInitializeEx
+CoUninitialize
+SHGetPathFromIDList
+SendMessage

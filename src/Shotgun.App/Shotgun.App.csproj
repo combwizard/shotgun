@@ -32,6 +32,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Shotgun.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Shotgun.Core\Shotgun.Core.csproj" />
     <ProjectReference Include="..\Shotgun.Rendering\Shotgun.Rendering.csproj" />
     <ProjectReference Include="..\Shotgun.Tools\Shotgun.Tools.csproj" />

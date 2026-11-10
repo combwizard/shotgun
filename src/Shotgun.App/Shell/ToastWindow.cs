@@ -490,8 +490,18 @@ internal sealed class ToastHost
         }
     }
 
+    /// <summary>A toast with this title was shown, is showing, or waits its turn (harness).</summary>
+    public bool ShownOrQueued(string title) => _history.Contains(title) || _queue.Any(q => q.Title == title);
+
+    /// <summary>The toast shown or queued owns this thumbnail (it is disposed here when that toast ends).</summary>
+    public bool Holds(Bitmap thumbnail) => ReferenceEquals(_shownThumbnail, thumbnail) || _queue.Any(q => ReferenceEquals(q.Thumbnail, thumbnail));
+
     public void CloseForReal()
     {
+        // Thumbnails of the toast on screen and of queued toasts that will never show.
+        _shownThumbnail?.Dispose();
+        _shownThumbnail = null;
+        while (_queue.Count > 0) _queue.Dequeue().Thumbnail?.Dispose();
         if (_window == null) return;
         _window.AllowClose = true;
         _window.Close();

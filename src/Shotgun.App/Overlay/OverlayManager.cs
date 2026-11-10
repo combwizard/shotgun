@@ -36,6 +36,9 @@ internal sealed class OverlayManager
 
     public bool IsActive => Active != null;
 
+    /// <summary>The windows are shown cloaked for a capture that has not reached its overlay yet (harness: never left so).</summary>
+    public bool IsShownCloaked => _shownCloaked;
+
     public IReadOnlyList<OverlayWindow> Windows => _windows;
 
     /// <summary>Animation-frame timestamps (render clock) collected while <see cref="CollectFrameStats"/> is set.</summary>

@@ -28,7 +28,7 @@ internal static class Program
         {
             options = AppOptions.Parse(args);
         }
-        catch (FormatException ex)
+        catch (FormatException ex) // includes numbers out of range (AppOptions turns OverflowException into one)
         {
             // WinExe: no console. Nothing is written anywhere before we know which profile to use.
             System.Diagnostics.Debug.WriteLine("Shotgun: " + ex.Message);

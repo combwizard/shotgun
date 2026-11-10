@@ -251,8 +251,12 @@ internal static class SelfTest
         d.Key(Key.Z, KeyModifiers.Control);
         Require(d.Key(Key.Z, KeyModifiers.Control | KeyModifiers.Shift) && ReferenceEquals(d.Doc, afterDelete), "Ctrl+Shift+Z did not redo");
 
-        // Move the circle, resize the rectangle by its south-east handle, restyle it.
+        // Move the circle (selected on its outline: its inside is not a hit until it is selected), resize the
+        // rectangle by its south-east handle, restyle it.
         d.Click(circle.Rect.Center.X, circle.Rect.Center.Y);
+        Require(d.C.Selection != circle.Id, "a click inside an unselected circle selected it (outline shapes are hit on their outline)");
+        d.Click(circle.Rect.X + 1, circle.Rect.Center.Y);
+        Require(d.C.Selection == circle.Id, "click on the circle's outline did not select it");
         d.Drag(circle.Rect.Center.X, circle.Rect.Center.Y, circle.Rect.Center.X + 20, circle.Rect.Center.Y + 10);
         var moved = (EllipseAnnotation)d.Doc.Find(circle.Id)!;
         Require(moved.Rect == circle.Rect.Offset(20, 10), $"move: {moved.Rect}, expected {circle.Rect.Offset(20, 10)}");
@@ -266,6 +270,16 @@ internal static class SelfTest
         editor.PickStroke(Core.Settings.StrokeSize.Large);
         var restyled = d.Doc.Find(rectA.Id)!;
         Require(restyled.Style.Color == new Argb(0xFF16C60C) && restyled.Style.Size == Core.Settings.StrokeSize.Large, $"restyle: {restyled.Style}");
+
+        // A gesture whose pointer capture is lost (another window took the mouse) is dropped, not left following the hover.
+        var beforeLost = d.Doc;
+        d.Tool('R');
+        d.View.HandlePointer(PointerAction.Down, d.View.ViewFromImage(new PointD(rect.Width * 0.6, rect.Height * 0.6)), ToolModifiers.None);
+        d.View.HandlePointer(PointerAction.Move, d.View.ViewFromImage(new PointD(rect.Width * 0.8, rect.Height * 0.8)), ToolModifiers.None);
+        Require(d.C.IsDragging, "the rectangle drag did not start");
+        Require(d.View.HandleCaptureLost(), "lost capture did not cancel the gesture");
+        Require(!d.C.IsDragging && ReferenceEquals(d.Doc, beforeLost) && ReferenceEquals(d.C.Displayed, d.Doc), "lost capture left a gesture or a preview");
+        d.Tool('V');
 
         // Double-click the text with Select to edit it.
         var text = d.Doc.Annotations.OfType<TextAnnotation>().Single();
