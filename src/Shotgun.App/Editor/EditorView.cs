@@ -34,7 +34,7 @@ internal enum PointerAction
 /// Zoom: fit (Ctrl+0), 100 % (Ctrl+1), Ctrl+wheel around the cursor; wheel / Shift+wheel / middle-drag pan.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "The bitmap belongs to the current session and is disposed by Detach, which every session end calls; the control itself lives as long as the app.")]
-internal sealed class EditorView : Control
+internal sealed class EditorView : Control, IEditorImeHost
 {
     private static readonly double[] ZoomSteps = [0.1, 0.125, 0.167, 0.25, 0.333, 0.5, 0.667, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12, 16];
     private static readonly IBrush CropShade = new ImmutableSolidColorBrush(Color.FromArgb(150, 0, 0, 0));
@@ -184,17 +184,7 @@ internal sealed class EditorView : Control
         InvalidateVisual();
     }
 
-    private void OnCursorChanged(ToolCursor c) => Cursor = new Cursor(c switch
-    {
-        ToolCursor.Crosshair => StandardCursorType.Cross,
-        ToolCursor.IBeam => StandardCursorType.Ibeam,
-        ToolCursor.Move => StandardCursorType.SizeAll,
-        ToolCursor.SizeNorthSouth => StandardCursorType.SizeNorthSouth,
-        ToolCursor.SizeWestEast => StandardCursorType.SizeWestEast,
-        ToolCursor.SizeNorthWestSouthEast => StandardCursorType.TopLeftCorner,
-        ToolCursor.SizeNorthEastSouthWest => StandardCursorType.TopRightCorner,
-        _ => StandardCursorType.Arrow,
-    });
+    private void OnCursorChanged(ToolCursor c) => Cursor = EditorChrome.CursorFor(c);
 
     private void OnTextEditChanged(bool editing)
     {
@@ -241,26 +231,16 @@ internal sealed class EditorView : Control
 
     // ------------------------------------------------------------------ zoom / coordinates
 
+    /// <summary>Image pixels to DIPs of this control at the current zoom, pan and DPI (shared with the chrome painter).</summary>
+    private ImageToDip Map => new(_offset.X, _offset.Y, _zoom, Scaling);
+
     /// <summary>Image point under a DIP position of this control.</summary>
-    public PointD ImageFromView(Point dip)
-    {
-        double s = Scaling;
-        return new PointD((dip.X * s - _offset.X) / _zoom, (dip.Y * s - _offset.Y) / _zoom);
-    }
+    public PointD ImageFromView(Point dip) => Map.Unmap(dip);
 
     /// <summary>DIP position of an image point.</summary>
-    public Point ViewFromImage(PointD p)
-    {
-        double s = Scaling;
-        return new Point((_offset.X + p.X * _zoom) / s, (_offset.Y + p.Y * _zoom) / s);
-    }
+    public Point ViewFromImage(PointD p) => Map.Map(p);
 
-    private Rect ViewFromImage(RectD r)
-    {
-        var a = ViewFromImage(r.TopLeft);
-        var b = ViewFromImage(r.BottomRight);
-        return new Rect(a, b);
-    }
+    private Rect ViewFromImage(RectD r) => Map.Map(r);
 
     private double FitZoom()
     {
@@ -548,128 +528,22 @@ internal sealed class EditorView : Control
         double px = 1 / Scaling;
         context.DrawRectangle(null, CropBorderShadow, r.Inflate(px * 1.5).Deflate(0));
         context.DrawRectangle(null, CropBorder, Snap(r.Deflate(px * 0.5)), 0, 0);
-        foreach (var (_, pos) in AnnotationGeometry.RectHandles(RectD.FromPx(crop))) DrawHandle(context, ViewFromImage(pos), square: true);
-        DrawSizeLabel(context, r, $"{crop.Width} × {crop.Height}");
+        foreach (var (_, pos) in AnnotationGeometry.RectHandles(RectD.FromPx(crop))) EditorChrome.DrawHandle(context, ViewFromImage(pos), square: true, Accent());
+        EditorChrome.DrawSizeLabel(context, r, $"{crop.Width} × {crop.Height}", Bounds.Height);
     }
 
-    private void DrawSelection(DrawingContext context)
-    {
-        var c = _controller!;
-        if (c.Selection is not { } id || c.Displayed.Find(id) is not { } a) return;
-        var accent = new ImmutableSolidColorBrush(Accent());
-        var handles = a.HandlePoints(c.UnitScale, c.Text);
-        if (a.Frame != SelectionFrame.HandlesOnly)
-        {
-            var box = ViewFromImage(a.Bounds(c.UnitScale, c.Text));
-            if (a.Frame == SelectionFrame.PaddedBox) box = box.Inflate(4);
-            var pen = new ImmutablePen(accent, 1, handles.Count == 0 ? new ImmutableDashStyle([3, 2], 0) : null);
-            context.DrawRectangle(null, pen, Snap(box).Deflate(0.5 / Scaling));
-        }
-        foreach (var (_, pos) in handles) DrawHandle(context, ViewFromImage(pos), square: false);
-    }
+    private void DrawSelection(DrawingContext context) => EditorChrome.DrawSelection(context, _controller!, Map, Accent());
 
-    private void DrawHandle(DrawingContext context, Point center, bool square)
-    {
-        var accent = new ImmutableSolidColorBrush(Accent());
-        var pen = new ImmutablePen(accent, 1.5);
-        if (square)
-        {
-            context.DrawRectangle(Brushes.White, new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(160, 0, 0, 0)), 1), new Rect(center.X - 4.5, center.Y - 4.5, 9, 9), 1.5, 1.5);
-            return;
-        }
-        context.DrawEllipse(Brushes.White, pen, center, 4.5, 4.5);
-    }
-
-    private void DrawSizeLabel(DrawingContext context, Rect cropRect, string text)
-    {
-        var ft = new FormattedText(text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface("Segoe UI Variable Text, Segoe UI"), 12, Brushes.White);
-        double w = ft.Width + 16, h = ft.Height + 6;
-        double x = cropRect.X + (cropRect.Width - w) / 2;
-        double y = cropRect.Bottom + 8;
-        if (y + h > Bounds.Height - 4) y = cropRect.Bottom - h - 8;
-        var pill = new Rect(x, y, w, h);
-        context.DrawRectangle(new ImmutableSolidColorBrush(Color.FromArgb(200, 32, 32, 32)), null, pill, h / 2, h / 2);
-        context.DrawText(ft, new Point(x + 8, y + 3));
-    }
-
-    private void DrawTextEdit(DrawingContext context)
-    {
-        var c = _controller!;
-        if (c.TextEdit is not { } te) return;
-        var layout = c.Text.Measure(te.DisplayText, te.Style.Size, c.UnitScale);
-        // The box the text grows in (at least one em wide, so an empty edit is visible).
-        double em = StyleMetrics.FontSize(te.Style.Size, c.UnitScale);
-        var box = ViewFromImage(new RectD(te.Origin.X, te.Origin.Y, Math.Max(layout.Width, em * 0.6), layout.Height)).Inflate(4);
-        var accent = new ImmutableSolidColorBrush(Accent());
-        context.DrawRectangle(null, new ImmutablePen(accent, 1, new ImmutableDashStyle([3, 2], 0)), Snap(box).Deflate(0.5 / Scaling));
-
-        // IME composition: underline the preedit range.
-        if (te.Preedit.Length > 0)
-        {
-            var (x0, top, h) = layout.Caret(te.Caret);
-            var (x1, _, _) = layout.Caret(te.Caret + te.Preedit.Length);
-            var a = ViewFromImage(new PointD(te.Origin.X + x0, te.Origin.Y + top + h * 0.92));
-            var b = ViewFromImage(new PointD(te.Origin.X + x1, te.Origin.Y + top + h * 0.92));
-            context.DrawLine(new ImmutablePen(new ImmutableSolidColorBrush(new Color(255, te.Style.Color.R, te.Style.Color.G, te.Style.Color.B)), 1.5), a, b);
-        }
-
-        if (!_caretOn) return;
-        var caret = CaretRectDip;
-        var color = new Color(255, te.Style.Color.R, te.Style.Color.G, te.Style.Color.B);
-        context.FillRectangle(new ImmutableSolidColorBrush(color), caret);
-    }
+    private void DrawTextEdit(DrawingContext context) => EditorChrome.DrawTextEdit(context, _controller!, Map, Accent(), _caretOn);
 
     /// <summary>The caret rectangle in DIPs (also the IME candidate window anchor).</summary>
-    public Rect CaretRectDip
-    {
-        get
-        {
-            var c = _controller;
-            if (c?.TextEdit is not { } te) return default;
-            var layout = c.Text.Measure(te.DisplayText, te.Style.Size, c.UnitScale);
-            var (x, top, h) = layout.Caret(te.DisplayCaret);
-            var p = ViewFromImage(new PointD(te.Origin.X + x, te.Origin.Y + top));
-            double s = Scaling;
-            double w = Math.Max(1, Math.Round(Math.Max(1.5, h * _zoom / s / 18) * s)) / s;
-            return new Rect(Math.Round(p.X * s) / s, p.Y, w, h * _zoom / s);
-        }
-    }
+    public Rect CaretRectDip => EditorChrome.CaretRect(_controller, Map);
+
+    Visual IEditorImeHost.ImeVisual => this;
 
     /// <summary>Snaps a DIP rect to whole device pixels.</summary>
-    private Rect Snap(Rect r)
-    {
-        double s = Scaling;
-        double x0 = Math.Round(r.X * s) / s, y0 = Math.Round(r.Y * s) / s, x1 = Math.Round(r.Right * s) / s, y1 = Math.Round(r.Bottom * s) / s;
-        return new Rect(x0, y0, Math.Max(0, x1 - x0), Math.Max(0, y1 - y0));
-    }
+    private Rect Snap(Rect r) => Map.Snap(r);
 
     /// <summary>The IME client for the text being typed: composition goes to the controller; the caret anchors the candidate window.</summary>
     internal EditorImeClient Ime => _ime;
-}
-
-/// <summary>Avalonia's IME bridge for the editor's text tool (Win32 IMM32 underneath).</summary>
-internal sealed class EditorImeClient(EditorView view) : TextInputMethodClient
-{
-    public override Visual TextViewVisual => view;
-
-    public override bool SupportsPreedit => true;
-
-    public override bool SupportsSurroundingText => false;
-
-    public override string SurroundingText => "";
-
-    public override Rect CursorRectangle => view.CaretRectDip;
-
-    public override TextSelection Selection
-    {
-        get => new(0, 0);
-        set { }
-    }
-
-    public override void SetPreeditText(string? preeditText) => SetPreeditText(preeditText, null);
-
-    public override void SetPreeditText(string? preeditText, int? cursorPos) => view.Controller?.SetPreedit(preeditText, cursorPos);
-
-    public void NotifyCaretMoved() => RaiseCursorRectangleChanged();
 }

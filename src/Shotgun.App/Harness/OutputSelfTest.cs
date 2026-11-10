@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Shotgun.App.Output;
+using Shotgun.Core.Settings;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Geometry;
 using Shotgun.Core.Imaging;
@@ -60,7 +61,7 @@ internal static class OutputSelfTest
             var root = host.Profile.IsolatedRoot ?? throw new HarnessException("no isolated profile");
             var targets = Path.Combine(root, "targets");
             var fake = host.FakeTarget ?? throw new HarnessException("no fake target");
-            host.UpdateSettings(s => s with { Capture = s.Capture with { OpenEditorAfterCapture = false } }, "selftest-output: editor off");
+            host.UpdateSettings(s => s with { Capture = s.Capture with { Annotate = AnnotateMode.Off } }, "selftest-output: editor off");
             var primary = MonitorLayout.Primary(host.CurrentMonitors);
 
             await ClipboardTimingAsync(host, r, primary);

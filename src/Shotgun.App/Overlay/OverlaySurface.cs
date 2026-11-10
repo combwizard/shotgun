@@ -4,8 +4,12 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Input.TextInput;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
+using Shotgun.App.Editor;
+using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
 using Shotgun.Platform.Windows;
 
@@ -17,7 +21,7 @@ namespace Shotgun.App.Overlay;
 /// filled rectangles on integer device-pixel boundaries with aliased edges, so every border is exactly one
 /// device pixel at any DPI. Ported from the spike unchanged in behaviour.
 /// </summary>
-internal sealed class OverlaySurface : Control
+internal sealed class OverlaySurface : Control, IEditorImeHost
 {
     private static readonly IBrush DimBrush = new ImmutableSolidColorBrush(Color.FromArgb(140, 0, 0, 0)); // ~55 %
     private static readonly IBrush CrosshairBrush = new ImmutableSolidColorBrush(Color.FromArgb(110, 255, 255, 255));
@@ -31,15 +35,130 @@ internal sealed class OverlaySurface : Control
 
     private readonly OverlayWindow _owner;
     private IBrush _accent = Brushes.DeepSkyBlue;
+    private Color _accentColor = Colors.DeepSkyBlue;
     private bool _awaitFirstFrame;
     private bool _purgeOnNextRender;
+    private readonly EditorImeClient _ime;
+    private readonly Dictionary<int, (PxRect Virtual, WriteableBitmap Bitmap)> _tiles = [];
+    private TaskCompletionSource? _nextFrame;
 
     public OverlaySurface(OverlayWindow owner)
     {
         _owner = owner;
         Focusable = true;
         ClipToBounds = true;
+        _ime = new EditorImeClient(this);
+        TextInputMethodClientRequested += (_, e) =>
+        {
+            if (Editor?.Controller?.TextEdit != null) e.Client = _ime;
+        };
     }
+
+    /// <summary>The on-screen editor working on this overlay (V1.md 1.4.1), or null while selecting for the editor window.</summary>
+    public OnScreenEditor? Editor { get; private set; }
+
+    /// <summary>Rendered annotation tiles this surface holds (each a copy of one sparse-canvas tile on this monitor).</summary>
+    public int TileCount => _tiles.Count;
+
+    public void AttachEditor(OnScreenEditor editor)
+    {
+        DetachEditor();
+        Editor = editor;
+        InvalidateVisual();
+    }
+
+    public void DetachEditor()
+    {
+        foreach (var t in _tiles.Values) t.Bitmap.Dispose();
+        _tiles.Clear();
+        Editor = null;
+        Cursor = null;
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Copies the sparse canvas' tiles inside <paramref name="imageRects"/> (frozen-frame pixels) that lie on this
+    /// monitor into the bitmaps drawn over the frozen slice: a rendered tile is copied, a dropped one removed (the
+    /// slice shows the source there). The tiles are the renderer's output, so the overlay shows exported pixels.
+    /// </summary>
+    public unsafe void UpdateTiles(IReadOnlyList<PxRect> imageRects)
+    {
+        if (Editor is not { Session: { } session }) return;
+        var tiles = session.Tiles;
+        var origin = Editor.Origin;
+        var mon = _owner.Monitor.Bounds;
+        bool any = false;
+        foreach (var r in imageRects)
+        {
+            foreach (var (col, row) in tiles.TilesIn(r))
+            {
+                var rect = tiles.TileRect(col, row);
+                var v = rect.Offset(origin.X, origin.Y);
+                if (!v.Intersects(mon)) continue;
+                any = true;
+                int key = row * tiles.Columns + col;
+                var buf = tiles.Tile(col, row);
+                if (buf == null)
+                {
+                    if (_tiles.Remove(key, out var gone)) gone.Bitmap.Dispose();
+                    continue;
+                }
+                if (!_tiles.TryGetValue(key, out var t))
+                {
+                    t = (v, new WriteableBitmap(new PixelSize(rect.Width, rect.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque));
+                    _tiles[key] = t;
+                }
+                using var fb = t.Bitmap.Lock();
+                long bytes = (long)rect.Width * 4;
+                for (int y = 0; y < rect.Height; y++)
+                {
+                    Buffer.MemoryCopy((byte*)buf.Address + (long)y * buf.Stride, (byte*)fb.Address + (long)y * fb.RowBytes, bytes, bytes);
+                }
+            }
+        }
+        if (any) InvalidateVisual();
+    }
+
+    /// <summary>Completes when the next frame (with everything invalidated so far) has been rendered by the compositor.</summary>
+    public Task NextFrameRenderedAsync()
+    {
+        _nextFrame ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var t = _nextFrame.Task;
+        InvalidateVisual();
+        return t;
+    }
+
+    /// <summary>Frozen-frame pixels to DIPs of this surface (zoom 1, the frame's origin relative to this monitor).</summary>
+    public ImageToDip Map
+    {
+        get
+        {
+            var origin = Editor?.Origin ?? PxPoint.Origin;
+            var mon = _owner.Monitor.Bounds;
+            return new ImageToDip(origin.X - mon.X, origin.Y - mon.Y, 1, TopLevel.GetTopLevel(this)?.RenderScaling ?? _owner.Monitor.Scale);
+        }
+    }
+
+    Visual IEditorImeHost.ImeVisual => this;
+
+    /// <summary>The IME client this surface gives Avalonia while text is typed (the harness composes through it).</summary>
+    internal EditorImeClient Ime => _ime;
+
+    public Rect CaretRectDip => EditorChrome.CaretRect(Editor?.Controller, Map);
+
+    EditorController? IEditorImeHost.Controller => Editor?.Controller;
+
+    /// <summary>A text edit started or ended: the IME re-queries its client (Avalonia 12 needs the specific args, FRICTION P2-9).</summary>
+    public void NotifyTextEdit()
+    {
+        _ime.NotifyCaretMoved();
+        RaiseEvent(new TextInputMethodClientRequeryRequestedEventArgs { RoutedEvent = InputMethod.TextInputMethodClientRequeryRequestedEvent });
+    }
+
+    private static ToolModifiers Mods(KeyModifiers m) =>
+        (m.HasFlag(KeyModifiers.Shift) ? ToolModifiers.Shift : 0) |
+        (m.HasFlag(KeyModifiers.Control) ? ToolModifiers.Control : 0) |
+        (m.HasFlag(KeyModifiers.Alt) ? ToolModifiers.Alt : 0);
 
     public OverlaySession? Session { get; private set; }
 
@@ -56,6 +175,7 @@ internal sealed class OverlaySurface : Control
         Session = session;
         Slice = slice;
         _accent = new ImmutableSolidColorBrush(accent);
+        _accentColor = accent;
         _awaitFirstFrame = true;
         InvalidateVisual();
     }
@@ -84,8 +204,23 @@ internal sealed class OverlaySurface : Control
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
+        ArgumentNullException.ThrowIfNull(e);
         base.OnPointerMoved(e);
-        if (Session is { Automated: false } s) s.PointerMoved(NativeCursor.GetPosition());
+        if (Session is not { Automated: false } s) return;
+        if (Editor is { } ed) ed.Pointer(PointerAction.Move, NativeCursor.GetPosition(), Mods(e.KeyModifiers));
+        else s.PointerMoved(NativeCursor.GetPosition());
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        if (Session is { Automated: false } && Editor is { } ed) ed.PointerLeft();
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (Session is { Automated: false } && Editor is { } ed) ed.CaptureLost();
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -94,6 +229,21 @@ internal sealed class OverlaySurface : Control
         base.OnPointerPressed(e);
         if (Session is not { Automated: false }) return;
         var props = e.GetCurrentPoint(this).Properties;
+        if (Editor is { } ed)
+        {
+            Focus(); // keyboard, text input and the IME come to the window the user works in
+            if (props.IsRightButtonPressed)
+            {
+                ed.RightClick();
+            }
+            else if (props.IsLeftButtonPressed)
+            {
+                e.Pointer.Capture(this);
+                ed.Pointer(PointerAction.Down, NativeCursor.GetPosition(), Mods(e.KeyModifiers), e.ClickCount);
+            }
+            e.Handled = true;
+            return;
+        }
         if (props.IsRightButtonPressed)
         {
             HandleButtonPressed(MouseButton.Right, NativeCursor.GetPosition());
@@ -112,6 +262,12 @@ internal sealed class OverlaySurface : Control
         if (Session is not { Automated: false }) return;
         if (e.InitialPressMouseButton == MouseButton.Left)
         {
+            if (Editor is { } ed)
+            {
+                ed.Pointer(PointerAction.Up, NativeCursor.GetPosition(), Mods(e.KeyModifiers));
+                e.Pointer.Capture(null);
+                return;
+            }
             e.Pointer.Capture(null);
             HandleButtonReleased(MouseButton.Left, NativeCursor.GetPosition());
         }
@@ -145,8 +301,16 @@ internal sealed class OverlaySurface : Control
             // 1. Frozen frame, 1:1 device pixels.
             context.DrawImage(slice, new Rect(0, 0, slice.PixelSize.Width, slice.PixelSize.Height), LR(mon.Bounds));
 
-            // 2. Dim everything except the highlight.
-            var hl = session.Highlight;
+            // 1b. Annotating on the screen: the renderer's tiles wherever annotations are, 1:1 over the frozen frame, so
+            //     the region shows exactly the exported pixels (V1.md 1.4.1).
+            var editor = Editor;
+            foreach (var (v, bmp) in _tiles.Values)
+            {
+                if (v.Intersects(mon.Bounds)) context.DrawImage(bmp, new Rect(0, 0, bmp.PixelSize.Width, bmp.PixelSize.Height), LR(v));
+            }
+
+            // 2. Dim everything except the highlight (the on-screen editor's region, or the snap / drag highlight).
+            var hl = editor != null ? editor.ShownRegion : session.Highlight;
             var local = hl is { } h ? h.Intersect(mon.Bounds) : PxRect.Empty;
             if (local.IsEmpty)
             {
@@ -170,8 +334,29 @@ internal sealed class OverlaySurface : Control
                 FillPx(context, _accent, L(r.Right, r.Y, 1, r.Height));
             }
 
-            // 4. Crosshair, magnifier and readout (only on the cursor's monitor).
-            if (session.HasCursor && mon.Bounds.Contains(session.Cursor))
+            // 3b. On-screen editor chrome: region handles and size (Region tool), the selected annotation, the text
+            //     being typed. Drawn by the same painter as the editor window's chrome.
+            if (editor?.Controller is { } controller)
+            {
+                var map = Map;
+                if (editor.ShowsRegionHandles && hl is { IsEmpty: false } region)
+                {
+                    foreach (var (_, pos) in AnnotationGeometry.RectHandles(RectD.FromPx(region)))
+                    {
+                        EditorChrome.DrawHandle(context, L(pos.X, pos.Y, 0, 0).TopLeft, square: true, _accentColor);
+                    }
+                    var labelAt = new PxPoint(region.X + region.Width / 2, Math.Min(region.Bottom, mon.Bounds.Bottom - 1));
+                    if (mon.Bounds.Contains(labelAt))
+                    {
+                        EditorChrome.DrawSizeLabel(context, LR(region), string.Create(CultureInfo.InvariantCulture, $"{region.Width} × {region.Height}"), Bounds.Height, 0);
+                    }
+                }
+                EditorChrome.DrawSelection(context, controller, map, _accentColor);
+                EditorChrome.DrawTextEdit(context, controller, map, _accentColor, editor.CaretOn);
+            }
+
+            // 4. Crosshair, magnifier and readout (only on the cursor's monitor; on-screen: with the Region tool).
+            if ((editor == null || editor.ShowsCrosshair) && session.HasCursor && mon.Bounds.Contains(session.Cursor))
             {
                 var c = session.Cursor;
                 FillPx(context, CrosshairBrush, L(mon.Bounds.X, c.Y, mon.Bounds.Width, 1));
@@ -180,18 +365,25 @@ internal sealed class OverlaySurface : Control
             }
         }
 
-        if (_awaitFirstFrame)
+        var next = _nextFrame;
+        _nextFrame = null;
+        if (_awaitFirstFrame || next != null)
         {
+            bool first = _awaitFirstFrame;
             _awaitFirstFrame = false;
             var compositor = ElementComposition.GetElementVisual(this)?.Compositor;
             if (compositor != null)
             {
-                compositor.RequestCompositionBatchCommitAsync().Rendered
-                    .ContinueWith(_ => FirstFramePresented?.Invoke(this, Timing.Now), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                compositor.RequestCompositionBatchCommitAsync().Rendered.ContinueWith(_ =>
+                {
+                    if (first) FirstFramePresented?.Invoke(this, Timing.Now);
+                    next?.TrySetResult();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
             else
             {
-                FirstFramePresented?.Invoke(this, Timing.Now);
+                if (first) FirstFramePresented?.Invoke(this, Timing.Now);
+                next?.TrySetResult();
             }
         }
         Rendered?.Invoke(Timing.Ms(t0, Timing.Now));

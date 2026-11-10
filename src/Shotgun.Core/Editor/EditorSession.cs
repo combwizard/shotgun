@@ -46,7 +46,9 @@ public sealed class EditorSession : IDisposable
     private readonly object _bufferLock = new();
     private readonly List<RenderedImage> _retired = [];
     private PixelBuffer? _canvas;
+    private SparseCanvas? _sparse;
     private DocumentState? _canvasState;
+    private bool _everAnnotated;
     private RenderedImage? _rendered;
     private int _renderedVersion = -1;
     private Task<EncodedImage>? _encoding;
@@ -61,18 +63,44 @@ public sealed class EditorSession : IDisposable
         _encoder = encoder;
         _outputs = outputs;
         Context = context;
+        UnitScale = capture.Monitor.Scale;
         History = new EditHistory(DocumentState.Empty(capture.Pixels.Size));
         History.Changed += () => Version++;
     }
 
     public CaptureResult Capture { get; }
 
-    public CaptureContext Context { get; }
+    /// <summary>What the destinations are told about the capture (file name tokens). A whole-frame session sets it when
+    /// it exports, from the region chosen by then.</summary>
+    public CaptureContext Context { get; set; }
 
     public PxSize ImageSize => Capture.Pixels.Size;
 
-    /// <summary>Annotation sizes are multiplied by the DPI scale of the monitor the capture came from.</summary>
-    public double UnitScale => Capture.Monitor.Scale;
+    /// <summary>
+    /// Annotation sizes are multiplied by the DPI scale of the monitor the capture came from. A whole-frame session
+    /// (several monitors) may change it until the first annotation exists (<see cref="TrySetUnitScale"/>).
+    /// </summary>
+    public double UnitScale { get; private set; }
+
+    /// <summary>
+    /// The canvas covers the whole frozen frame and is sparse (<see cref="CaptureResult.IsWholeFrame"/>): only tiles
+    /// that annotations touch are rendered and held (<see cref="Tiles"/>); <see cref="Canvas"/> is not available.
+    /// </summary>
+    public bool IsSparse => Capture.IsWholeFrame;
+
+    /// <summary>The sparse canvas of a whole-frame session (see <see cref="IsSparse"/>).</summary>
+    public SparseCanvas Tiles => _sparse ?? throw new InvalidOperationException(IsSparse ? "canvas not rendered yet: call ShowState first" : "not a whole-frame session");
+
+    /// <summary>
+    /// Sets the unit scale while no annotation has ever been shown (a whole-frame session picks the DPI of the monitor
+    /// where annotating starts). False once anything was drawn: sizes must not change under existing annotations.
+    /// </summary>
+    public bool TrySetUnitScale(double scale)
+    {
+        if (_everAnnotated || scale <= 0 || double.IsNaN(scale)) return false;
+        UnitScale = scale;
+        return true;
+    }
 
     public IImageRenderer Renderer => _renderer;
 
@@ -91,13 +119,19 @@ public sealed class EditorSession : IDisposable
     public int EncodeCount { get; private set; }
 
     /// <summary>The canvas (capture-sized, fully annotated) for <see cref="CanvasState"/>; what the editor shows. Owned by the session.</summary>
-    public PixelBuffer Canvas => _canvas ?? throw new InvalidOperationException("canvas not rendered yet: call ShowState first");
+    public PixelBuffer Canvas => _canvas ?? throw new InvalidOperationException(IsSparse ? "a whole-frame session has a sparse canvas (Tiles)" : "canvas not rendered yet: call ShowState first");
 
     /// <summary>The state the canvas currently shows (the committed document, or a preview).</summary>
     public DocumentState? CanvasState => _canvasState;
 
     /// <summary>Last <see cref="ShowState"/>: time spent rendering and pixels re-rendered.</summary>
     public (double Ms, long Pixels, int Rects) LastUpdate { get; private set; }
+
+    /// <summary>
+    /// What the pipeline delivers after Done (every enabled destination). An editor that closes on Copy or Save (the
+    /// on-screen editor cannot stay over the desktop, V1.md 1.4.1) sets it to that destination and ends with Done.
+    /// </summary>
+    public OutputSelection FinalOutputs { get; set; } = OutputSelection.AllEnabled;
 
     /// <summary>Raised after every delivery made through this session.</summary>
     public event Action<OutputSelection, OutputReport>? Delivered;
@@ -130,6 +164,8 @@ public sealed class EditorSession : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         long t0 = Stopwatch.GetTimestamp();
         var full = new PxRect(PxPoint.Origin, ImageSize);
+        if (state.Annotations.Count > 0) _everAnnotated = true;
+        if (IsSparse) return ShowStateSparse(state, full, t0);
         IReadOnlyList<PxRect> dirty;
         if (_canvas == null || _canvasState == null)
         {
@@ -158,6 +194,30 @@ public sealed class EditorSession : IDisposable
     }
 
     /// <summary>
+    /// <see cref="ShowState"/> for a sparse canvas: the same dirty tiles, each rendered into its own tile buffer if an
+    /// annotation touches it, else dropped (the source shows there). The first call costs nothing without annotations.
+    /// </summary>
+    private IReadOnlyList<PxRect> ShowStateSparse(DocumentState state, PxRect full, long t0)
+    {
+        IReadOnlyList<PxRect> dirty;
+        if (_sparse == null || _canvasState == null)
+        {
+            _sparse ??= new SparseCanvas(ImageSize, _renderer.TileSize);
+            dirty = [full];
+        }
+        else
+        {
+            var changed = SceneDiff.Dirty(_renderer, _canvasState.Annotations, state.Annotations, UnitScale, full);
+            dirty = SceneDiff.ToTileRuns(changed, _renderer.TileSize, ImageSize);
+        }
+        var scene = new RenderScene(Capture.Pixels, state.Annotations, UnitScale);
+        foreach (var r in dirty) _sparse.Update(_renderer, scene, r);
+        _canvasState = state;
+        LastUpdate = (Stopwatch.GetElapsedTime(t0).TotalMilliseconds, (long)_sparse.Count * _renderer.TileSize * _renderer.TileSize, dirty.Count);
+        return dirty;
+    }
+
+    /// <summary>
     /// The final image for the current version: a byte copy of the canvas' crop, so exactly what the editor shows.
     /// Owned by the session. If the canvas shows a preview (a gesture in progress), the committed state is rendered
     /// separately instead and the canvas is left alone.
@@ -170,9 +230,24 @@ public sealed class EditorSession : IDisposable
         if (_rendered == null || _renderedVersion != Version)
         {
             var doc = Document;
-            if (_canvas == null) ShowState(doc);
+            if (_canvas == null && _sparse == null) ShowState(doc);
             PixelBuffer pixels;
-            if (ReferenceEquals(_canvasState, doc) || (_canvasState != null && ReferenceEquals(_canvasState.Annotations, doc.Annotations)))
+            bool showsDocument = ReferenceEquals(_canvasState, doc) || (_canvasState != null && ReferenceEquals(_canvasState.Annotations, doc.Annotations));
+            if (_sparse != null)
+            {
+                if (showsDocument)
+                {
+                    pixels = _sparse.Compose(Capture.Pixels, doc.Crop);
+                }
+                else
+                {
+                    // A gesture is in progress: the committed state's tiles inside the crop, rendered on their own.
+                    using var committed = new SparseCanvas(ImageSize, _renderer.TileSize);
+                    committed.Update(_renderer, new RenderScene(Capture.Pixels, doc.Annotations, UnitScale), doc.Crop);
+                    pixels = committed.Compose(Capture.Pixels, doc.Crop);
+                }
+            }
+            else if (showsDocument)
             {
                 pixels = _canvas!.Copy(doc.Crop);
                 pixels.IsOpaque = true;
@@ -273,6 +348,7 @@ public sealed class EditorSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _canvas?.Dispose();
+        _sparse?.Dispose();
         List<RenderedImage> images;
         lock (_bufferLock)
         {

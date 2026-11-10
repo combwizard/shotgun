@@ -110,9 +110,24 @@ internal sealed class RegionCaptureSource : ICaptureSource
             return null;
         }
 
+        bool handedOver = false;
         try
         {
             var session = new OverlaySession(frame, windows, request);
+            if (request.RegionInEditor)
+            {
+                // Annotating on the screen (V1.md 1.4.1): the overlay goes up exactly as below, then stays up for the
+                // on-screen editor, which picks the region itself. The whole frame is handed over (no copy); the editor
+                // session owns it now, and the editor ends the overlays before the session is disposed.
+                _overlays.Begin(session, _accent(), slices);
+                Log.Info($"capture ({request.Trigger}): capture started at {Timing.Ms(request.TriggerTimestamp, t1):F2} ms, overlays shown cloaked + {windows.Count} snap windows {Timing.Ms(t1, t2):F2} ms, " +
+                         $"frame {frame.Bounds} ready at {Timing.Ms(request.TriggerTimestamp, t3):F2} ms, overlays shown at {Timing.Ms(request.TriggerTimestamp, Timing.Now):F2} ms; region chosen on the screen");
+                SessionStarted?.Invoke(session);
+                var at = request.Automated ? MonitorLayout.Primary(monitors).Bounds.Center : NativeCursor.GetPosition();
+                var cursorMonitor = MonitorLayout.FromPoint(monitors, at) ?? MonitorLayout.Primary(monitors);
+                handedOver = true;
+                return new CaptureResult(frame.Pixels, frame.Bounds, cursorMonitor, monitors, capturedAt, Id, request) { IsWholeFrame = true, ConfirmedTimestamp = Timing.Now };
+            }
             // Synchronous continuation: confirm -> crop -> editor runs inline on the UI thread like the spike did; an
             // asynchronous continuation would add a dispatcher round trip to confirm -> editor latency.
             var choice = new TaskCompletionSource<PxRect?>();
@@ -153,7 +168,7 @@ internal sealed class RegionCaptureSource : ICaptureSource
         {
             // Not compacted here on confirm: a blocking GC would land on the confirm -> editor latency. The host
             // trims after the editor closes, as the spike did.
-            frame.Dispose();
+            if (!handedOver) frame.Dispose();
         }
     }
 }

@@ -28,6 +28,10 @@ public sealed partial class EditorToolbar : Window
     private Core.Geometry.PxPoint _gripStartCursor;
     private PixelPoint _gripStartWindow;
     private bool _gripping;
+    private readonly StackPanel _promptRow;
+    private readonly TextBlock _promptHint;
+    private IEditorTool? _regionTool;
+    private object? _regionToolTip;
 
     public EditorToolbar() : this(new EditorToolRegistry()) { }
 
@@ -59,6 +63,17 @@ public sealed partial class EditorToolbar : Window
         AutomationProperties.SetName(DoneButton, "Done");
         AutomationProperties.SetName(CloseButton, "Close");
 
+        // The inline "Discard your edits?" question of the on-screen editor (V1.md 1.4.1); the editor window shows its own.
+        _promptHint = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        _promptHint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextSecondary"));
+        var promptTitle = new TextBlock { Text = "Discard your edits?", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var keep = new Button { Content = "Keep editing", Padding = new Thickness(12, 4), VerticalAlignment = VerticalAlignment.Center };
+        var discard = new Button { Content = "Discard", Classes = { "accent" }, Padding = new Thickness(12, 4), MinWidth = 72, VerticalAlignment = VerticalAlignment.Center };
+        keep.Click += (_, _) => PromptKeep?.Invoke();
+        discard.Click += (_, _) => PromptDiscard?.Invoke();
+        _promptRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(18, 4, 4, 2), IsVisible = false, Children = { promptTitle, _promptHint, keep, discard } };
+        Rows.Children.Add(_promptRow);
+
         Grip.PointerPressed += OnGripPressed;
         Grip.PointerMoved += OnGripMoved;
         Grip.PointerReleased += (_, e) =>
@@ -89,6 +104,81 @@ public sealed partial class EditorToolbar : Window
 
     /// <summary>Raised while dragging the grip, with the new top-left of the editor (physical px).</summary>
     internal event Action<PixelPoint>? MoveRequested;
+
+    /// <summary>The prompt's Keep editing / Discard buttons (on-screen editor).</summary>
+    internal event Action? PromptKeep;
+
+    internal event Action? PromptDiscard;
+
+    // ------------------------------------------------------------------ on-screen mode (V1.md 1.4.1)
+
+    /// <summary>The toolbar is on the frozen screen (the overlay) instead of under the editor window.</summary>
+    internal bool IsOnScreen { get; private set; }
+
+    /// <summary>
+    /// On the frozen screen there is no window to move or zoom, so the grip and the zoom button go; Crop becomes
+    /// Region (the region is the crop of the frozen frame); Copy and Save close the overlay. Back in the window,
+    /// everything is as it was.
+    /// </summary>
+    internal void SetOnScreen(bool onScreen, IEditorTool? regionTool)
+    {
+        if (onScreen == IsOnScreen && ReferenceEquals(regionTool, _regionTool)) return;
+        IsOnScreen = onScreen;
+        Grip.IsVisible = !onScreen;
+        ZoomButton.IsVisible = !onScreen;
+        if (_regionTool != null && ButtonFor(_regionTool) is { } old)
+        {
+            ToolTip.SetTip(old, _regionToolTip);
+            AutomationProperties.SetName(old, $"{_regionTool.DisplayName} tool");
+        }
+        _regionTool = onScreen ? regionTool : null;
+        if (_regionTool != null && ButtonFor(_regionTool) is { } b)
+        {
+            _regionToolTip = ToolTip.GetTip(b);
+            ToolTip.SetTip(b, Tip("Region", _regionTool.Shortcut.ToString(), "Drag, or click a window, to choose what is captured. Then drag inside to move it, handles to resize, double-click inside to start over"));
+            AutomationProperties.SetName(b, "Region tool");
+        }
+        ToolTip.SetTip(CopyButton, onScreen ? Tip("Copy and close", "Ctrl+C", "The overlay cannot stay over the desktop, so it closes") : "Copy to clipboard (Ctrl+C)");
+        ToolTip.SetTip(SaveButton, onScreen ? Tip("Save and close", "Ctrl+S", "The overlay cannot stay over the desktop, so it closes") : "Save to folder (Ctrl+S)");
+        AutomationProperties.SetName(CopyButton, onScreen ? "Copy to clipboard and close" : "Copy to clipboard");
+        AutomationProperties.SetName(SaveButton, onScreen ? "Save to folder and close" : "Save to folder");
+        ToolTip.SetTip(CloseButton, onScreen ? Tip("Close", "Esc", "Right-click does the same") : "Close (Esc)");
+        HidePrompt();
+    }
+
+    /// <summary>Copy / Save / Done need a region on the screen; without one they are dimmed (the keys still take the hovered window).</summary>
+    internal void SetOutputsEnabled(bool enabled)
+    {
+        CopyButton.IsEnabled = enabled;
+        SaveButton.IsEnabled = enabled;
+        DoneButton.IsEnabled = enabled;
+    }
+
+    internal bool IsPromptShown => _promptRow.IsVisible;
+
+    internal string PromptHint => _promptHint.Text ?? "";
+
+    internal void ShowPrompt(string hint)
+    {
+        _promptHint.Text = hint;
+        _promptRow.IsVisible = true;
+    }
+
+    internal void HidePrompt() => _promptRow.IsVisible = false;
+
+    /// <summary>Cloaks the toolbar and moves it off every monitor (no input can reach it); it stays "shown" (FRICTION P2-18).</summary>
+    internal void Park()
+    {
+        var h = TryGetPlatformHandle()?.Handle ?? 0;
+        if (h == 0 || !IsVisible)
+        {
+            Hide();
+            return;
+        }
+        Dwm.Cloak(h, true);
+        var wr = Dwm.GetWindowRect(h);
+        Dwm.SetBounds(h, new Core.Geometry.PxRect(-32000, -32000, wr.Width, wr.Height), topmost: false);
+    }
 
     internal Func<PixelPoint>? OwnerPosition { get; set; }
 
@@ -131,7 +221,7 @@ public sealed partial class EditorToolbar : Window
 
     /// <summary>Every command button, whichever row it is on (the layout check: nothing is lost in compact mode).</summary>
     internal IReadOnlyList<Control> AllCommands() =>
-        [.. ToolsPanel.Children, .. SwatchPanel.Children, .. StrokePanel.Children, UndoButton, RedoButton, ZoomButton, CopyButton, SaveButton, DoneButton, CloseButton];
+        [.. ToolsPanel.Children, .. SwatchPanel.Children, .. StrokePanel.Children, UndoButton, RedoButton, .. (IsOnScreen ? Array.Empty<Control>() : [ZoomButton]), CopyButton, SaveButton, DoneButton, CloseButton];
 
     /// <summary>
     /// In a layout, every command sits on a visible row (it and every parent up to the toolbar are visible). The

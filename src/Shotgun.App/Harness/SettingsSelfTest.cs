@@ -178,7 +178,6 @@ internal static class SettingsSelfTest
     {
         foreach (var (sw, read, name) in new (ToggleSwitch, Func<AppSettings, bool>, string)[]
         {
-            (w.OpenEditorSwitch, s => s.Capture.OpenEditorAfterCapture, "open editor"),
             (w.CopySwitch, s => s.Output.CopyToClipboard, "copy"),
             (w.SaveSwitch, s => s.Output.SaveToFolder, "save"),
         })
@@ -189,7 +188,24 @@ internal static class SettingsSelfTest
             sw.IsChecked = before;
             Require(read(host.Settings) == before && read(await Persisted(host)) == before, $"{name}: toggling back did not apply");
         }
-        r["toggles"] = "ok: open editor, copy, save (each off and on, applied and persisted)";
+        r["toggles"] = "ok: copy, save (each off and on, applied and persisted)";
+
+        // Annotate: the three-way choice (V1.md 1.4.1), each applied at once and persisted, then back.
+        var original = host.Settings.Capture.Annotate;
+        var seen = new List<string>();
+        foreach (int index in new[] { 1, 2, 0, 1 })
+        {
+            var mode = SettingsWindow.AnnotateModeAt(index);
+            w.AnnotateCombo.SelectedIndex = index;
+            Require(host.Settings.Capture.Annotate == mode && (await Persisted(host)).Capture.Annotate == mode, $"annotate {mode}: not applied ({host.Settings.Capture.Annotate})");
+            Require(w.AnnotateCaptionText.Length > 0, $"annotate {mode}: no caption");
+            seen.Add($"{mode} ('{w.AnnotateCaptionText}')");
+        }
+        var json = await File.ReadAllTextAsync(host.SettingsStore.Path);
+        Require(json.Contains("\"annotate\": \"OnScreen\"", StringComparison.Ordinal) && !json.Contains("openEditorAfterCapture", StringComparison.Ordinal), "settings.json does not hold the annotate mode in its new form");
+        w.AnnotateCombo.SelectedIndex = original switch { AnnotateMode.OnScreen => 1, AnnotateMode.Off => 2, _ => 0 };
+        Require(host.Settings.Capture.Annotate == original, "annotate: not restored");
+        r["annotate"] = "ok: " + string.Join(", ", seen) + "; applied and persisted, settings.json has \"annotate\" only";
     }
 
     // ------------------------------------------------------------------ folder

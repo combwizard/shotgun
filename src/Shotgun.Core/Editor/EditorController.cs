@@ -385,6 +385,10 @@ public sealed class EditorController : IToolContext
 
     public bool CanRedo => TextEdit == null && Session.History.CanRedo;
 
+    /// <summary>Annotations, or text being typed: what the on-screen editor asks about before discarding (its region alone,
+    /// like the overlay's selection, is not worth a question).</summary>
+    public bool HasAnnotations => !Document.Annotations.IsEmpty || (TextEdit is { } te && te.DisplayText.Trim().Length > 0);
+
     /// <summary>True when closing would lose something (annotations, a crop, or text being typed).</summary>
     public bool HasEdits => Document.HasEdits(ImageSize) || (TextEdit is { } te && te.DisplayText.Trim().Length > 0);
 

@@ -36,6 +36,9 @@ internal sealed class OverlayManager
 
     public bool IsActive => Active != null;
 
+    /// <summary>The active session's overlays are uncloaked and composed (<see cref="OverlayPresented"/> was raised).</summary>
+    public bool IsPresented { get; private set; }
+
     /// <summary>The windows are shown cloaked for a capture that has not reached its overlay yet (harness: never left so).</summary>
     public bool IsShownCloaked => _shownCloaked;
 
@@ -87,6 +90,7 @@ internal sealed class OverlayManager
         ArgumentNullException.ThrowIfNull(session);
         EnsureWindows(session.Monitors);
         Active = session;
+        IsPresented = false;
         _parkGeneration++; // cancel a pending park-hide
         bool alreadyShown = _shownCloaked && !_warmingUp;
         _shownCloaked = false;
@@ -225,6 +229,7 @@ internal sealed class OverlayManager
         {
             // Same lock as the render thread's uncloak: once Active is null nothing can uncloak these windows.
             Active = null;
+            IsPresented = false;
             foreach (var w in _windows) Dwm.Cloak(w.Hwnd, true);
         }
         // Disappear now (cloak), then park: shrink each window to 16x16 while still "shown" so the compositor
@@ -362,6 +367,7 @@ internal sealed class OverlayManager
                 Log.Info($"overlay presented: first frame rendered {first:F2} ms, all {hwnds.Length} rendered {rendered:F2} ms, uncloaked + DwmFlush (on screen) {all:F2} ms after {s.Request.Trigger} " +
                          $"(uncloak {Timing.Ms(ts, tUncloaked):F2} ms, DwmFlush {Timing.Ms(tUncloaked, visible):F2} ms)");
                 if (Active != s) return; // cancelled meanwhile
+                IsPresented = true;
                 OverlayPresented?.Invoke(rendered, all);
                 if (!s.Automated) ActivateCursorMonitor(s); // keyboard focus for arrows / Enter / Esc; never in automated runs
             }, DispatcherPriority.Send);

@@ -143,6 +143,8 @@ internal sealed class OverlayWindow : Window
     /// </summary>
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
+        // Annotating on the screen (V1.md 1.4.1): the on-screen editor has the keyboard.
+        if (Surface.Editor is { } editor) return editor.HandleKey(key, modifiers);
         var session = Surface.Session;
         if (session == null) return false;
         int step = modifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
@@ -177,8 +179,16 @@ internal sealed class OverlayWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (Surface.Session is { Automated: false } && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
+        if (!e.Handled && Surface.Session is { Automated: false } && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
         base.OnKeyDown(e);
+    }
+
+    /// <summary>Typed characters and committed IME text for the on-screen editor's text tool.</summary>
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (!e.Handled && Surface.Session is { Automated: false } && Surface.Editor is { } editor && e.Text is { } t && editor.HandleTextInput(t)) e.Handled = true;
+        base.OnTextInput(e);
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -186,9 +196,11 @@ internal sealed class OverlayWindow : Window
         ArgumentNullException.ThrowIfNull(e);
         if (!_allowClose)
         {
-            // Alt+F4 on an overlay = cancel the capture; keep the window for re-use.
+            // Alt+F4 on an overlay = cancel the capture (on-screen editor: Esc, which asks first when there are edits);
+            // keep the window for re-use.
             e.Cancel = true;
-            Surface.Session?.Cancel();
+            if (Surface.Editor is { } editor) Avalonia.Threading.Dispatcher.UIThread.Post(() => editor.HandleKey(Key.Escape, KeyModifiers.None));
+            else Surface.Session?.Cancel();
         }
         base.OnClosing(e);
     }

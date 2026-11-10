@@ -79,14 +79,20 @@ public sealed class CapturePipeline
         }
     }
 
-    /// <param name="openEditor">Settings "open editor after capture"; false delivers the capture directly.</param>
-    public Task<PipelineResult> RunAsync(CaptureRequest request, bool openEditor, CancellationToken cancellationToken = default)
+    /// <param name="openEditor">True: the editor given to the constructor; false delivers the capture directly.</param>
+    public Task<PipelineResult> RunAsync(CaptureRequest request, bool openEditor, CancellationToken cancellationToken = default) =>
+        RunAsync(request, openEditor ? _editor : null, cancellationToken);
+
+    /// <param name="editor">The editor host for this run (the composition root picks it from the settings), or null to
+    /// deliver the capture directly. A request with <see cref="CaptureRequest.RegionInEditor"/> needs one.</param>
+    public Task<PipelineResult> RunAsync(CaptureRequest request, IEditorHost? editor, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.RegionInEditor && editor == null) throw new ArgumentException("a run whose region is chosen in the editor needs an editor", nameof(editor));
         if (IsRunning) return Task.FromResult(new PipelineResult(PipelineStatus.Busy, null));
         var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _cts = cts;
-        var run = RunCoreAsync(request, openEditor, cts.Token);
+        var run = RunCoreAsync(request, editor, cts.Token);
         Current = run;
         _ = run.ContinueWith(_ =>
         {
@@ -96,7 +102,7 @@ public sealed class CapturePipeline
         return run;
     }
 
-    private async Task<PipelineResult> RunCoreAsync(CaptureRequest request, bool openEditor, CancellationToken ct)
+    private async Task<PipelineResult> RunCoreAsync(CaptureRequest request, IEditorHost? editor, CancellationToken ct)
     {
         CaptureResult? capture;
         try
@@ -120,12 +126,12 @@ public sealed class CapturePipeline
         try
         {
             SessionStarted?.Invoke(session);
-            if (openEditor && _editor != null)
+            if (editor != null)
             {
                 EditorOutcome outcome;
                 try
                 {
-                    outcome = await _editor.EditAsync(session, ct);
+                    outcome = await editor.EditAsync(session, ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -140,8 +146,8 @@ public sealed class CapturePipeline
 
             long t0 = Stopwatch.GetTimestamp();
             // Not cancellable from here on: the user asked for the output (a new capture must not drop it).
-            var report = await session.DeliverAsync(OutputSelection.AllEnabled, CancellationToken.None);
-            Log.Info($"pipeline ({request.Trigger}): delivered {capture.Selection.Size} to [{string.Join(", ", report.Results.Select(r => r.DestinationId + (r.Success ? "" : " FAILED")))}] in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F1} ms");
+            var report = await session.DeliverAsync(session.FinalOutputs, CancellationToken.None);
+            Log.Info($"pipeline ({request.Trigger}): delivered {session.Crop.Size} to [{string.Join(", ", report.Results.Select(r => r.DestinationId + (r.Success ? "" : " FAILED")))}] in {Stopwatch.GetElapsedTime(t0).TotalMilliseconds:F1} ms");
             return new PipelineResult(PipelineStatus.Delivered, report);
         }
         finally

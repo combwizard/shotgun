@@ -29,7 +29,7 @@ namespace Shotgun.App.Editor;
 /// is shown DWM-cloaked and uncloaked once its first frame has rendered, so a re-used window never flashes the
 /// previous capture.
 /// </summary>
-internal sealed class EditorWindow : Window
+internal sealed class EditorWindow : Window, IEditorKeyHost
 {
     private readonly EditorView _view;
     private readonly EditorToolbar _toolbar;
@@ -115,14 +115,22 @@ internal sealed class EditorWindow : Window
         _banner = BuildBanner();
         Content = new Panel { Children = { _view, _toast, _banner } };
 
+        // The toolbar is shared with the on-screen editor (V1.md 1.4.1): its events act here only while this window
+        // has a session (the two never have one at the same time; the pipeline runs one capture at a time).
         _toolbar = new EditorToolbar(tools) { OwnerPosition = () => Position };
-        _toolbar.CommandInvoked += cmd => _ = ExecuteAsync(cmd);
+        _toolbar.CommandInvoked += cmd =>
+        {
+            if (_session != null) _ = ExecuteAsync(cmd);
+        };
         _toolbar.ToolPicked += PickTool;
         _toolbar.ColorPicked += PickColor;
         _toolbar.StrokePicked += PickStroke;
         _toolbar.UndoRequested += () => WithController(c => c.Undo());
         _toolbar.RedoRequested += () => WithController(c => c.Redo());
-        _toolbar.ZoomToggleRequested += ToggleZoom;
+        _toolbar.ZoomToggleRequested += () =>
+        {
+            if (_session != null) ToggleZoom();
+        };
         _toolbar.KeyForwarded += e =>
         {
             if (!e.Handled && IsInteractive && HandleKey(e.Key, e.KeyModifiers)) e.Handled = true;
@@ -131,7 +139,10 @@ internal sealed class EditorWindow : Window
         {
             if (!e.Handled && IsInteractive && e.Text is { } t && HandleTextInput(t)) e.Handled = true;
         };
-        _toolbar.MoveRequested += p => Position = p;
+        _toolbar.MoveRequested += p =>
+        {
+            if (_session != null) Position = p;
+        };
 
         Hwnd = TryGetPlatformHandle()?.Handle ?? 0;
         ToolbarHwnd = _toolbar.TryGetPlatformHandle()?.Handle ?? 0;
@@ -341,19 +352,6 @@ internal sealed class EditorWindow : Window
         Dwm.SetBounds(ToolbarHwnd, new PxRect(x - ox, y - oy, tbWin.Width, tbWin.Height), topmost: false);
     }
 
-    /// <summary>Cloaks the toolbar and moves it off every monitor (no input can reach it); it stays "shown".</summary>
-    private void ParkToolbar()
-    {
-        if (ToolbarHwnd == 0 || !_toolbar.IsVisible)
-        {
-            _toolbar.Hide();
-            return;
-        }
-        Dwm.Cloak(ToolbarHwnd, true);
-        var wr = Dwm.GetWindowRect(ToolbarHwnd);
-        Dwm.SetBounds(ToolbarHwnd, new PxRect(-32000, -32000, wr.Width, wr.Height), topmost: false);
-    }
-
     // ---------------------------------------------------------------- commands
 
     /// <summary>
@@ -429,6 +427,42 @@ internal sealed class EditorWindow : Window
         EndSession(EditorOutcome.Closed);
     }
 
+    // IEditorKeyHost: the shared key map (EditorKeyMap) runs against this window.
+    bool IEditorKeyHost.IsPromptShown => _banner.IsVisible;
+
+    void IEditorKeyHost.DiscardFromPrompt() => EndSession(EditorOutcome.Closed);
+
+    void IEditorKeyHost.HidePrompt() => HideBanner();
+
+    void IEditorKeyHost.Command(EditorCommand command) => _ = ExecuteAsync(command);
+
+    void IEditorKeyHost.RequestClose() => RequestClose();
+
+    void IEditorKeyHost.RefreshToolbar() => RefreshToolbar();
+
+    /// <summary>The zoom keys exist only in the window (the overlay shows the frozen screen 1:1).</summary>
+    bool IEditorKeyHost.HandleHostKey(Key key, KeyModifiers modifiers)
+    {
+        if (!modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Alt)) return false;
+        switch (key)
+        {
+            case Key.D0 or Key.NumPad0:
+                _view.ZoomToFit();
+                return true;
+            case Key.D1 or Key.NumPad1:
+                _view.ZoomToActual();
+                return true;
+            case Key.OemPlus or Key.Add:
+                _view.ZoomStep(1);
+                return true;
+            case Key.OemMinus or Key.Subtract:
+                _view.ZoomStep(-1);
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>
     /// A capture was triggered (hotkey, tray) while this editor is open (V1.md 1.4). Without edits the session ends and
     /// the capture may start (true). With annotations or a crop nothing is discarded: the editor comes forward and asks
@@ -458,128 +492,8 @@ internal sealed class EditorWindow : Window
     /// <summary>Deliveries started from the editor that have not finished yet (the host waits for them).</summary>
     public Task PendingDeliveries => Task.WhenAll(_pending.ToArray());
 
-    /// <summary>Editor keyboard: shared by real key presses and the harness.</summary>
-    public bool HandleKey(Key key, KeyModifiers modifiers)
-    {
-        var c = _controller;
-        if (_session == null || c == null) return false;
-        bool ctrl = modifiers.HasFlag(KeyModifiers.Control), shift = modifiers.HasFlag(KeyModifiers.Shift), alt = modifiers.HasFlag(KeyModifiers.Alt);
-
-        if (_banner.IsVisible)
-        {
-            if (key == Key.Escape && !ctrl && !alt)
-            {
-                EndSession(EditorOutcome.Closed);
-                return true;
-            }
-            if (IsModifierKey(key)) return false; // Shift on its own is not "another key": it does not answer the question
-            HideBanner();
-        }
-
-        if (ctrl && !alt)
-        {
-            switch (key)
-            {
-                case Key.Z:
-                    if (shift) c.Redo();
-                    else c.Undo();
-                    RefreshToolbar();
-                    return true;
-                case Key.Y:
-                    c.Redo();
-                    RefreshToolbar();
-                    return true;
-                case Key.C:
-                    _ = ExecuteAsync(EditorCommand.Copy);
-                    return true;
-                case Key.S:
-                    _ = ExecuteAsync(EditorCommand.Save);
-                    return true;
-                case Key.D0 or Key.NumPad0:
-                    _view.ZoomToFit();
-                    return true;
-                case Key.D1 or Key.NumPad1:
-                    _view.ZoomToActual();
-                    return true;
-                case Key.OemPlus or Key.Add:
-                    _view.ZoomStep(1);
-                    return true;
-                case Key.OemMinus or Key.Subtract:
-                    _view.ZoomStep(-1);
-                    return true;
-            }
-        }
-
-        EditorKey? ek = key switch
-        {
-            Key.Enter => EditorKey.Enter,
-            Key.Escape => EditorKey.Escape,
-            Key.Back => EditorKey.Backspace,
-            Key.Delete => EditorKey.Delete,
-            Key.Left => EditorKey.Left,
-            Key.Right => EditorKey.Right,
-            Key.Up => EditorKey.Up,
-            Key.Down => EditorKey.Down,
-            Key.Home => EditorKey.Home,
-            Key.End => EditorKey.End,
-            _ => null,
-        };
-        var tm = (shift ? ToolModifiers.Shift : 0) | (ctrl ? ToolModifiers.Control : 0) | (alt ? ToolModifiers.Alt : 0);
-        if (ek is { } k && c.KeyDown(k, tm))
-        {
-            RefreshToolbar();
-            return true;
-        }
-        if (c.TextEdit != null) return false; // characters arrive as text input
-
-        switch (key)
-        {
-            case Key.Enter when !ctrl && !alt:
-                _ = ExecuteAsync(EditorCommand.Done);
-                return true;
-            case Key.Escape:
-                RequestClose();
-                return true;
-        }
-        if (ctrl || alt) return false;
-        if (key is >= Key.A and <= Key.Z && _tools.ByShortcut((char)('A' + (key - Key.A))) is { } tool)
-        {
-            c.SelectTool(tool);
-            RefreshToolbar();
-            return true;
-        }
-        // Colour from the keyboard: Shift+1..8 picks a swatch, [ and ] step through them (shown in the swatch tooltips).
-        int digit = key is >= Key.D1 and <= Key.D9 ? key - Key.D1 + 1 : key is >= Key.NumPad1 and <= Key.NumPad9 ? key - Key.NumPad1 + 1 : 0;
-        if (shift && digit is >= 1 && digit <= EditorPalette.Keys.Count)
-        {
-            c.SetColor(EditorPalette.Keys[digit - 1]);
-            RefreshToolbar();
-            return true;
-        }
-        if (key is Key.OemOpenBrackets or Key.OemCloseBrackets)
-        {
-            int i = Math.Max(0, EditorPalette.Keys.ToList().IndexOf(c.ColorKey));
-            int n = EditorPalette.Keys.Count;
-            c.SetColor(EditorPalette.Keys[(i + (key == Key.OemCloseBrackets ? 1 : n - 1)) % n]);
-            RefreshToolbar();
-            return true;
-        }
-        if (shift) return false;
-        StrokeSize? stroke = key switch
-        {
-            Key.D1 or Key.NumPad1 => StrokeSize.Small,
-            Key.D2 or Key.NumPad2 => StrokeSize.Medium,
-            Key.D3 or Key.NumPad3 => StrokeSize.Large,
-            _ => null,
-        };
-        if (stroke is { } st)
-        {
-            c.SetStroke(st);
-            RefreshToolbar();
-            return true;
-        }
-        return false;
-    }
+    /// <summary>Editor keyboard (the shared <see cref="EditorKeyMap"/>): real key presses and the harness.</summary>
+    public bool HandleKey(Key key, KeyModifiers modifiers) => _session != null && EditorKeyMap.Handle(this, key, modifiers);
 
     /// <summary>Typed characters (WM_CHAR, committed IME text); shared by real input and the harness.</summary>
     public bool HandleTextInput(string text)
@@ -682,8 +596,6 @@ internal sealed class EditorWindow : Window
         proceed?.Invoke();
     }
 
-    private static bool IsModifierKey(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin;
-
     // ---------------------------------------------------------------- closing = hide + end session
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -713,7 +625,7 @@ internal sealed class EditorWindow : Window
         _controller = null;
         _toastTimer?.Stop();
         HideBanner();
-        ParkToolbar();
+        _toolbar.Park();
         // Not parked like the overlays: the editor's swap chain is only image-sized; parking it saved no measurable
         // memory in the spike but added ~20 ms to confirm -> editor.
         Hide();

@@ -214,6 +214,47 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task The_editor_host_can_be_chosen_per_run()
+    {
+        var constructed = new ScriptedEditor(_ => Task.FromResult(EditorOutcome.Closed));
+        var perRun = new ScriptedEditor(_ => Task.FromResult(EditorOutcome.Done));
+        var rig = Build(constructed);
+        var result = await rig.Pipeline.RunAsync(Request(), perRun, Ct);
+        Assert.Equal(PipelineStatus.Delivered, result.Status);
+        Assert.Equal((0, 1), (constructed.Opens, perRun.Opens));
+        var none = await rig.Pipeline.RunAsync(Request(), editor: null, Ct);
+        Assert.Equal(PipelineStatus.Delivered, none.Status);
+        Assert.Equal((0, 1), (constructed.Opens, perRun.Opens));
+    }
+
+    [Fact]
+    public async Task An_editor_that_closes_on_copy_gets_only_that_destination_as_the_final_delivery()
+    {
+        // The on-screen editor (V1.md 1.4.1) cannot stay open after Ctrl+C: it ends with Done and the clipboard only.
+        var rig = Build(new ScriptedEditor(s =>
+        {
+            s.FinalOutputs = OutputSelection.Only("clipboard");
+            return Task.FromResult(EditorOutcome.Done);
+        }));
+        OutputSelection? delivered = null;
+        rig.Pipeline.SessionStarted += s => s.Delivered += (sel, _) => delivered = sel;
+        var result = await rig.Pipeline.RunAsync(Request(), openEditor: true, Ct);
+        Assert.Equal(PipelineStatus.Delivered, result.Status);
+        Assert.Equal(["clipboard"], rig.Log);
+        Assert.Equal(["clipboard"], result.Report!.Results.Select(r => r.DestinationId));
+        Assert.Equal("clipboard", delivered?.ToString());
+        Assert.Equal(1, rig.Encoder.Calls);
+    }
+
+    [Fact]
+    public async Task A_run_whose_region_is_chosen_in_the_editor_needs_an_editor()
+    {
+        var rig = Build();
+        await Assert.ThrowsAsync<ArgumentException>(() => rig.Pipeline.RunAsync(Request() with { RegionInEditor = true }, editor: null, Ct));
+        Assert.False(rig.Pipeline.IsRunning);
+    }
+
+    [Fact]
     public async Task Open_editor_off_skips_the_editor()
     {
         var editor = new ScriptedEditor(_ => Task.FromResult(EditorOutcome.Closed));

@@ -7,6 +7,20 @@ public enum ThemePreference
     Dark,
 }
 
+/// <summary>Where annotating happens after the hotkey (V1.md 1.4 and 1.4.1).</summary>
+public enum AnnotateMode
+{
+    /// <summary>Select a region, then annotate it in the editor window (the default; v1 behaviour).</summary>
+    Window,
+
+    /// <summary>Annotate on the frozen screen: the toolbar is on the overlay from the hotkey on, and the region decides
+    /// what is exported (V1.md 1.4.1).</summary>
+    OnScreen,
+
+    /// <summary>No annotation: the selection goes straight to the outputs.</summary>
+    Off,
+}
+
 public enum StrokeSize
 {
     Small,
@@ -22,7 +36,8 @@ public enum StrokeSize
 /// </summary>
 public sealed record AppSettings
 {
-    public const int CurrentVersion = 1;
+    /// <summary>2: <c>capture.annotate</c> replaced the bool <c>capture.openEditorAfterCapture</c> (migrated on load).</summary>
+    public const int CurrentVersion = 2;
 
     public int Version { get; set; } = CurrentVersion;
 
@@ -50,6 +65,24 @@ public sealed record AppSettings
         if (Editor == null) list.Add("editor section missing");
         if (General == null) list.Add("general section missing");
 
+        if (capture.LegacyOpenEditorAfterCapture is { } legacy)
+        {
+            // A version 1 file: "openEditorAfterCapture": true / false becomes "annotate": "Window" / "Off". Version 2
+            // never writes the old key, so it only meets an "annotate" of its own in a hand-edited file: an annotate
+            // other than the default then wins.
+            if (capture.Annotate == AnnotateMode.Window)
+            {
+                var migrated = legacy ? AnnotateMode.Window : AnnotateMode.Off;
+                list.Add($"migrated openEditorAfterCapture {(legacy ? "true" : "false")} to annotate {migrated}");
+                capture = capture with { Annotate = migrated };
+            }
+            capture = capture with { LegacyOpenEditorAfterCapture = null };
+        }
+        if (!Enum.IsDefined(capture.Annotate))
+        {
+            list.Add($"invalid annotate mode {(int)capture.Annotate}, using {AnnotateMode.Window}");
+            capture = capture with { Annotate = AnnotateMode.Window };
+        }
         if (!capture.Hotkey.IsValid)
         {
             list.Add($"invalid hotkey '{capture.Hotkey}', using {HotkeyChord.Default}");
@@ -101,7 +134,14 @@ public sealed record CaptureSettings
 {
     public HotkeyChord Hotkey { get; set; } = HotkeyChord.Default;
 
-    public bool OpenEditorAfterCapture { get; set; } = true;
+    /// <summary>Where annotating happens after the hotkey. A version 1 file has <see cref="LegacyOpenEditorAfterCapture"/>
+    /// instead; <see cref="AppSettings.Normalize"/> migrates it on load.</summary>
+    public AnnotateMode Annotate { get; set; } = AnnotateMode.Window;
+
+    /// <summary>Version 1's "open the editor after capture": read for the migration only, never written.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("openEditorAfterCapture")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyOpenEditorAfterCapture { get; set; }
 }
 
 public sealed record OutputSettings

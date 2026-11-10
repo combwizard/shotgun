@@ -24,7 +24,7 @@ public sealed class SettingsStoreTests
         Assert.Equal(new AppSettings(), r.Settings);
         Assert.Equal(HotkeyChord.Default, r.Settings.Capture.Hotkey);
         Assert.Equal("Ctrl+PrtScn", r.Settings.Capture.Hotkey.ToString());
-        Assert.True(r.Settings.Capture.OpenEditorAfterCapture);
+        Assert.Equal(AnnotateMode.Window, r.Settings.Capture.Annotate);
         Assert.True(r.Settings.Output.CopyToClipboard);
         Assert.True(r.Settings.Output.SaveToFolder);
         Assert.False(r.Settings.General.LaunchAtSignIn);
@@ -36,7 +36,7 @@ public sealed class SettingsStoreTests
         var (store, _, _) = Make();
         var custom = new AppSettings
         {
-            Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 'X'), OpenEditorAfterCapture = false },
+            Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 'X'), Annotate = AnnotateMode.OnScreen },
             Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = true, SaveFolder = @"\\nas\shots", FileNamePattern = "{yyyy}{MM}{dd}-{counter}", FolderTimeoutSeconds = 20 },
             Editor = new EditorSettings { DefaultColor = "#FF0000", DefaultStroke = StrokeSize.Large },
             General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Dark },
@@ -56,8 +56,9 @@ public sealed class SettingsStoreTests
         var json = fs.Text(File);
         Assert.Contains("\"hotkey\": \"Ctrl+PrtScn\"", json, StringComparison.Ordinal);
         Assert.Contains("\"theme\": \"System\"", json, StringComparison.Ordinal);
-        Assert.Contains("\"openEditorAfterCapture\": true", json, StringComparison.Ordinal);
-        Assert.Contains("\"version\": 1", json, StringComparison.Ordinal);
+        Assert.Contains("\"annotate\": \"Window\"", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("openEditorAfterCapture", json, StringComparison.Ordinal);
+        Assert.Contains("\"version\": 2", json, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -81,7 +82,7 @@ public sealed class SettingsStoreTests
         Assert.Throws<IOException>(() => store.Save(new AppSettings()));
         Assert.Equal([File], fs.Files);
         fs.FailMove = null;
-        Assert.False(store.Load().Settings.Capture.OpenEditorAfterCapture);
+        Assert.Equal(AnnotateMode.Off, store.Load().Settings.Capture.Annotate);
     }
 
     [Theory]
@@ -143,13 +144,50 @@ public sealed class SettingsStoreTests
         var r = store.Load();
         Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
         Assert.Equal(HotkeyChord.Default, r.Settings.Capture.Hotkey);
-        Assert.False(r.Settings.Capture.OpenEditorAfterCapture); // valid values survive
+        Assert.Equal(AnnotateMode.Off, r.Settings.Capture.Annotate); // valid values survive (migrated from version 1)
         Assert.Equal(OutputSettings.DefaultFileNamePattern, r.Settings.Output.FileNamePattern);
         Assert.Equal(OutputSettings.MaxTimeoutSeconds, r.Settings.Output.FolderTimeoutSeconds);
         Assert.Null(r.Settings.Output.SaveFolder);
         Assert.Equal(new EditorSettings(), r.Settings.Editor);
         Assert.Contains(r.Issues, i => i.Contains("hotkey", StringComparison.Ordinal));
         Assert.Contains(r.Issues, i => i.Contains("editor section", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("{ \"version\": 1, \"capture\": { \"openEditorAfterCapture\": true } }", AnnotateMode.Window)]
+    [InlineData("{ \"version\": 1, \"capture\": { \"openEditorAfterCapture\": false } }", AnnotateMode.Off)]
+    [InlineData("{ \"capture\": { \"openEditorAfterCapture\": false } }", AnnotateMode.Off)]
+    [InlineData("{ \"version\": 1, \"capture\": { \"hotkey\": \"Ctrl+PrtScn\" } }", AnnotateMode.Window)]
+    [InlineData("{ \"capture\": { \"annotate\": \"OnScreen\" } }", AnnotateMode.OnScreen)]
+    [InlineData("{ \"capture\": { \"annotate\": \"Off\" } }", AnnotateMode.Off)]
+    [InlineData("{ \"capture\": { \"annotate\": \"OnScreen\", \"openEditorAfterCapture\": false } }", AnnotateMode.OnScreen)]
+    public void Version_1_open_editor_bool_migrates_to_annotate_mode(string json, AnnotateMode expected)
+    {
+        var (store, fs, _) = Make();
+        fs.Put(File, json);
+        var r = store.Load();
+        Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
+        Assert.Equal(expected, r.Settings.Capture.Annotate);
+        Assert.Null(r.Settings.Capture.LegacyOpenEditorAfterCapture);
+        Assert.Equal(AppSettings.CurrentVersion, r.Settings.Version);
+        // Written back in the new form only, and read back unchanged.
+        store.Save(r.Settings);
+        var text = fs.Text(File);
+        Assert.DoesNotContain("openEditorAfterCapture", text, StringComparison.Ordinal);
+        Assert.Contains($"\"annotate\": \"{expected}\"", text, StringComparison.Ordinal);
+        var again = store.Load();
+        Assert.Equal(r.Settings, again.Settings);
+        Assert.DoesNotContain(again.Issues, i => i.Contains("migrated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Unknown_annotate_number_falls_back_to_the_editor_window()
+    {
+        var (store, fs, _) = Make();
+        fs.Put(File, "{ \"capture\": { \"annotate\": 7 } }");
+        var r = store.Load();
+        Assert.Equal(AnnotateMode.Window, r.Settings.Capture.Annotate);
+        Assert.Contains(r.Issues, i => i.Contains("annotate", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -108,6 +108,14 @@ public static unsafe class Dwm
             SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | (topmost ? 0 : SET_WINDOW_POS_FLAGS.SWP_NOZORDER));
     }
 
+    /// <summary>Puts one of our windows into (or takes it out of) the topmost band, without moving or activating it.</summary>
+    public static void SetTopmost(nint hwnd, bool topmost)
+    {
+        if (!IsOwnWindow(hwnd)) return;
+        PInvoke.SetWindowPos(new HWND(hwnd), new HWND(topmost ? -1 : -2) /* HWND_TOPMOST / HWND_NOTOPMOST */, 0, 0, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
+    }
+
     /// <summary>
     /// Makes one of our windows a tool palette that never takes activation (WS_EX_NOACTIVATE): clicking it leaves
     /// keyboard focus, IME and the caret in the editor.

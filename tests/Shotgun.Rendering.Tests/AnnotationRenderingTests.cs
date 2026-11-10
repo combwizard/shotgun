@@ -144,7 +144,7 @@ public sealed class AnnotationRenderingTests
         $"[{string.Join(",", a.Select(x => x.Kind + x.Id))}] -> [{string.Join(",", b.Select(x => x.Kind + x.Id))}]";
 
     /// <summary>Add, remove, move, restyle, grow a pen stroke, edit text or reorder: what the editor does, at random.</summary>
-    private static ImmutableList<Annotation> RandomEdit(Random rng, ImmutableList<Annotation> list, ref long nextId)
+    internal static ImmutableList<Annotation> RandomEdit(Random rng, ImmutableList<Annotation> list, ref long nextId)
     {
         int op = list.Count == 0 ? 0 : rng.Next(8);
         switch (op)

@@ -233,7 +233,7 @@ public sealed class Phase3SettingsTests
         var store = new SettingsStore(@"C:\s\settings.json", fs, new FakeClock(DateTimeOffset.Now));
         var s = new AppSettings
         {
-            Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x7B), OpenEditorAfterCapture = false },
+            Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x7B), Annotate = AnnotateMode.Off },
             Output = new OutputSettings { SaveFolder = @"\\nas\shots\Ünïcode", FileNamePattern = "{counter} {monitor}", NextCounter = 42, FolderTimeoutSeconds = 5, CopyToClipboard = false },
             General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Dark },
         };

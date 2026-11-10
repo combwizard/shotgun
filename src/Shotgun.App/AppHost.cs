@@ -104,6 +104,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     public EditorHost Editor { get; private set; } = null!;
 
+    /// <summary>The editor on the frozen screen (annotate "On the screen", V1.md 1.4.1); shares the editor window's toolbar.</summary>
+    public OnScreenEditor OnScreen { get; private set; } = null!;
+
     public FolderDestination Folder { get; private set; } = null!;
 
     public ClipboardDestination Clipboard { get; private set; } = null!;
@@ -267,6 +270,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else if (Options.SelfTest) _ = SelfTest.RunAsync(this);
         else if (Options.SelfTestDpi) _ = DpiSelfTest.RunAsync(this);
         else if (Options.SelfTestWysiwyg) _ = WysiwygSelfTest.RunAsync(this);
+        else if (Options.SelfTestOnScreen) _ = OnScreenSelfTest.RunAsync(this);
         else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
         else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
         else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
@@ -365,11 +369,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Renderer = renderer;
         Encoder = encoder;
 
-        CaptureSource = new RegionCaptureSource(backend, Overlays, () => Accent, SystemClock.Instance, hold =>
+        Action<bool> holdEscape = hold =>
         {
             if (hold) Hotkeys.Register(EscapeHotkeyId, new HotkeyChord(HotkeyModifiers.None, 0x1B));
             else Hotkeys.Unregister(EscapeHotkeyId);
-        });
+        };
+        CaptureSource = new RegionCaptureSource(backend, Overlays, () => Accent, SystemClock.Instance, holdEscape);
 
         // Editor tools (seam 2), in toolbar order. The first is the default for a fresh process (Rectangle is
         // preferred by the editor when present); the last one used is remembered for the next capture.
@@ -409,6 +414,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle, Options.IsAutomated,
             () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder));
         Editor.CommandFailed += (command, ex) => ShowErrorToast(command == EditorCommand.Copy ? "Could not copy" : "Could not save", ex.Message);
+        OnScreen = new OnScreenEditor(Overlays, () => Editor.Window, tools, text, () => Accent,
+            () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle,
+            () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder), holdEscape);
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
     }
@@ -666,7 +674,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private void OnHotkey(int id)
     {
         if (id == CaptureHotkeyId) _ = StartCaptureAsync("hotkey", automated: false);
-        else if (id == EscapeHotkeyId) Overlays.Active?.Cancel();
+        else if (id == EscapeHotkeyId)
+        {
+            // The on-screen editor treats Esc like its own key (it asks first when there are annotations).
+            if (OnScreen.IsOpen) OnScreen.HandleKey(Avalonia.Input.Key.Escape, Avalonia.Input.KeyModifiers.None);
+            else Overlays.Active?.Cancel();
+        }
     }
 
     // ------------------------------------------------------------------ capture
@@ -683,7 +696,14 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         long t0 = Timing.Now;
         try
         {
-            if (_quitting || Overlays.IsActive) return new PipelineResult(PipelineStatus.Busy, null);
+            if (_quitting) return new PipelineResult(PipelineStatus.Busy, null);
+            // Annotating on the screen: the same rule as the editor window (V1.md 1.4, 1.4.1).
+            if (OnScreen.IsOpen && !OnScreen.AskBeforeNewCapture(() => _ = StartCaptureAsync(trigger, automated)))
+            {
+                Log.Info($"capture ({trigger}): the on-screen editor has annotations; asking before discarding them");
+                return new PipelineResult(PipelineStatus.Busy, null);
+            }
+            if (Overlays.IsActive) return new PipelineResult(PipelineStatus.Busy, null);
             if (Editor.Open is { } open && !open.AskBeforeNewCapture(() => _ = StartCaptureAsync(trigger, automated)))
             {
                 Log.Info($"capture ({trigger}): the editor has edits; asking before discarding them");
@@ -701,7 +721,15 @@ internal sealed class AppHost : IDisposable, ISettingsHost
                     Log.Warn("the previous capture ended with an error", ex); // already reported by its own run
                 }
             }
-            var result = await Pipeline.RunAsync(new CaptureRequest(trigger, t0, automated), Settings.Capture.OpenEditorAfterCapture);
+            var mode = Settings.Capture.Annotate;
+            IEditorHost? editor = mode switch
+            {
+                AnnotateMode.OnScreen => OnScreen,
+                AnnotateMode.Off => null,
+                _ => Editor,
+            };
+            var request = new CaptureRequest(trigger, t0, automated) { RegionInEditor = mode == AnnotateMode.OnScreen };
+            var result = await Pipeline.RunAsync(request, editor);
             MemoryTrim.Schedule();
             return result;
         }
@@ -725,7 +753,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     /// </summary>
     private void OnDelivered(EditorSession session, OutputSelection selection, OutputReport report)
     {
-        if (!ReferenceEquals(selection, OutputSelection.AllEnabled)) return;
+        // The pipeline's final delivery (Done, no editor, or the on-screen editor's Copy / Save, which close it); not
+        // the editor window's Copy / Save while it stays open (it shows its own note).
+        if (!ReferenceEquals(selection, session.FinalOutputs)) return;
         Bitmap? thumb = null;
         try
         {

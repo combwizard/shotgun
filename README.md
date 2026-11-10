@@ -6,7 +6,8 @@ Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.
 
 **Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** Working end to end: tray app, Ctrl+PrtScn, frozen
 multi-monitor capture, overlay with window snap, magnifier and keyboard precision, the annotation editor (eleven
-tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, the
+tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, in its
+own window after the selection or (optionally) right on the frozen screen like ShareX, the
 output pipeline (clipboard, then the folder through a local spool with background moves, timeouts and retries, then a
 toast), file name patterns, the full Settings window, launch at sign-in, logging, the permanent test harness, and
 two capture backends: GDI and DXGI Desktop Duplication, chosen per output, with HDR outputs tone-mapped to sRGB.
@@ -42,7 +43,19 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   without capturing, any other key keeps editing.
 - **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Arrow keys
   move the cursor 1 px (Shift: 10 px); Enter takes the hovered snap rectangle; Esc or right-click cancels.
-- **Editor** (skipped when "Open the editor after capture" is off: the selection then goes straight to the outputs):
+- **Annotate** (Settings, Capture): *In the editor window* (the default, below), *On the screen* (the next bullet) or
+  *Off* (the selection goes straight to the outputs).
+- **On the screen** (V1.md 1.4.1): the editor's toolbar appears on the frozen screen with the overlay, at the top of
+  the monitor the cursor is on, and follows the cursor from monitor to monitor. The first tool, **Region** (C, the
+  Crop button), selects as the overlay always does (drag, or hover and click a window); once there is a region its
+  handles resize it, a drag inside moves it, a drag outside draws a new one and a double-click inside removes it.
+  Every other tool works anywhere on the frozen screen, before or after the region exists; the region decides what is
+  saved, and everything outside it (annotations included) stays dimmed. While you drag, the toolbar moves to the
+  bottom of the monitor when the cursor or the region reaches it. Enter or Done copies and saves, Ctrl+C copies,
+  Ctrl+S saves, and each of them closes the overlay (without a region they take the window under the cursor, or its
+  monitor). Esc or right-click closes; with annotations it first asks in the toolbar ("Discard your edits?", Esc
+  again discards). Same keys, colours, sizes, undo and text editing as the editor window; no zoom.
+- **Editor** (with Annotate set to *In the editor window*):
   the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor's work area, and centred in it),
   with a floating acrylic toolbar
   below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
@@ -88,8 +101,9 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   tooltip shows how many), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
 - **Settings** (Mica, follows the Windows theme live unless Light or Dark is chosen; every change applies at once and
   is saved atomically): *Capture*: the shortcut recorder (click, press the new chord; a modifier is needed except for
-  PrtScn and F1-F24; it registers at once, and a conflict is shown inline while the old shortcut stays), open the
-  editor after capture. *Output*: copy to the clipboard, save to a folder, the folder (typed, or **Browse**, which
+  PrtScn and F1-F24; it registers at once, and a conflict is shown inline while the old shortcut stays), annotate (in
+  the editor window, on the screen, off; a `settings.json` from before this setting keeps its choice: the old "open
+  the editor after capture" on becomes the editor window, off becomes off). *Output*: copy to the clipboard, save to a folder, the folder (typed, or **Browse**, which
   never starts in a network folder), the file name pattern with a live preview and token chips, the waiting images
   with **Retry now** and **Open spool folder**. *Editor*: default colour and stroke. *General*: launch at sign-in
   (the HKCU Run key), the app theme, the version and **Open logs folder**.
@@ -113,6 +127,7 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--selftest` | Unattended end-to-end flow including one of every annotation tool, exit 0 on success (see Testing). |
 | `--selftest-dpi` | The seven mixed-DPI checks. Exit 0 = all pass on a mixed-DPI layout; 3 = all pass but no monitor is above 100 % (not verified); 1 = a check failed. `--shots-dir DIR` also saves `dpi_*.png` evidence (real desktop content: keep it local; `screenshots/` is gitignored). |
 | `--selftest-wysiwyg` | Editor on screen vs exported PNG, every annotation type, on the 100 % primary and the high-DPI monitor (see Testing). Exit codes as for `--selftest-dpi`. `--shots-dir DIR` saves the screen grabs and exports, plus `ui_*.png` views of the toolbar and chrome (acrylic shows a blur of the desktop: keep those local). |
+| `--selftest-onscreen` | Annotating on the screen (V1.md 1.4.1) through the app's own handlers: toolbar placement on every monitor, every tool, region adjustments, the discard question, capture triggers, and overlay vs exported PNG (see Testing). Exit codes as for `--selftest-dpi`; `--shots-dir DIR` saves the screen grabs and exports. |
 | `--synthetic-frame` | Capture a deterministic test pattern instead of the desktop (`TestPattern` in Core). Everything downstream runs unchanged; runs are reproducible and their evidence images are safe to commit. |
 | `--bench-editor FILE` | Opens the editor on synthetic 800x500 and 3840x2160 captures and times preview / commit / undo updates and a full render; writes JSON. Visible: run it under the lock. |
 | `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. A `--capture-backend` given to it is passed on to the children. With `--compare-backends gdi,dxgi` it is an interleaved A/B instead: N rounds of one child per backend (order alternating), then one idle child per backend, statistics per backend. |
@@ -147,6 +162,7 @@ Visible runs take the desktop lock and always run with an isolated profile and a
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --exit-after 90
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-dpi --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-wysiwyg --synthetic-frame --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 170 --selftest-onscreen --synthetic-frame --exit-after 140
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 200 --selftest-output --synthetic-frame --exit-after 170
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-capture --exit-after 120
@@ -228,6 +244,22 @@ decides the exit code); the as-shipped rounded pass (ring and corner squares exc
 DWM's rounded-window composition touches a stray pixel outside our bitmap now and then (`docs/FRICTION.md` P2-11,
 P5-16).
 
+`--selftest-onscreen` (Annotate set to *On the screen* in its isolated profile; pointer samples in physical pixels go to
+the on-screen editor's `Pointer`, the entry point the overlay windows' real pointer events use, keys to its
+`HandleKey`, text to `HandleTextInput`, IME composition to the overlay's own IME client; the real cursor never moves):
+on the 100 % primary and the high-DPI monitor, the toolbar is on screen after the hotkey (timed) and follows the
+cursor to every monitor (top centre of the work area, at that monitor's DPI); a drag towards it moves it to the bottom
+exactly once and it stays there; a rectangle drawn before any region (rendered tiles on the overlay); a 720 x 420
+region picked by the overlay's own drag (timed: confirm to shown); one of every annotation inside it; select, move,
+resize, two undos and redos, a double-click text edit and an IME composition; the region resized by its handle and
+moved, annotations untouched; then the composed desktop inside the region must equal the exported PNG with 0
+differing pixels (no exclusions); Enter delivers to the clipboard and the folder (one encode, saved bytes == exported
+bytes). Then a region spanning two monitors that share an edge (a mixed-DPI pair first) with annotations across the
+edge, compared the same way, finished with Ctrl+S (save only, closes). Then Esc with annotations asks inline (Shift
+alone does not answer, another key keeps editing), a capture trigger with annotations asks and a second trigger
+discards and captures, right-click and Esc without annotations close, and Ctrl+C without a region copies what a click
+would take and closes.
+
 `--selftest-faults`: the overlay warm-up step fails on purpose at startup (the app runs, the other steps run, the
 startup toast queued before it is shown); exceptions nobody catches (a dispatcher callback, an async void, an
 unobserved task) are logged and the app keeps running; a capture that throws ends in an error toast with nothing left
@@ -239,7 +271,7 @@ Shift+3, ] and [ pick colours, the Done tooltip follows the output settings; a W
 watcher window re-reads the monitor layout and re-warms the overlays; a changed move timeout reaches the spool at once;
 and a child process with slow settings writes changes a setting and quits at once: it is on disk afterwards.
 
-Unit tests (338): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
+Unit tests (383): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
 collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
 timeout, a late finish, the backoff schedule, retry now, a delivery waking the others, startup retry, both crash
 windows, corrupt and invalid sidecars, orphans, a spool image deleted by hand, an image spooled during recovery, a
@@ -263,7 +295,12 @@ its start), committing changes no pixel, a 60-step random walk keeping the canva
 state, retired render buffers freed after ten copy cycles and after a borrowing delivery, pen smoothing, shortcuts);
 App (out-of-range command-line numbers, the Explorer reveal of a path with a comma, the snap filter for transparent
 layered windows, an invalidation during an output query, editor and Settings placement in the work area, the file
-name counter after a failed spool write).
+name counter after a failed spool write, the on-screen toolbar's placement: following the cursor's monitor at its DPI,
+inside the work area, out of a dragging cursor's or the region's way and never flickering back). Plus the on-screen
+editor's model: version 1 `openEditorAfterCapture` migrating to `annotate`, the editor host chosen per run and
+`FinalOutputs`, a tile rendered on its own equal to the same tile of a full render for every kind, and a whole-frame
+session's sparse canvas exporting exactly the full render of its crop after every edit while holding only touched
+tiles.
 
 ## Measured (gate, 2026-11-10, mixed DPI: DISPLAY1 at 150 %, three monitors at 100 %)
 
@@ -310,6 +347,15 @@ export takes ~160 ms on a worker thread.
 **WYSIWYG** (`--selftest-wysiwyg --synthetic-frame`): 0 differing pixels on DISPLAY4 (100 %) and DISPLAY1 (150 %),
 full image (300,124 compared pixels each) and crop (249,084 each). Excluded: the DWM border ring, 2,276 pixels, all
 identical at 100 % and all tinted by DWM at 150 %.
+
+**Annotating on the screen** (`--selftest-onscreen`, real desktop, 4 runs of 5 captures, all monitors at 100 % that
+evening): hotkey to overlay 62-91 ms (the same path as the editor window's 73 ms gate median); hotkey to toolbar
+visible 69-99 ms, about 8-15 ms after the overlay, which it never delays; region confirmed to shown with its handles
+8-29 ms (the tools are usable throughout: the toolbar is up from the hotkey). 0 differing pixels between the overlay
+and the export: 342,000 pixels (a region resized and moved after annotating, 12 annotations) and 180,000 (a region
+across two monitors), every run, no pixel excluded. While editing, the frozen frame and the overlay slices are held as
+while selecting (private working set about 158 MB on the real desktop), plus 256 KB per tile an annotation touches (7
+tiles, 1.8 MB, for the tour's 12 annotations); 5 s after the capture the private working set is 111 MB (budget 130).
 
 Capture backend (V1.md 2.4: measure, record here). GDI, as tuned in phase 1: each monitor is captured on its own thread;
 monitors above 4 MP are split into two bands; all threads BitBlt straight into one shared section (no copies).
@@ -395,7 +441,7 @@ these files, and the compiler names every one you miss:
 5. Tests: add the kind to `KindNames` / `Make` in `tests/Shotgun.Rendering.Tests/AnnotationRenderingTests.cs` (a
    golden image, and the region == full render and footprint tests pick it up), a tool test in
    `tests/Shotgun.Tools.Tests/ToolTests.cs`, and a line in `EditorDriver.DrawEverything` so `--selftest` and
-   `--selftest-wysiwyg` draw it.
+   `--selftest-wysiwyg` draw it (and in `OnScreenSelfTest`'s `DrawEverything` for `--selftest-onscreen`).
 
 ## Known gaps
 
@@ -407,6 +453,13 @@ these files, and the compiler names every one you miss:
   for later (issue #34). In practice it is rare: with one output in HDR, 51 of 51 real `auto` captures on a normal
   desktop got a DXGI frame for it. `--selftest-capture` keeps its own test window presenting (unchanged pixels) so it
   measures what it should (`docs/FRICTION.md` P5-9).
+- Annotating on the screen: annotation sizes follow one DPI per capture (the region's monitor, or where the first
+  annotation is drawn), as in the editor window; on a region spanning a 100 % and a 150 % monitor a stroke has the same
+  pixel width on both. The magnifier shows the frozen frame without annotations. While the Region tool is active its
+  handles and size label sit on the region's edge; any other tool shows the region unobstructed. The toolbar only
+  uses the top and bottom of a monitor: a region that covers both (a whole monitor) stays partly under it. The
+  on-screen editor's own code is not warmed at startup (the overlay, renderer and tools are), so the first on-screen
+  capture of a process shows its toolbar a few ms later than the next ones.
 - High-contrast themes are not supported: the editor, toolbar, overlay, toasts and Settings use their own colours and
   do not switch to the system's high-contrast palette. (Icon-only controls do have accessible names, and colours can
   be picked from the keyboard.)
@@ -429,8 +482,10 @@ src/Shotgun.Platform.Windows/  CsWin32: monitors/DPI, GDI and DXGI capture (vtab
                                clipboard thread, DWM, single instance, Run key registration, rolling file log, cursor,
                                memory counters, Explorer launcher
 src/Shotgun.App/               Shotgun.exe: AppHost (composition root), tray, overlay, editor window / view / toolbar,
+                               the on-screen editor (OnScreenEditor: the same controller, tools, key map and chrome
+                               painter on the overlay, with the toolbar's placement),
                                Settings, toast, destinations (clipboard, spool-backed folder, fake target), harness
-                               (--selftest, --selftest-dpi, --selftest-wysiwyg, --selftest-output, --selftest-settings,
+                               (--selftest, --selftest-dpi, --selftest-wysiwyg, --selftest-onscreen, --selftest-output, --selftest-settings,
                                --selftest-capture,
                                --bench-editor, --measure, --synthetic-frame)
 tests/Shotgun.Core.Tests/      pipeline order and encode-once, settings round-trip and corruption, geometry, IO,

@@ -28,6 +28,9 @@ internal sealed class AppOptions
     /// <summary>--selftest-wysiwyg: editor on screen vs exported PNG, every annotation type, on the 100 % and the high-DPI monitor.</summary>
     public bool SelfTestWysiwyg { get; private set; }
 
+    /// <summary>--selftest-onscreen: annotating on the frozen screen (V1.md 1.4.1) through the app's own handlers; overlay vs export.</summary>
+    public bool SelfTestOnScreen { get; private set; }
+
     /// <summary>--selftest-output: the output pipeline checks of V1.md 3.5 (local target, unreachable target, retry, collisions, sanitizing, toast).</summary>
     public bool SelfTestOutput { get; private set; }
 
@@ -102,7 +105,7 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery || SelfTestCapture
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery || SelfTestCapture
         || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
@@ -111,6 +114,7 @@ internal sealed class AppOptions
         SelfTest ? (ChildResult != null ? "child" : "selftest") :
         SelfTestDpi ? "dpi-test" :
         SelfTestWysiwyg ? "wysiwyg-test" :
+        SelfTestOnScreen ? "onscreen-test" :
         SelfTestOutput ? "output-test" :
         SelfTestSettings ? "settings-test" :
         SelfTestCapture ? "capture-test" :
@@ -149,6 +153,7 @@ internal sealed class AppOptions
                 case "--selftest": o.SelfTest = true; break;
                 case "--selftest-dpi": o.SelfTestDpi = true; break;
                 case "--selftest-wysiwyg": o.SelfTestWysiwyg = true; break;
+                case "--selftest-onscreen": o.SelfTestOnScreen = true; break;
                 case "--selftest-output": o.SelfTestOutput = true; break;
                 case "--selftest-settings": o.SelfTestSettings = true; break;
                 case "--selftest-capture": o.SelfTestCapture = true; break;

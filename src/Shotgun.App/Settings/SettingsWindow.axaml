@@ -182,13 +182,14 @@
         <Grid ColumnDefinitions="Auto,*,Auto">
           <TextBlock Classes="cardIcon" Text="&#xE70F;" />
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1" Margin="0,12,12,12">
-            <TextBlock Classes="cardTitle" Text="Open the editor after capture" />
-            <TextBlock Classes="caption" Text="When off, a capture goes straight to the clipboard and the folder" />
+            <TextBlock Classes="cardTitle" Text="Annotate" />
+            <TextBlock Classes="caption" x:Name="AnnotateCaption" TextWrapping="Wrap" />
           </StackPanel>
-          <StackPanel Grid.Column="2" Orientation="Horizontal">
-            <TextBlock Classes="onOff" x:Name="OpenEditorText" />
-            <ToggleSwitch x:Name="OpenEditorToggle" />
-          </StackPanel>
+          <ComboBox Grid.Column="2" x:Name="AnnotateBox" MinWidth="200" VerticalAlignment="Center">
+            <ComboBoxItem Content="In the editor window" />
+            <ComboBoxItem Content="On the screen" />
+            <ComboBoxItem Content="Off" />
+          </ComboBox>
         </Grid>
       </Border>
 

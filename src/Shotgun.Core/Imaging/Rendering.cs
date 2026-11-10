@@ -31,6 +31,23 @@ public interface IImageRenderer
     /// <summary>Edge of the square tiles (aligned to the canvas origin) the renderer rasterises in.</summary>
     int TileSize { get; }
 
+    /// <summary>
+    /// Renders one tile of the grid (<paramref name="tile"/> = a whole tile clipped to the source, see
+    /// <see cref="TileSize"/>) into <paramref name="target"/>, a buffer of exactly the tile's size whose pixel (0, 0) is
+    /// the tile's top-left: the sparse canvas of an editor session over a whole frozen frame (V1.md 1.4.1), which
+    /// holds only the tiles that annotations touch. The pixels equal the same tile of <see cref="RenderRegion"/>
+    /// (unit-tested). The default goes through a full-size canvas; renderers override it.
+    /// </summary>
+    void RenderTile(RenderScene scene, PixelBuffer target, PxRect tile)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(target);
+        using var canvas = PixelBuffer.Allocate(scene.Source.Size, clear: false, trackGcPressure: false);
+        RenderRegion(scene, canvas, tile);
+        canvas.CopyTo(tile, target, PxPoint.Origin);
+        target.IsOpaque = true;
+    }
+
     /// <summary>Conservative pixel rectangles that drawing <paramref name="annotation"/> can touch (bounding box, or a
     /// few tighter rectangles such as the four sides of an outline rectangle).</summary>
     IReadOnlyList<PxRect> Footprint(Annotation annotation, double unitScale);

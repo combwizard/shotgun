@@ -169,8 +169,10 @@ internal sealed class AnnotationPainter(SKCanvas canvas, RenderScene scene, Text
         var area = PixelateMath.Area(a.Rect, scene.Source.Size);
         if (area.IsEmpty) return true;
         int block = StyleMetrics.PixelateBlock(a.Style.Size, Scale);
-        var clip = canvas.DeviceClipBounds;
-        var visible = area.Intersect(PxRect.FromEdges(clip.Left, clip.Top, clip.Right, clip.Bottom));
+        // The clip in canvas coordinates (a sparse-canvas tile is drawn translated, SkiaImageRenderer.RenderTile). Local
+        // bounds may be outset by a pixel; that only lets a block through that the clip then cuts away.
+        var clip = canvas.LocalClipBounds;
+        var visible = area.Intersect(PxRect.FromEdges((int)Math.Floor(clip.Left), (int)Math.Floor(clip.Top), (int)Math.Ceiling(clip.Right), (int)Math.Ceiling(clip.Bottom)));
         if (visible.IsEmpty) return true;
         using var paint = new SKPaint { IsAntialias = false, Style = SKPaintStyle.Fill, BlendMode = SKBlendMode.Src };
         foreach (var b in PixelateMath.Blocks(area, block))

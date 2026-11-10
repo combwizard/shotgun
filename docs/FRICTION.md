@@ -286,3 +286,39 @@ build. All temporary code is gone.
 - **My-mistake count:** 2 (P6-1, P6-2).
 - **Runtime fix rounds:** 2 (P6-3, P6-7), each found by measurement: an A/B against the unchanged build plus runtime
   switches, and a resident-memory walk.
+
+## Phase 7: annotating on the screen (2026-11-10)
+
+The ShareX-style option (V1.md 1.4.1): the toolbar on the frozen overlay from the hotkey on, annotations anywhere on
+the frozen screen, the region as the document's crop. Stack unchanged. One rendering path: the editor window and the
+overlays share `EditorSession`, `EditorController`, the tools, the key map (`EditorKeyMap`), the chrome painter
+(`EditorChrome`), the IME client and the toolbar. Every visible run went through `tools/with-lock.ps1` with an
+isolated profile.
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P7-1 | MY-MISTAKE (tooling) | — | A Bash heredoc holding a Python edit script failed to parse again (P5-3, P6-2), and the exact-replacement helper did not find text in `OverlayManager.cs`, whose lines mix CRLF and LF: the helper guessed one line ending for the whole file. It now matches each line break as `\r?\n` and writes the edit with the break it found there. Edit scripts are written as files, never heredocs. | 2 |
+| P7-2 | MY-MISTAKE | 1 | CA1859 on a harness helper taking `IReadOnlyList<PxPoint>` (the same rule as P2-5). | 1 |
+
+### Runtime and design (found by tests, the self-tests or measurement)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P7-3 | MISSING-DOCS | **Skia's anti-aliasing depends on where a path lies on the device, not only on the clip (P2-8).** The sparse canvas renders a tile on its own: a surface of the tile's size, translated by the tile's origin (integers, exact in float). The new unit test compared that with the same tile of a full-canvas render: lines, ellipses, arrows and step circles differed in 1 to 131 pixels per tile (3,311 in one random scene at 150 %); rectangles, pen strokes, text, highlighters and pixelate did not. Separately, pixelate used `DeviceClipBounds`, which is in device coordinates and so wrong under a translation (now `LocalClipBounds`, outset rounding only lets through blocks the clip then cuts). Fix: there is one rasterisation procedure for every render. `RenderRegion` draws each tile on a surface over exactly that tile's pixels inside the canvas (the canvas' stride, no copy), translated the same way, so full canvases and single tiles are bit-identical by construction. Every golden image passed unchanged, so the editor window's pixels did not move. | 2 |
+| P7-4 | MISSING-DOCS | Avalonia 12: moving a window onto a monitor with another DPI changes its pixel size, not its DIP size, so `SizeChanged` is not raised. The toolbar was placed with its size predicted for the new DPI (1551 x 75) but came out 1560 x 74 (layout rounding), and stayed off-centre. `TopLevel.ScalingChanged` and `WindowBase.Resized` are raised; the on-screen editor places the toolbar again on either (posted, after Avalonia's re-layout). Found by `--selftest-onscreen` on a 150 % monitor. | 1 |
+| P7-5 | MY-MISTAKE | The hover snap highlight (a preview of what a click would take) was passed to the toolbar placement as "the region", so hovering a window that covered the top of the monitor sent the toolbar to the bottom before any drag. Only the region, or the rectangle being dragged out, counts now. | 1 |
+| P7-6 | MY-MISTAKE | The self-test's "move" grabbed the selected rectangle at the middle of its left edge, which is the West resize handle, and resized it. It now grabs the outline a quarter of the way along the top edge, as the editor's own tour does. | 1 |
+| P7-7 | — | **Design: the region is the document's crop of the whole frozen frame.** The capture source hands the overlay's frame to the session (no copy); annotation coordinates are frame pixels, so moving or resizing the region never touches an annotation, and region edits are undo steps like any other. The Crop tool is the Region tool (relabelled; the default at every hotkey). While there is no region, the overlay's own drag, snap and keyboard pick one (V1.md 1.3 unchanged). A dense canvas the size of the frame would have cost another frame's worth of memory (tens of MB on a four-monitor desktop, more with a bitmap copy per monitor), so the session keeps a sparse canvas: only the 256-px tiles annotations touch (256 KB each; 7 tiles for the self-test's twelve annotations). Pixels nothing touches are the frozen frame, which the overlay already shows. | — |
+| P7-8 | — | **Measured** (`--selftest-onscreen`, real desktop, 4 runs, 5 captures each): hotkey to overlay 62-91 ms; hotkey to toolbar visible 69-99 ms (medians 80-88 ms, about 8-15 ms after the overlay, which it never delays); region confirmed to shown with handles 8-29 ms (medians 15-25 ms; the tools are usable throughout, since the toolbar is up from the hotkey). 0 differing pixels in 342,000 (region 760 x 450 after resize and move) and 180,000 (a region across two monitors) compared, every run. Private working set while editing about 158 MB (the frozen frame and the slices, as while selecting, plus 1.8 MB of tiles), 111 MB 5 s after the capture. Gate (editor window path) before / after: hotkey to overlay 76.4 / 73.3 ms, confirm to editor 30.6 / 33.6 ms, cold start 274 / 280 ms, after one capture 121.8 / 121.7 MB, idle 50.8 / 48.2 MB and 128.6 / 126.6 MB, UI block during output 14.0 / 14.4 ms, exe 60.8 / 61.2 MiB. | 4 runs |
+| P7-9 | — | The 150 % monitor reported 144 DPI in the baseline gate and in the first `--selftest-onscreen` run (19:53), and 96 DPI in every run from 19:54 on, including `--selftest-dpi` (exit 3: no monitor above 100 %). No test changes a display setting. The mixed-DPI checks of `--selftest-onscreen` (toolbar at 150 %, a region on the 150 % monitor, a spanning region across 100 % and 150 %) therefore ran only in the first run, which got as far as the toolbar on that monitor (P7-4). | — |
+
+### Totals (phase 7)
+
+- **Compile-error rounds:** 3 (settings call sites after the bool became an enum, two missing usings, CA1859).
+- **Stale-knowledge count:** 0.
+- **Missing-docs count:** 2 (P7-3 device-position-dependent anti-aliasing, P7-4 no `SizeChanged` on a DPI change).
+- **My-mistake count:** 4 (P7-1, -2, -5, -6).
+- **Runtime fix rounds:** 4 (P7-3 twice, P7-4, P7-5), each found by a unit test or `--selftest-onscreen`, never by a
+  person looking at the screen.

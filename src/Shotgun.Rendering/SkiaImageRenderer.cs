@@ -9,9 +9,9 @@ namespace Shotgun.Rendering;
 /// <summary>
 /// The one renderer for screen and export (V1.md 2.3), on Skia's CPU raster backend. The canvas is rendered in
 /// fixed 256-pixel tiles: the source pixels (copied byte for byte; a non-opaque source is flattened on white), then
-/// every annotation whose footprint touches the tile, in z-order, clipped to the tile. The transform is always the
-/// identity in capture pixels and the clip is always one whole tile, so re-rendering any set of tiles produces
-/// exactly the pixels of a full render (unit-tested). Each annotation is drawn by <see cref="AnnotationPainter"/> (one
+/// every annotation whose footprint touches the tile, in z-order, clipped to the tile. Each tile is drawn on a surface of
+/// exactly that tile (translated by its whole-pixel origin), so re-rendering any set of tiles, or one tile on its own,
+/// produces exactly the pixels of a full render (unit-tested). Each annotation is drawn by <see cref="AnnotationPainter"/> (one
 /// method per kind, checked by the compiler); which tiles it touches comes from the kind's own
 /// <see cref="Annotation.Footprint"/>, cached per instance.
 /// </summary>
@@ -52,31 +52,66 @@ public sealed class SkiaImageRenderer : IImageRenderer, IDisposable
         ArgumentNullException.ThrowIfNull(canvas);
         var src = scene.Source;
         if (canvas.Size != src.Size) throw new ArgumentException($"canvas {canvas.Size} != source {src.Size}", nameof(canvas));
-        // Skia's anti-aliased scan conversion depends on the clip rectangle (the same path clipped differently can
-        // differ by a few levels at some pixels; FRICTION P2-8), so the clip is always exactly one tile.
         region = AlignToTiles(region, src.Size);
         if (region.IsEmpty) return;
+        for (int ty = region.Y; ty < region.Bottom; ty += Tile)
+        {
+            for (int tx = region.X; tx < region.Right; tx += Tile)
+            {
+                var tile = PxRect.FromEdges(tx, ty, Math.Min(tx + Tile, region.Right), Math.Min(ty + Tile, region.Bottom));
+                // A surface over just this tile's pixels inside the canvas (the canvas' stride, no copy).
+                RenderTileAt(scene, canvas.Address + (nint)((long)ty * canvas.Stride + (long)tx * 4), canvas.Stride, tile);
+            }
+        }
+    }
 
-        var info = new SKImageInfo(canvas.Width, canvas.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var surface = SKSurface.Create(info, canvas.Address, canvas.Stride) ?? throw new InvalidOperationException("SKSurface.Create failed");
+    /// <summary>
+    /// One tile into a buffer of exactly the tile's size (the sparse canvas of a whole-frame session, V1.md 1.4.1):
+    /// the same procedure <see cref="RenderRegion"/> uses for each of its tiles, so the pixels are identical.
+    /// </summary>
+    public void RenderTile(RenderScene scene, PixelBuffer target, PxRect tile)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentNullException.ThrowIfNull(target);
+        if (tile.X % Tile != 0 || tile.Y % Tile != 0 || tile.Width > Tile || tile.Height > Tile || tile != AlignToTiles(tile, scene.Source.Size))
+            throw new ArgumentException($"{tile} is not one tile of the {Tile}-px grid inside {scene.Source.Size}", nameof(tile));
+        if (target.Size != tile.Size) throw new ArgumentException($"target {target.Size} != tile {tile.Size}", nameof(target));
+        RenderTileAt(scene, target.Address, target.Stride, tile);
+        target.IsOpaque = true;
+    }
+
+    /// <summary>
+    /// The one rasterisation procedure. Skia's anti-aliased scan conversion depends on the clip rectangle (FRICTION
+    /// P2-8) and on where the path lies on the device (the same path at another device offset can differ by a few
+    /// levels at some pixels; FRICTION P7-3), so every tile is drawn on a surface of exactly that tile, with its
+    /// top-left at the tile's origin: a tile's pixels are a pure function of the scene and the tile, wherever they are
+    /// stored (a full canvas, or a sparse canvas holding single tiles).
+    /// </summary>
+    private void RenderTileAt(RenderScene scene, nint address, int stride, PxRect tile)
+    {
+        var src = scene.Source;
+        var info = new SKImageInfo(tile.Width, tile.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info, address, stride) ?? throw new InvalidOperationException("SKSurface.Create failed");
         var c = surface.Canvas;
 
         // 1. Base: the source, flattened on white (byte copy for opaque captures).
         if (src.IsOpaque)
         {
-            src.CopyTo(region, canvas, region.TopLeft);
+            unsafe
+            {
+                byte* s = (byte*)src.Address + (long)tile.Y * src.Stride + (long)tile.X * 4;
+                byte* d = (byte*)address;
+                long bytes = (long)tile.Width * 4;
+                for (int y = 0; y < tile.Height; y++) Buffer.MemoryCopy(s + (long)y * src.Stride, d + (long)y * stride, bytes, bytes);
+            }
         }
         else
         {
-            c.Save();
-            c.ClipRect(SKRect.Create(region.X, region.Y, region.Width, region.Height), SKClipOperation.Intersect, antialias: false);
             c.Clear(SKColors.White);
             var srcInfo = new SKImageInfo(src.Width, src.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var pixmap = new SKPixmap(srcInfo, src.Address, src.Stride);
             using var image = SKImage.FromPixels(pixmap);
-            var r = SKRect.Create(region.X, region.Y, region.Width, region.Height);
-            c.DrawImage(image, r, r, Exact, paint: null);
-            c.Restore();
+            c.DrawImage(image, SKRect.Create(tile.X, tile.Y, tile.Width, tile.Height), SKRect.Create(0, 0, tile.Width, tile.Height), Exact, paint: null);
         }
         if (scene.Annotations.Count == 0)
         {
@@ -84,31 +119,26 @@ public sealed class SkiaImageRenderer : IImageRenderer, IDisposable
             return;
         }
 
-        // 2. Annotations in z-order, one tile at a time (step numbers count every step, drawn or not).
+        // 2. Annotations in z-order, in capture coordinates (translated by the tile's origin), clipped to the tile. Step
+        //    numbers count every step, drawn or not.
+        c.Translate(-tile.X, -tile.Y);
         var painter = new AnnotationPainter(c, scene, Text);
-        for (int ty = region.Y; ty < region.Bottom; ty += Tile)
+        bool clipped = false;
+        int step = 0;
+        foreach (var a in scene.Annotations)
         {
-            for (int tx = region.X; tx < region.Right; tx += Tile)
+            if (a is StepAnnotation) step++;
+            if (!Touches(a, scene.UnitScale, tile)) continue;
+            if (!clipped)
             {
-                var tile = PxRect.FromEdges(tx, ty, Math.Min(tx + Tile, region.Right), Math.Min(ty + Tile, region.Bottom));
-                bool clipped = false;
-                int step = 0;
-                foreach (var a in scene.Annotations)
-                {
-                    if (a is StepAnnotation) step++;
-                    if (!Touches(a, scene.UnitScale, tile)) continue;
-                    if (!clipped)
-                    {
-                        c.Save();
-                        c.ClipRect(SKRect.Create(tile.X, tile.Y, tile.Width, tile.Height), SKClipOperation.Intersect, antialias: false);
-                        clipped = true;
-                    }
-                    painter.StepNumber = step;
-                    a.Accept(painter);
-                }
-                if (clipped) c.Restore();
+                c.Save();
+                c.ClipRect(SKRect.Create(tile.X, tile.Y, tile.Width, tile.Height), SKClipOperation.Intersect, antialias: false);
+                clipped = true;
             }
+            painter.StepNumber = step;
+            a.Accept(painter);
         }
+        if (clipped) c.Restore();
         c.Flush();
     }
 

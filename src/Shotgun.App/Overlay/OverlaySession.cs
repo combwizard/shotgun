@@ -75,12 +75,69 @@ internal sealed class OverlaySession
         }
     }
 
+    /// <summary>
+    /// Hover snapping and the snap highlight (on by default). The on-screen editor turns it off while a region exists:
+    /// the session then only tracks the cursor for the crosshair and magnifier (V1.md 1.4.1).
+    /// </summary>
+    public bool SnapEnabled
+    {
+        get => _snapEnabled;
+        set
+        {
+            if (_snapEnabled == value) return;
+            var before = Snapshot();
+            _snapEnabled = value;
+            if (!value)
+            {
+                _hasSnapHighlight = false;
+                IsAnimating = false;
+                SnapTarget = null;
+                SnapWindow = null;
+            }
+            else if (HasCursor)
+            {
+                UpdateSnapTarget(Cursor);
+            }
+            RaiseChanged(before);
+        }
+    }
+
+    private bool _snapEnabled = true;
+
+    /// <summary>
+    /// Back to choosing (on-screen editor: a region was taken over by the editor, or cleared again). The frozen frame,
+    /// the snap candidates and the cursor stay; a press, a drag and the finished state do not.
+    /// </summary>
+    public void Reset()
+    {
+        var before = Snapshot();
+        IsFinished = false;
+        IsMouseDown = false;
+        IsDragging = false;
+        DragRect = PxRect.Empty;
+        RaiseChanged(before);
+    }
+
+    /// <summary>The cursor left the overlays (it is over the toolbar): no crosshair or magnifier until it is back.</summary>
+    public void PointerLeft()
+    {
+        if (!HasCursor || IsMouseDown) return;
+        var before = Snapshot();
+        HasCursor = false;
+        RaiseChanged(before);
+    }
+
     public void PointerMoved(PxPoint p)
     {
         if (IsFinished) return;
         var before = Snapshot();
         Cursor = p;
         HasCursor = true;
+        if (!_snapEnabled && !IsMouseDown)
+        {
+            RaiseChanged(before);
+            return;
+        }
         if (IsMouseDown)
         {
             if (!IsDragging && (Math.Abs(p.X - _down.X) > DragThreshold || Math.Abs(p.Y - _down.Y) > DragThreshold)) IsDragging = true;
@@ -190,6 +247,7 @@ internal sealed class OverlaySession
 
     private void UpdateSnapTarget(PxPoint p)
     {
+        if (!_snapEnabled) return;
         var resolved = SnapGeometry.Resolve(Windows, p, Monitors);
         SnapWindow = resolved?.Window;
         var target = resolved?.Rect;

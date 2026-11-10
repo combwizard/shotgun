@@ -177,7 +177,13 @@ public sealed partial class SettingsWindow : Window
         };
         HotkeyResetButton.Click += (_, _) => ApplyChord(HotkeyChord.Default);
 
-        OpenEditorToggle.IsCheckedChanged += (_, _) => Toggle(OpenEditorToggle, OpenEditorText, v => s => s with { Capture = s.Capture with { OpenEditorAfterCapture = v } }, "open editor after capture");
+        AnnotateBox.SelectionChanged += (_, _) =>
+        {
+            var mode = AnnotateModeAt(AnnotateBox.SelectedIndex);
+            AnnotateCaption.Text = AnnotateCaptionFor(mode);
+            if (_loading || Host.Settings.Capture.Annotate == mode) return;
+            Host.UpdateSettings(s => s with { Capture = s.Capture with { Annotate = mode } }, $"annotate {mode}");
+        };
         CopyToggle.IsCheckedChanged += (_, _) => Toggle(CopyToggle, CopyText, v => s => s with { Output = s.Output with { CopyToClipboard = v } }, "copy to clipboard");
         SaveToggle.IsCheckedChanged += (_, _) => Toggle(SaveToggle, SaveText, v => s => s with { Output = s.Output with { SaveToFolder = v } }, "save to folder");
         StartupToggle.IsCheckedChanged += (_, _) =>
@@ -223,11 +229,11 @@ public sealed partial class SettingsWindow : Window
         try
         {
             var s = Host.Settings;
-            OpenEditorToggle.IsChecked = s.Capture.OpenEditorAfterCapture;
+            AnnotateBox.SelectedIndex = s.Capture.Annotate switch { AnnotateMode.OnScreen => 1, AnnotateMode.Off => 2, _ => 0 };
+            AnnotateCaption.Text = AnnotateCaptionFor(s.Capture.Annotate);
             CopyToggle.IsChecked = s.Output.CopyToClipboard;
             SaveToggle.IsChecked = s.Output.SaveToFolder;
             StartupToggle.IsChecked = s.General.LaunchAtSignIn;
-            OnOff(OpenEditorToggle, OpenEditorText);
             OnOff(CopyToggle, CopyText);
             OnOff(SaveToggle, SaveText);
             OnOff(StartupToggle, StartupText);
@@ -712,7 +718,18 @@ public sealed partial class SettingsWindow : Window
 
     // ------------------------------------------------------------------ harness access to the controls
 
-    internal ToggleSwitch OpenEditorSwitch => OpenEditorToggle;
+    internal ComboBox AnnotateCombo => AnnotateBox;
+
+    internal string AnnotateCaptionText => AnnotateCaption.Text ?? "";
+
+    internal static AnnotateMode AnnotateModeAt(int index) => index switch { 1 => AnnotateMode.OnScreen, 2 => AnnotateMode.Off, _ => AnnotateMode.Window };
+
+    private static string AnnotateCaptionFor(AnnotateMode mode) => mode switch
+    {
+        AnnotateMode.OnScreen => "The tools are on the frozen screen from the shortcut on; the region you select is what is saved",
+        AnnotateMode.Off => "A capture goes straight to the clipboard and the folder",
+        _ => "Select a region, then annotate it in the editor window",
+    };
 
     internal ToggleSwitch CopySwitch => CopyToggle;
 
