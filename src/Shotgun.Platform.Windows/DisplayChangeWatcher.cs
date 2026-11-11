@@ -63,7 +63,10 @@ public sealed unsafe class DisplayChangeWatcher : IDisposable
     {
         if (msg is WmSettingChange or WmDpiChanged)
         {
-            string why = msg == WmDpiChanged ? "WM_DPICHANGED" : wParam.Value == SpiSetWorkArea ? "WM_SETTINGCHANGE (work area)" : "WM_SETTINGCHANGE";
+            string why = msg == WmDpiChanged ? "WM_DPICHANGED"
+                : wParam.Value == SpiSetWorkArea ? "WM_SETTINGCHANGE (work area)"
+                : wParam.Value == SystemAnimations.SettingChangedAction ? "WM_SETTINGCHANGE (animations)"
+                : "WM_SETTINGCHANGE";
             try
             {
                 s_instance?.EnvironmentChanged?.Invoke(why);

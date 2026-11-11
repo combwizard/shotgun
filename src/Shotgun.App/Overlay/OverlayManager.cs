@@ -203,7 +203,7 @@ internal sealed class OverlayManager
         _warmupDone = new TaskCompletionSource();
         try
         {
-            Begin(session, Colors.DodgerBlue, tinySlices);
+            Begin(session, App.Theme.FixedAccent, tinySlices);
             // Cursor near each window's top-left so crosshair, magnifier (with its blurred shadow) and the readout
             // pill all land inside the small warm-up window and get drawn.
             foreach (var m in monitors) session.PointerMoved(m.Bounds.Position.Offset(20, 20));

@@ -235,7 +235,7 @@ public sealed class Phase3SettingsTests
         {
             Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x7B), Annotate = AnnotateMode.Off },
             Output = new OutputSettings { SaveFolder = @"\\nas\shots\Ünïcode", FileNamePattern = "{counter} {monitor}", NextCounter = 42, FolderTimeoutSeconds = 5, CopyToClipboard = false },
-            General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Dark },
+            General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Light },
         };
         store.Save(s);
         var json = fs.Text(@"C:\s\settings.json");

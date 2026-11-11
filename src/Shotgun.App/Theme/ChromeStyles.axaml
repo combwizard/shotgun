@@ -1,0 +1,107 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Shotgun.App.Theme.ChromeStyles">
+  <!-- Styles of the editor toolbar and the toast only (docs/SETTINGS.md 5.4): each of those windows loads an
+       instance, so the overlay and editor windows and their warm-up never match against them. States use the derived
+       accent states of 5.1: hover 6 % accent, selected 10 % accent with an accent glyph, pressed a 1 px shift down
+       (not a colour), disabled 45 % opacity. -->
+
+  <!-- Icon buttons: transparent until hovered, radius 5 (5.3) -->
+  <Style Selector=":is(Button).tool">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector=":is(Button).tool /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector=":is(Button).tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverFill}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector=":is(Button).tool:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+
+  <!-- The primary command (Done): accent fill, TextOnAccent glyph -->
+  <Style Selector="Button.tool.primary /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+  </Style>
+  <Style Selector="Button.tool.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+  </Style>
+  <Style Selector="Button.tool.primary TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+  </Style>
+
+  <!-- Toggle tools (tools, stroke sizes): selected = 10 % accent and an accent glyph -->
+  <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentChoiceFill}" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ToggleButton.tool TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="ToggleButton.tool:checked TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ToggleButton.tool Ellipse">
+    <Setter Property="Fill" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="ToggleButton.tool:checked Ellipse">
+    <Setter Property="Fill" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ToggleButton.tool Border">
+    <Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="ToggleButton.tool:checked Border">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector=":is(Button).tool:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+  <Style Selector=":is(Button).tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.swatch">
+    <Setter Property="Width" Value="27" />
+  </Style>
+  <Style Selector="ToggleButton.stroke">
+    <Setter Property="Width" Value="32" />
+  </Style>
+  <Style Selector="Button.zoom">
+    <Setter Property="Width" Value="50" />
+  </Style>
+  <Style Selector="Rectangle.divider">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="Height" Value="20" />
+    <Setter Property="Margin" Value="5,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Fill" Value="{DynamicResource Line}" />
+  </Style>
+
+  <!-- Text buttons on the toolbar's prompt and on toasts: small (28 px), radius 6, 13 / 500 (5.2, 5.3) -->
+  <Style Selector="Button.small">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.small:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+  <Style Selector="Button.small.accent">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+</Styles>

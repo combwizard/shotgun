@@ -9,6 +9,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
 using Shotgun.App.Editor;
+using Shotgun.App.Theme;
 using Shotgun.Core.Editor;
 using Shotgun.Core.Geometry;
 using Shotgun.Platform.Windows;
@@ -26,10 +27,12 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
     private static readonly IBrush DimBrush = new ImmutableSolidColorBrush(Color.FromArgb(140, 0, 0, 0)); // ~55 %
     private static readonly IBrush CrosshairBrush = new ImmutableSolidColorBrush(Color.FromArgb(110, 255, 255, 255));
     private static readonly IBrush GridBrush = new ImmutableSolidColorBrush(Color.FromArgb(56, 128, 128, 128));
-    private static readonly IBrush PillBrush = new ImmutableSolidColorBrush(Color.FromArgb(235, 28, 28, 28));
-    private static readonly IBrush PillStroke = new ImmutableSolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+    // The readout pill is Overlay chrome on the screen: the dark palette whatever the app theme (docs/SETTINGS.md 5).
+    private static readonly IBrush PillBrush = new ImmutableSolidColorBrush(Palette.Wash(Palette.ScreenChrome.Overlay, 0.92));
+    private static readonly IBrush PillStroke = new ImmutableSolidColorBrush(Palette.ScreenChrome.Line2);
+    private static readonly IBrush PillText = new ImmutableSolidColorBrush(Palette.ScreenChrome.TextPrimary);
     private static readonly IBrush MagBorder = new ImmutableSolidColorBrush(Color.FromArgb(200, 255, 255, 255));
-    private static readonly IBrush InfoBrush = new ImmutableSolidColorBrush(Color.FromArgb(200, 255, 255, 255));
+    private static readonly IBrush InfoBrush = new ImmutableSolidColorBrush(Palette.ScreenChrome.TextSoft);
     private static readonly Typeface UiTypeface = new("Segoe UI Variable Text, Segoe UI");
     private static readonly Typeface UiTypefaceBold = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyle.Normal, FontWeight.SemiBold, FontStretch.Normal);
 
@@ -453,7 +456,7 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
         string dims = hl is { } m ? string.Create(CultureInfo.InvariantCulture, $"{m.Width} × {m.Height}") : "—";
         uint rgb = session.Frame.PixelAt(c.X, c.Y);
         string info = string.Create(CultureInfo.InvariantCulture, $"{c.X}, {c.Y}   #{rgb:X6}");
-        var ftDims = new FormattedText(dims, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypefaceBold, 13, Brushes.White);
+        var ftDims = new FormattedText(dims, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypefaceBold, 13, PillText);
         var ftInfo = new FormattedText(info, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface, 11, InfoBrush);
         var pill = new Rect(magL.X, magL.Bottom + 6, magL.Width, pillH / scale);
         using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))

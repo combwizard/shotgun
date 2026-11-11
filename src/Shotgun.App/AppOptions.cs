@@ -37,6 +37,15 @@ internal sealed class AppOptions
     /// <summary>--selftest-settings: opens Settings and drives every control through its own handlers.</summary>
     public bool SelfTestSettings { get; private set; }
 
+    /// <summary>--selftest-theme: the look (docs/SETTINGS.md 5): Fluent re-coloured with the Shotgun accent in both themes,
+    /// toolbar and toast on the tokens, text contrast for every accent candidate; with --shots-dir the accent sample
+    /// sheets (synthetic content only).</summary>
+    public bool SelfTestTheme { get; private set; }
+
+    /// <summary>--accent NAME: another accent candidate (orange, violet, pink, blue), in-app, for automated sample runs
+    /// only; never written to the profile.</summary>
+    public string? Accent { get; private set; }
+
     /// <summary>--selftest-capture: GDI vs DXGI on the same static content (our own window), per-output timing, access-lost recovery, HDR state.</summary>
     public bool SelfTestCapture { get; private set; }
 
@@ -92,7 +101,8 @@ internal sealed class AppOptions
     /// <summary>--debug-log-titles: allow window titles in the log (off by default).</summary>
     public bool DebugLogTitles { get; private set; }
 
-    /// <summary>--shots-dir DIR: --selftest-dpi also writes dpi_*.png evidence there (real desktop: keep local).</summary>
+    /// <summary>--shots-dir DIR: --selftest-dpi also writes dpi_*.png evidence there (real desktop: keep local);
+    /// --selftest-theme writes its accent sample sheets there (synthetic content).</summary>
     public string? ShotsDir { get; private set; }
 
     // ---- internal, used by the --measure parent for its children
@@ -105,7 +115,7 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestSpoolRecovery || SelfTestCapture
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
         || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
@@ -117,6 +127,7 @@ internal sealed class AppOptions
         SelfTestOnScreen ? "onscreen-test" :
         SelfTestOutput ? "output-test" :
         SelfTestSettings ? "settings-test" :
+        SelfTestTheme ? "theme-test" :
         SelfTestCapture ? "capture-test" :
         SelfTestSpoolRecovery ? "spool-recovery" :
         SelfTestFaults ? "faults-test" :
@@ -156,6 +167,8 @@ internal sealed class AppOptions
                 case "--selftest-onscreen": o.SelfTestOnScreen = true; break;
                 case "--selftest-output": o.SelfTestOutput = true; break;
                 case "--selftest-settings": o.SelfTestSettings = true; break;
+                case "--selftest-theme": o.SelfTestTheme = true; break;
+                case "--accent": o.Accent = Next(); break;
                 case "--selftest-capture": o.SelfTestCapture = true; break;
                 case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
                 case "--selftest-faults": o.SelfTestFaults = true; break;
@@ -210,6 +223,12 @@ internal sealed class AppOptions
         foreach (var (name, v) in new[] { ("--exit-after", o.ExitAfterSeconds), ("--idle-seconds", (double?)o.IdleSeconds), ("--idle-measure", o.IdleMeasureSeconds), ("--post-wait", (double?)o.PostWaitSeconds) })
         {
             if (v is { } s && (!double.IsFinite(s) || s < 0 || s > 86_400)) throw new FormatException($"{name} must be 0..86400 seconds, got {s}");
+        }
+        if (o.Accent != null)
+        {
+            if (!o.IsAutomated) throw new FormatException("--accent is for automated sample runs only (--selftest*)");
+            if (Theme.AccentCandidates.Find(o.Accent) == null)
+                throw new FormatException($"--accent expects one of {string.Join(", ", Theme.AccentCandidates.All.Select(c => c.Name))}, got '{o.Accent}'");
         }
         if (o.FakeTarget != null && o.ProfileDir == null)
             throw new FormatException("--fake-target needs --profile-dir (a fake target is for testing; it must never meet the real profile)");

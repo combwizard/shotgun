@@ -28,6 +28,24 @@ public sealed class SettingsStoreTests
         Assert.True(r.Settings.Output.CopyToClipboard);
         Assert.True(r.Settings.Output.SaveToFolder);
         Assert.False(r.Settings.General.LaunchAtSignIn);
+        Assert.Equal(ThemePreference.Dark, r.Settings.General.Theme); // dark by default for a new profile (docs/SETTINGS.md 5)
+    }
+
+    [Theory]
+    [InlineData("System", ThemePreference.System)]
+    [InlineData("Light", ThemePreference.Light)]
+    [InlineData("Dark", ThemePreference.Dark)]
+    public void A_saved_theme_is_kept_whatever_the_default(string word, ThemePreference expected)
+    {
+        // The default became Dark; a file that says System (the old default) still follows Windows, unchanged on disk.
+        var (store, fs, _) = Make();
+        string content = $$"""{ "version": 2, "general": { "theme": "{{word}}" } }""";
+        fs.Put(File, content);
+        var r = store.Load();
+        Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
+        Assert.Empty(r.Issues);
+        Assert.Equal(expected, r.Settings.General.Theme);
+        Assert.Equal(content, fs.Text(File));
     }
 
     [Fact]
@@ -39,7 +57,7 @@ public sealed class SettingsStoreTests
             Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 'X'), Annotate = AnnotateMode.OnScreen },
             Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = true, SaveFolder = @"\\nas\shots", FileNamePattern = "{yyyy}{MM}{dd}-{counter}", FolderTimeoutSeconds = 20 },
             Editor = new EditorSettings { DefaultColor = "#FF0000", DefaultStroke = StrokeSize.Large },
-            General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Dark },
+            General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Light },
         };
         store.Save(custom);
         var r = store.Load();
@@ -55,7 +73,7 @@ public sealed class SettingsStoreTests
         store.Save(new AppSettings());
         var json = fs.Text(File);
         Assert.Contains("\"hotkey\": \"Ctrl+PrtScn\"", json, StringComparison.Ordinal);
-        Assert.Contains("\"theme\": \"System\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"theme\": \"Dark\"", json, StringComparison.Ordinal);
         Assert.Contains("\"annotate\": \"Window\"", json, StringComparison.Ordinal);
         Assert.DoesNotContain("openEditorAfterCapture", json, StringComparison.Ordinal);
         Assert.Contains("\"version\": 2", json, StringComparison.Ordinal);
@@ -116,7 +134,7 @@ public sealed class SettingsStoreTests
         var r = store.Load();
         Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
         Assert.Null(r.QuarantinedPath);
-        Assert.Equal(ThemePreference.System, r.Settings.General.Theme);
+        Assert.Equal(ThemePreference.Dark, r.Settings.General.Theme);
         Assert.Equal(new AppSettings(), r.Settings);
         Assert.Contains(r.Issues, i => i.Contains("Purple", StringComparison.Ordinal) && i.Contains("ThemePreference", StringComparison.Ordinal));
         Assert.True(fs.FileExists(File));

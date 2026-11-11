@@ -62,6 +62,26 @@ public static unsafe class Dwm
         PInvoke.DwmSetWindowAttribute(new HWND(hwnd), DWMWINDOWATTRIBUTE.DWMWA_WINDOW_CORNER_PREFERENCE, &v, (uint)sizeof(DWM_WINDOW_CORNER_PREFERENCE));
     }
 
+    /// <summary>
+    /// DWMWA_BORDER_COLOR (Windows 11): the colour of the 1 px border DWM draws around one of our windows, as
+    /// 0x00BBGGRR. Solid windows (toolbar, toast) get their <c>Line2</c> border this way, so it follows DWM's rounded
+    /// corners exactly.
+    /// </summary>
+    public static bool SetBorderColor(nint hwnd, uint colorRef)
+    {
+        if (!IsOwnWindow(hwnd)) return false;
+        uint v = colorRef;
+        return PInvoke.DwmSetWindowAttribute(new HWND(hwnd), DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, &v, sizeof(uint)).Succeeded;
+    }
+
+    /// <summary>The DWMWA_BORDER_COLOR of one of our windows (0x00BBGGRR), or null when DWM does not report it.</summary>
+    public static uint? GetBorderColor(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return null;
+        uint v = 0;
+        return PInvoke.DwmGetWindowAttribute(new HWND(hwnd), DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, &v, sizeof(uint)).Succeeded ? v : null;
+    }
+
     public static int GetSystemBackdrop(nint hwnd)
     {
         int v = -1;

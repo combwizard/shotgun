@@ -16,7 +16,7 @@ public sealed class SettingsSchemaTests
         new SettingDescriptor<bool>(new("output.copyToClipboard"), "Copy to the clipboard", "", EditorHint.Toggle,
             new(s => s.Output.CopyToClipboard, (s, v) => s with { Output = s.Output with { CopyToClipboard = v } }), true),
         new SettingDescriptor<ThemePreference>(new("general.theme"), "App theme", "", EditorHint.Choice,
-            new(s => s.General.Theme, (s, v) => s with { General = s.General with { Theme = v } }), ThemePreference.System)
+            new(s => s.General.Theme, (s, v) => s with { General = s.General with { Theme = v } }), ThemePreference.Dark)
         {
             Choices = [new(ThemePreference.Dark, "Dark", null), new(ThemePreference.Light, "Light", null), new(ThemePreference.System, "Follow Windows", null)],
         },
@@ -38,7 +38,7 @@ public sealed class SettingsSchemaTests
     {
         Capture = new CaptureSettings { Annotate = AnnotateMode.OnScreen },
         Output = new OutputSettings { CopyToClipboard = false, SaveFolder = @"\\nas\shots", FolderTimeoutSeconds = 30, FileNamePattern = "{counter}" },
-        General = new GeneralSettings { Theme = ThemePreference.Dark },
+        General = new GeneralSettings { Theme = ThemePreference.Light },
     };
 
     public static TheoryData<int> Indexes()

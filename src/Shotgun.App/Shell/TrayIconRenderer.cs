@@ -1,13 +1,15 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 
 namespace Shotgun.App;
 
 /// <summary>
-/// Draws the app icon procedurally (no binary art in the repo): a rounded square in Windows blue with a white
-/// capture frame (corner brackets) and a crosshair. Anti-aliased by coverage; rendered at 32 px for the tray.
+/// Draws the app icon procedurally (no binary art in the repo): a rounded square in the Shotgun accent (the dark
+/// theme's, like the overlay frame: the icon does not change with the app theme; docs/SETTINGS.md 5.1) with a capture
+/// frame (corner brackets) and a crosshair in TextOnAccent. Anti-aliased by coverage; rendered at 32 px for the tray.
 /// </summary>
 internal static class TrayIconRenderer
 {
@@ -20,7 +22,9 @@ internal static class TrayIconRenderer
     /// <summary>The same icon as a bitmap (32 px, shown at 16 DIP in toasts and the Settings header: crisp up to 200 %).</summary>
     public static Bitmap AppIconBitmap => s_bitmap ??= Create(32);
 
-    public static unsafe Bitmap Create(int n)
+    public static Bitmap Create(int n) => Create(n, App.Theme.FixedAccent, App.Theme.DarkPalette.TextOnAccent);
+
+    public static unsafe Bitmap Create(int n, Color fill, Color glyph)
     {
         var wb = new WriteableBitmap(new PixelSize(n, n), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
         using var fb = wb.Lock();
@@ -44,8 +48,8 @@ internal static class TrayIconRenderer
                     }
                 }
                 double a = bg / (double)(ss * ss), w = bg == 0 ? 0 : fg / (double)bg;
-                // Blend white glyph over #0078D4, then premultiply by coverage.
-                double r = (0x00 * (1 - w) + 255 * w) * a, g = (0x78 * (1 - w) + 255 * w) * a, b = (0xD4 * (1 - w) + 255 * w) * a;
+                // Blend the glyph over the fill, then premultiply by coverage.
+                double r = (fill.R * (1 - w) + glyph.R * w) * a, g = (fill.G * (1 - w) + glyph.G * w) * a, b = (fill.B * (1 - w) + glyph.B * w) * a;
                 p[y * stride + x] = ((uint)Math.Round(a * 255) << 24) | ((uint)Math.Round(r) << 16) | ((uint)Math.Round(g) << 8) | (uint)Math.Round(b);
             }
         }

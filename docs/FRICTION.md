@@ -358,3 +358,40 @@ file. Stack unchanged. Every visible run went through `tools/with-lock.ps1` with
 - **Missing-docs count:** 1 (P8-5 `JsonReaderException`).
 - **My-mistake count:** 3 (P8-1, P8-2, P8-3).
 - **Runtime fix rounds:** 0: every unit test except P8-5 passed on its first run, and every self-test passed first time.
+
+## Phase 9: look (settings redesign phase 2, 2026-11-11)
+
+`docs/SETTINGS.md` section 5 for the editor toolbar, the toasts and the overlay: Shotgun's own palette and one accent
+(provisionally orange) as theme resources built in code (`src/Shotgun.App/Theme/`), the Fluent theme re-coloured
+through `FluentTheme.Palettes`, a solid toolbar and toast, Dark for a new profile, reduced motion from
+`SPI_GETCLIENTAREAANIMATION`, and `--selftest-theme` with the accent sample sheets. The old Settings window only picks
+up the new token values. Stack unchanged. Every visible run went through `tools/with-lock.ps1` with an isolated
+profile.
+
+### Build rounds
+
+| # | Tag | Errors | What | Iterations |
+| --- | --- | --- | --- | --- |
+| P9-1 | MY-MISTAKE (tooling) | — | Three shell slips. `--shots-dir screenshots\theme` passed unquoted through the Bash tool lost its backslash (the sheets went to a new `screenshotstheme` folder, deleted); a Python edit script turned `screenshots\theme` in a README line into a tab (fixed with the edit tool); a PowerShell `if` returned a one-element array as a string, which splatting then passed to the app as single characters (every self-test of that batch exited 2 at once, nothing ran). | 3 |
+| P9-2 | STALE-KNOWLEDGE | 2 | `Bitmap.Save(string)` is obsolete in Avalonia 12 (CS0618): `Save(path, PngBitmapEncoderOptions.Default)`. | 1 |
+| P9-3 | MY-MISTAKE | 5 | CA1859 twice (private helpers returning `Control` instead of `Border`), CA1822 (a dictionary builder that touched no instance state), CS0103 (`StrokeSize` is in `Shotgun.Core.Settings`, not `Shotgun.Core.Editor`). | 1 |
+
+### Runtime and design (found by the self-tests and the sample sheets)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| P9-4 | — | **`FluentTheme.Palettes` works as inferred**, checked in the 12.1.6 assembly and by `--selftest-theme`. FluentTheme's resources merge `BaseColorsPalette`, then `SystemAccentColors` (which reads the Windows accent), then `ColorPaletteResourcesCollection`; the last merged dictionary wins, so a `ColorPaletteResources` per variant with `Accent` set serves `SystemAccentColor` and its six shades (computed by the same `CalculateAccentShades` HSL steps), and every Fluent accent brush (`ToggleSwitchFillOn`, `SliderTrackValueFill`, `SliderThumbBackground`, `AccentButtonBackground`, `SystemControlHighlightAccentBrush`) follows it in both variants; the rendered switch, slider and accent button show it. Not covered by the palette: `SystemControlFocusVisualPrimaryBrush` is `SystemBaseHighColor` (white or black), not an accent brush; `AccentButtonForeground` and `ToggleSwitchKnobFillOn` are white (2.9:1 on the dark orange); the light theme's `AccentButtonBackgroundPointerOver` is the lighter `SystemAccentColorLight1` (white text drops below 4.5:1). Those are re-pointed at Shotgun tokens in the app's theme dictionaries (`ShotgunTheme.Aliases`); `AccentHover` is Light1 in dark and Dark1 in light, and the self-test checks it equals Fluent's own shade. | 1 |
+| P9-5 | MISSING-DOCS | With no `TransparencyLevelHint`, a Win32 window reports `ActualTransparencyLevel` **Transparent** (a surface with alpha, no backdrop), not None. The self-test checks what matters: no hint, no blur, acrylic or Mica, an opaque background brush. | 1 |
+| P9-6 | MISSING-DOCS | `DWMWA_BORDER_COLOR` can be set (`DwmSetWindowAttribute` succeeds) but `DwmGetWindowAttribute` does not report it, so the self-test checks the colour the window set (`FrameBorderColor`, Line2 composed over Overlay: DWM takes an opaque COLORREF). | 1 |
+| P9-7 | MISSING-DOCS | **Rendering the sample sheets.** (1) An `Image` whose source is a `RenderTargetBitmap` with a DPI other than 96 draws only its top-left part, magnified (the source rect is taken in DIPs of one and pixels of the other): every render is copied into a 96 DPI `WriteableBitmap` and shown at 1/scale. (2) Text rendered onto a transparent render target loses its anti-aliasing (the light theme's toolbar glyphs came out ragged): the toolbar's root border now has the Overlay fill too. (3) A size-to-content window is capped at the screen size (`MaxAutoSizeHint`), which cut the first sheets off at the bottom: the sheet sits in a `Canvas` inside its own `VisualLayerManager` (`EnableAdornerLayer`), which is what is rendered. | 3 |
+| P9-8 | MISSING-DOCS | **The focus ring was cut off.** `AdornerLayer.IsClipEnabled` (attached to the adorner, default true) clips an adorner to its control's bounds. Fluent's ring sits inside the control (margin 0), so it never shows; a ring 2 px outside the control (spec 2.4, margin -4) was clipped away completely, or partly while the sheet window was capped. The app-level focus adorner template (rounded, radius 9, `SystemControlFocusVisual*` resources) sets `AdornerLayer.IsClipEnabled="False"`. A ring next to a scroll viewer's edge can now draw over it, as WinUI's do. | 2 |
+| P9-9 | — | **Design: tokens in code.** The palette is data (`Palette`, `AccentCandidates`), and `ShotgunTheme` builds one theme dictionary per variant with a brush per token, so the accent is defined once per theme and every derived state (hover, selected, choice card, ring, AccentHover) is computed from it; XAML cannot compute colours. Old token names map onto the palette (`CardBackground` = Bg3, `SubtleSelected` = 8 % accent, `AccentFill` = Accent, ...). Application styles went from 26 to 4 (focus adorner, glyph, key cap, tooltip hint): the toolbar's and toast's styles are in `Theme/ChromeStyles.axaml`, which only those two windows load. | — |
+| P9-10 | — | **Measured** (`tools/gate.ps1`, 5 runs; P8-10's numbers in brackets): cold start to tray 260.4 ms [256.6], hotkey to overlay 75.6 ms [76.0], confirm to editor 32.6 ms [39.9], after one capture 121.6 MB [113.3], idle 50.0 MB private working set and 126.4 MB private bytes [48.2, 126.7], UI block during output 13.1 ms [29.3], exe 61.6 MiB [61.3]; every budget passed. Application styles went from 26 to 4 and the theme dictionaries are built in code at start-up (about 50 brushes per theme). The after-capture figure is back at phase 7's 121.7 MB; it varies by several MB between gate runs. The default `publish\self-contained` was in use again, so this build was published with the same command to `publish\self-contained-next`, and the self-tests and the gate ran on that. `--selftest-dpi`, `--selftest-wysiwyg` and `--selftest-onscreen` passed every check and exited 3: no monitor was above 100 % during this phase (as in P1-27 and P7-9). | 1 gate run |
+
+### Totals (phase 9)
+
+- **Compile-error rounds:** 2 (P9-2 and P9-3 in one round, then one more for the obsolete `Save`).
+- **Stale-knowledge count:** 1 (P9-2 `Bitmap.Save(string)` obsolete).
+- **Missing-docs count:** 4 (P9-5 Transparent without a hint, P9-6 DWM border colour not readable, P9-7 sample rendering, P9-8 adorner clipping).
+- **My-mistake count:** 2 (P9-1, P9-3).
+- **Runtime fix rounds:** 5, all in `--selftest-theme` and its sample sheets (P9-5, P9-7 three times, P9-8); the existing self-tests and the gate passed on their first run.

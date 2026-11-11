@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Shotgun.App.Theme;
 using Shotgun.Core.Editor;
 using Shotgun.Core.Settings;
 using Shotgun.Platform.Windows;
@@ -15,8 +16,9 @@ using Shotgun.Platform.Windows;
 namespace Shotgun.App.Editor;
 
 /// <summary>
-/// The floating toolbar attached to the editor (V1.md 1.4): acrylic, Segoe Fluent Icons, hover / pressed / selected
-/// states, tooltips with shortcuts. Tool buttons come from the <see cref="EditorToolRegistry"/>, the palette from
+/// The floating toolbar attached to the editor (V1.md 1.4): solid <c>Overlay</c> fill with a <c>Line2</c> border
+/// (docs/SETTINGS.md 5), Segoe Fluent Icons, hover / pressed / selected states in the derived accent states, tooltips
+/// with shortcuts. Tool buttons come from the <see cref="EditorToolRegistry"/>, the palette from
 /// <see cref="EditorPalette"/>. The window never takes activation (WS_EX_NOACTIVATE), so clicking it leaves focus,
 /// the IME and the text caret in the editor.
 /// </summary>
@@ -67,8 +69,8 @@ public sealed partial class EditorToolbar : Window
         _promptHint = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         _promptHint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("TextSecondary"));
         var promptTitle = new TextBlock { Text = "Discard your edits?", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        var keep = new Button { Content = "Keep editing", Padding = new Thickness(12, 4), VerticalAlignment = VerticalAlignment.Center };
-        var discard = new Button { Content = "Discard", Classes = { "accent" }, Padding = new Thickness(12, 4), MinWidth = 72, VerticalAlignment = VerticalAlignment.Center };
+        var keep = new Button { Content = "Keep editing", Classes = { "small" }, VerticalAlignment = VerticalAlignment.Center };
+        var discard = new Button { Content = "Discard", Classes = { "small", "accent" }, MinWidth = 72, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         keep.Click += (_, _) => PromptKeep?.Invoke();
         discard.Click += (_, _) => PromptDiscard?.Invoke();
         _promptRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(18, 4, 4, 2), IsVisible = false, Children = { promptTitle, _promptHint, keep, discard } };
@@ -82,6 +84,7 @@ public sealed partial class EditorToolbar : Window
             e.Pointer.Capture(null);
         };
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
+        ActualThemeVariantChanged += (_, _) => ApplyFrameTheme();
     }
 
     internal event Action<EditorCommand>? CommandInvoked;
@@ -422,6 +425,23 @@ public sealed partial class EditorToolbar : Window
         StrokePanel.Opacity = target || use.HasFlag(ToolStyleUse.Stroke) ? 1 : 0.45;
     }
 
+    /// <summary>
+    /// The accent sample sheets (--selftest-theme): shows a tool, a stroke size and a colour as selected without an
+    /// editor session. The next session's <see cref="Refresh"/> sets every state again.
+    /// </summary>
+    internal void ShowSampleState(IEditorTool tool, StrokeSize stroke, string colorKey, Color accent)
+    {
+        Refresh(null, 1, accent);
+        foreach (var (t, button) in _toolButtons) button.IsChecked = ReferenceEquals(t, tool);
+        foreach (var (size, button) in _strokes) button.IsChecked = size == stroke;
+        foreach (var (key, _, ring, _) in _swatches) ring.IsVisible = key == colorKey;
+        SwatchPanel.Opacity = 1;
+        StrokePanel.Opacity = 1;
+    }
+
+    /// <summary>The toolbar's content (its window adds the Overlay background and DWM's border).</summary>
+    internal Control Root => (Control)Content!;
+
     // ------------------------------------------------------------------ window
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -470,9 +490,22 @@ public sealed partial class EditorToolbar : Window
         base.OnLoaded(e);
         if (TryGetPlatformHandle()?.Handle is { } h && h != 0)
         {
-            Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+            ApplyFrameTheme();
             Dwm.SetNoActivate(h);
         }
+    }
+
+    /// <summary>The colour DWM draws the 1 px border in (Line2 over Overlay of the current theme; harness).</summary>
+    internal Color FrameBorderColor { get; private set; }
+
+    /// <summary>Dark title-bar mode and the Line2 border, for the current theme (our own window only).</summary>
+    internal void ApplyFrameTheme()
+    {
+        var h = TryGetPlatformHandle()?.Handle ?? 0;
+        if (h == 0) return;
+        Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark);
+        FrameBorderColor = App.Theme.For(ActualThemeVariant).OverlayBorder;
+        Dwm.SetBorderColor(h, Palette.ColorRef(FrameBorderColor));
     }
 }
 

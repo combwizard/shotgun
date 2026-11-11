@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:theme="using:Shotgun.App.Theme"
         x:Class="Shotgun.App.Editor.EditorToolbar"
         Title="Shotgun tools"
         WindowDecorations="BorderOnly"
@@ -12,14 +13,19 @@
         ShowActivated="False"
         SizeToContent="WidthAndHeight"
         WindowStartupLocation="Manual"
-        TransparencyLevelHint="AcrylicBlur, None"
-        TransparencyBackgroundFallback="{DynamicResource ToolbarBackground}"
-        Background="{DynamicResource ToolbarTint}"
+        Background="{DynamicResource Overlay}"
         FontFamily="{StaticResource UiFont}">
+  <!-- Solid (docs/SETTINGS.md 5): Overlay fill, and a Line2 border that DWM draws around the rounded window
+       (DWMWA_BORDER_COLOR, set in code). No transparency level. -->
+  <Window.Styles>
+    <theme:ChromeStyles />
+  </Window.Styles>
   <!-- Tool buttons are generated from the EditorToolRegistry (seam 2); palette and stroke sizes from EditorPalette.
        One row (~1100 DIP) where the work area allows; on narrower work areas (a 1366x768 laptop at 125 % is 1093 DIP)
        the palette and stroke sizes move to a second row and the toolbar is ~760 DIP wide, every function still there. -->
-  <Border Padding="6,6">
+  <!-- The Overlay fill is repeated on the root so an off-screen render of the content (the accent sample sheets) is
+       opaque: text rendered onto a transparent surface loses its anti-aliasing. -->
+  <Border Padding="6,6" Background="{DynamicResource Overlay}">
     <StackPanel x:Name="Rows" Spacing="4">
     <StackPanel x:Name="Row1" Orientation="Horizontal" Spacing="2">
       <Border x:Name="Grip" Width="16" Height="36" Background="Transparent" Cursor="SizeAll"
@@ -47,7 +53,7 @@
         <TextBlock Classes="glyph" Text="&#xE7A6;" />
       </Button>
       <Button x:Name="ZoomButton" Classes="tool zoom" ToolTip.Tip="Zoom: fit (Ctrl+0) or 100 % (Ctrl+1). Ctrl+wheel zooms">
-        <TextBlock x:Name="ZoomText" Text="100%" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <TextBlock x:Name="ZoomText" Text="100%" FontSize="12" FontFamily="{StaticResource MonoFont}" HorizontalAlignment="Center" VerticalAlignment="Center" />
       </Button>
 
       <Rectangle Classes="divider" />

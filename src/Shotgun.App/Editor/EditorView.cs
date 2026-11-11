@@ -94,7 +94,7 @@ internal sealed class EditorView : Control, IEditorImeHost
     public IBrush Backdrop { get; set; } = new ImmutableSolidColorBrush(Color.FromRgb(32, 32, 32));
 
     /// <summary>Accent colour for selection chrome.</summary>
-    public Func<Color> Accent { get; set; } = () => Color.FromRgb(0, 120, 212);
+    public Func<Color> Accent { get; set; } = () => App.Theme.FixedAccent;
 
     public EditorController? Controller => _controller;
 

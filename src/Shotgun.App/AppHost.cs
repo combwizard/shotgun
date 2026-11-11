@@ -11,6 +11,7 @@ using Shotgun.App.Harness;
 using Shotgun.App.Output;
 using Shotgun.App.Overlay;
 using Shotgun.App.Settings;
+using Shotgun.App.Theme;
 using Shotgun.Core.Capture;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Editor;
@@ -99,7 +100,21 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     public nint MessageHwnd => _hotkeys?.Handle ?? 0;
 
-    public Color Accent { get; private set; } = Color.FromRgb(0, 120, 212);
+    /// <summary>
+    /// The accent of the overlay frame, the editor's selection chrome and the <c>"accent"</c> annotation colour: one
+    /// fixed colour, the dark theme's accent, whatever the app theme and the Windows accent (docs/SETTINGS.md 5.1).
+    /// Window chrome uses the per-theme <c>Accent</c> token instead.
+    /// </summary>
+    public Color Accent => App.Theme.FixedAccent;
+
+    /// <summary>Windows has animations turned off (SPI_GETCLIENTAREAANIMATION, re-read on WM_SETTINGCHANGE), or the
+    /// harness said so (<see cref="ReducedMotionOverride"/>): decorative motion is off (docs/SETTINGS.md 5.3).</summary>
+    public bool ReducedMotion => ReducedMotionOverride ?? _systemReducedMotion;
+
+    /// <summary>Harness only: overrides what Windows says, in-app (the system setting is never touched).</summary>
+    public bool? ReducedMotionOverride { get; set; }
+
+    private bool _systemReducedMotion;
 
     public OverlayManager Overlays { get; } = new();
 
@@ -173,6 +188,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         InstallCrashHandlers();
         if (Options.SelfTestFaults) Faults = new FaultPlan();
         ApplyForcedTheme();
+        ApplyAccentOption();
+        RefreshReducedMotion("start-up");
+        Toasts.ReducedMotion = () => ReducedMotion;
         LoadSettings();
         // Queued before the warm-up (whose overlay step fails on purpose in this mode): it must still be shown after it.
         if (Faults != null) ShowStartupToast(new ToastContent(ToastKind.Info, "Fault test: startup toast", null, null, null, [], TimeSpan.FromSeconds(2), IsOutput: false));
@@ -195,12 +213,6 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else
         {
             RegisterCaptureHotkey();
-        }
-
-        if (_app.PlatformSettings is { } ps)
-        {
-            Accent = ps.GetColorValues().AccentColor1;
-            ps.ColorValuesChanged += (_, v) => Accent = v.AccentColor1;
         }
 
         Compose();
@@ -278,6 +290,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else if (Options.SelfTestOnScreen) _ = OnScreenSelfTest.RunAsync(this);
         else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
         else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
+        else if (Options.SelfTestTheme) _ = ThemeSelfTest.RunAsync(this);
         else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
         else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
         else if (Options.SelfTestFaults) _ = FaultSelfTest.RunAsync(this);
@@ -504,6 +517,23 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         if (Options.ForceTheme is not { } ft) return;
         _app.RequestedThemeVariant = ft == "light" ? ThemeVariant.Light : ThemeVariant.Dark;
         Log.Info($"--force-theme {ft}: RequestedThemeVariant = {_app.RequestedThemeVariant}");
+    }
+
+    /// <summary>--accent NAME (automated runs only): another accent candidate, in-app, for sample runs.</summary>
+    private void ApplyAccentOption()
+    {
+        if (Options.Accent is not { } name) return;
+        var candidate = AccentCandidates.Find(name) ?? throw new InvalidOperationException($"unknown accent '{name}'");
+        App.Theme.Apply(candidate);
+        Log.Info($"--accent {candidate}: applied in-app");
+    }
+
+    private void RefreshReducedMotion(string why)
+    {
+        bool reduced = !SystemAnimations.ClientAreaAnimationEnabled();
+        if (reduced == _systemReducedMotion && why != "start-up") return;
+        _systemReducedMotion = reduced;
+        Log.Info($"Windows animations {(reduced ? "off: reduced motion" : "on")} ({why})");
     }
 
     private void SetThemeVariant(ThemePreference p) => _app.RequestedThemeVariant = p switch
@@ -1054,6 +1084,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     /// </summary>
     private void OnDisplayEnvironmentChanged(string why)
     {
+        if (why.StartsWith("WM_SETTINGCHANGE", StringComparison.Ordinal)) RefreshReducedMotion(why);
         _layoutWhy = why;
         _layoutTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => RefreshMonitorLayout());
         _layoutTimer.Stop();

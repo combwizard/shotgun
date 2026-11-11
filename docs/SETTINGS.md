@@ -357,14 +357,25 @@ where they exist and get these values.
 
 - **Accent.** One colour per theme. Every accent state derives from it: 3% `Ink` wash for hover on rail and
   list items; 6% accent fill and 40% accent border for a hovered choice card; 8% fill for a selected rail or
-  list item; 10% fill and 60% border for a selected choice card; 18% as the 3 px focus ring of inputs. Pressed
-  is a 1 px shift down, not a colour.
+  list item; 10% fill and 60% border for a selected choice card; 18% as the 3 px focus ring of inputs. The
+  fills are translucent and sit on an opaque base (`Bg2` for choice cards). `AccentHover`, for the accent
+  button, is the lighter Fluent shade in dark and the darker one in light, so the text on it stays readable.
+  Pressed is a 1 px shift down, not a colour.
+- Editor toolbar states: hover 6% accent fill; selected tool 10% accent fill with an accent glyph; pressed a
+  1 px shift; disabled 45% opacity. (The 3% `Ink` wash is too faint on the toolbar's dark fill.)
 - The accent is chosen from samples: a theme self-test renders a sample sheet (a settings card, the toolbar
   and a selection frame, dark and light) for each candidate. Candidates: orange `#f86b33` / `#a8360f`, plus
   two or three others.
 - The Fluent theme stays the base and is re-coloured through `FluentTheme.Palettes` (one
-  `ColorPaletteResources` per variant, with `Accent` set) and the `SystemAccentColor*` resources, so switches,
-  sliders and built-in focus visuals use the Shotgun accent and not the Windows one.
+  `ColorPaletteResources` per variant, with `Accent` set), so switches, sliders and accent buttons use the
+  Shotgun accent and not the Windows one (`src/Shotgun.App/Theme/`). The palette does not cover three things,
+  which are overridden: Fluent's focus brush is white or black, not the accent; its text on an accent button
+  and its switch knob are white, which fails contrast on the dark accent (both use `TextOnAccent`); and its
+  light-theme accent hover is the lighter shade (see `AccentHover`).
+- The keyboard focus ring is an adorner drawn outside the control with the adorner layer's clipping off;
+  with clipping on, the ring is cut away. A ring may therefore overlap the edge of a scroll area.
+- The toolbar and toast border is `Line2` composed over `Overlay` and set through DWM, which takes an opaque
+  colour and follows the rounded corners. Their windows have no backdrop (no blur, acrylic or Mica).
 - `AppHost.Accent` becomes one fixed colour, the dark theme's accent, whatever the app theme: the overlay
   frame is drawn over arbitrary screen content, and the `"accent"` annotation colour ends up in exported
   images, so neither may change with the theme. Window chrome uses the per-theme `Accent` token.
@@ -403,8 +414,9 @@ Segoe UI Variable (fallback Segoe UI), 13 px, line height 1.45. Numbers and key 
   12 px padding above and below, 1 px `Line` above every row except the first in its card. Every page uses this
   one row style.
 - A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input.
-- Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), switch 40 x 22 with a
-  16 px knob, slider 4 px track with a 16 px thumb, number box 72 px wide and right-aligned.
+- Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), the switch as Fluent
+  draws it (40 x 20) re-coloured, slider 4 px track with a 16 px thumb, number box 72 px wide and
+  right-aligned. A neutral button on a card has the card's fill (`Bg3`) and is set apart by its `Line` border.
 - Scroll bars: 10 px, thumb accent at 35%, full accent on hover.
 - Motion: hovers 0.12 s; a screen fades in over 0.18 s rising 4 px. When Windows has animations turned off
   (`SPI_GETCLIENTAREAANIMATION`, re-read on a settings change) looping and decorative animation is off and
@@ -504,9 +516,10 @@ the desktop lock.
   retry, colour, stroke, launch at sign-in through the profile fake with the real Run key unchanged) and adds:
   undo through a gate, a deep link to a row, anchors, one Tab stop per list, the title-bar hit test, screen
   factories counted as 0 before the window opens. It becomes a quality gate in V1.md section 3.
-- `--selftest-theme`: Fluent resources (`ToggleSwitchFillOn`, `SliderTrackValueFill`,
-  `SystemControlFocusVisualPrimaryBrush`) resolve to the Shotgun accent in both variants; the toolbar and
-  toast use the tokens; sample sheets are written to `--shots-dir` (synthetic content, kept local).
+- `--selftest-theme`: Fluent resources (`ToggleSwitchFillOn`, `SliderTrackValueFill`, `SliderThumbBackground`,
+  `AccentButtonBackground`, the overridden focus brush) resolve to the Shotgun accent in both variants; text
+  tokens reach 4.5:1 on the surfaces they are used on; the toolbar and toast use the tokens; sample sheets are
+  written to `--shots-dir` (synthetic content, kept local).
 - `--selftest-dpi` case 7 keeps its frame and snap checks on the new window and drops the Mica check.
 - A self-test that seeds a corrupt or newer-version file gets a start-up toast; it waits for that toast to
   clear before it expects any other toast.

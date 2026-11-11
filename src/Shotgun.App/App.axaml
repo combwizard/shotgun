@@ -3,68 +3,37 @@
              x:Class="Shotgun.App.App"
              Name="Shotgun"
              RequestedThemeVariant="Default">
+  <!-- Colour tokens (Dark and Light theme dictionaries) are added in code by Theme/ShotgunTheme.cs, from the one
+       palette of docs/SETTINGS.md 5.1. Only tokens and the few shared styles live here (5.4): every application
+       style is matched against every control of the overlay, the editor and the toast, on the start-up path.
+       The toolbar's and toast's own styles are in Theme/ChromeStyles.axaml, loaded by those two windows. -->
   <Application.Resources>
     <ResourceDictionary>
-      <ResourceDictionary.ThemeDictionaries>
-        <!-- WinUI 3 / Windows 11 token values (ported from the spike) -->
-        <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="CardBackground" Color="#B3FFFFFF" />
-          <SolidColorBrush x:Key="CardStroke" Color="#0F000000" />
-          <SolidColorBrush x:Key="SubtleHover" Color="#0A000000" />
-          <SolidColorBrush x:Key="SubtlePressed" Color="#06000000" />
-          <SolidColorBrush x:Key="Divider" Color="#14000000" />
-          <SolidColorBrush x:Key="TextPrimary" Color="#E4000000" />
-          <SolidColorBrush x:Key="TextSecondary" Color="#9E000000" />
-          <SolidColorBrush x:Key="SolidWindowBackground" Color="#F3F3F3" />
-          <SolidColorBrush x:Key="ToolbarBackground" Color="#F9F9F9" />
-          <SolidColorBrush x:Key="ToolbarTint" Color="#C8F9F9F9" />
-          <SolidColorBrush x:Key="AccentFill" Color="{DynamicResource SystemAccentColorDark1}" />
-          <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorDark2}" />
-          <SolidColorBrush x:Key="TextOnAccent" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="ErrorText" Color="#C42B1C" />
-          <SolidColorBrush x:Key="WarningText" Color="#9D5D00" />
-          <SolidColorBrush x:Key="SuccessText" Color="#0F7B0F" />
-          <SolidColorBrush x:Key="SubtleSelected" Color="#12000000" />
-          <SolidColorBrush x:Key="SubtleSelectedHover" Color="#1A000000" />
-          <SolidColorBrush x:Key="AccentText" Color="{DynamicResource SystemAccentColorDark1}" />
-          <SolidColorBrush x:Key="SwatchStroke" Color="#38000000" />
-          <SolidColorBrush x:Key="EditorBackdrop" Color="#E8E8E8" />
-          <SolidColorBrush x:Key="BannerBackground" Color="#F9F9F9" />
-        </ResourceDictionary>
-        <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="CardBackground" Color="#0DFFFFFF" />
-          <SolidColorBrush x:Key="CardStroke" Color="#19000000" />
-          <SolidColorBrush x:Key="SubtleHover" Color="#0FFFFFFF" />
-          <SolidColorBrush x:Key="SubtlePressed" Color="#0AFFFFFF" />
-          <SolidColorBrush x:Key="Divider" Color="#18FFFFFF" />
-          <SolidColorBrush x:Key="TextPrimary" Color="#FFFFFF" />
-          <SolidColorBrush x:Key="TextSecondary" Color="#C5FFFFFF" />
-          <SolidColorBrush x:Key="SolidWindowBackground" Color="#202020" />
-          <SolidColorBrush x:Key="ToolbarBackground" Color="#2C2C2C" />
-          <SolidColorBrush x:Key="ToolbarTint" Color="#C82C2C2C" />
-          <SolidColorBrush x:Key="AccentFill" Color="{DynamicResource SystemAccentColorLight2}" />
-          <SolidColorBrush x:Key="AccentFillHover" Color="{DynamicResource SystemAccentColorLight1}" />
-          <SolidColorBrush x:Key="TextOnAccent" Color="#000000" />
-          <SolidColorBrush x:Key="ErrorText" Color="#FF99A4" />
-          <SolidColorBrush x:Key="WarningText" Color="#FCE100" />
-          <SolidColorBrush x:Key="SuccessText" Color="#6CCB5F" />
-          <SolidColorBrush x:Key="SubtleSelected" Color="#15FFFFFF" />
-          <SolidColorBrush x:Key="SubtleSelectedHover" Color="#1FFFFFFF" />
-          <SolidColorBrush x:Key="AccentText" Color="{DynamicResource SystemAccentColorLight2}" />
-          <SolidColorBrush x:Key="SwatchStroke" Color="#5CFFFFFF" />
-          <SolidColorBrush x:Key="EditorBackdrop" Color="#1C1C1C" />
-          <SolidColorBrush x:Key="BannerBackground" Color="#2C2C2C" />
-        </ResourceDictionary>
-      </ResourceDictionary.ThemeDictionaries>
-
       <FontFamily x:Key="SymbolFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
       <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
       <FontFamily x:Key="UiDisplayFont">Segoe UI Variable Display, Segoe UI</FontFamily>
+      <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas</FontFamily>
     </ResourceDictionary>
   </Application.Resources>
 
   <Application.Styles>
     <FluentTheme />
+
+    <!-- Keyboard focus: a 2 px accent ring, 2 px away from the control (docs/SETTINGS.md 2.4). Fluent's adorner has
+         square corners; this one is rounded. Brush, thickness and margin are theme resources (ShotgunTheme). The
+         adorner layer clips an adorner to its control's bounds, which cuts off a ring drawn outside them
+         (FRICTION P9-6), so clipping is off for this adorner. -->
+    <Style Selector="AdornerLayer">
+      <Setter Property="DefaultFocusAdorner">
+        <FocusAdornerTemplate>
+          <Border AdornerLayer.IsClipEnabled="False"
+                  BorderThickness="{DynamicResource SystemControlFocusVisualPrimaryThickness}"
+                  BorderBrush="{DynamicResource SystemControlFocusVisualPrimaryBrush}"
+                  Margin="{DynamicResource SystemControlFocusVisualMargin}"
+                  CornerRadius="{DynamicResource FocusRingCornerRadius}" />
+        </FocusAdornerTemplate>
+      </Setter>
+    </Style>
 
     <Style Selector="TextBlock.glyph">
       <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
@@ -73,107 +42,16 @@
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
-    <!-- Subtle (transparent until hovered) tool buttons, Windows 11 command-bar style -->
-    <Style Selector=":is(Button).tool">
-      <Setter Property="Width" Value="36" />
-      <Setter Property="Height" Value="36" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="CornerRadius" Value="4" />
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector=":is(Button).tool /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
-    <Style Selector=":is(Button).tool:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SubtleHover}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-    </Style>
-    <Style Selector=":is(Button).tool:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SubtlePressed}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
-    </Style>
-
-    <!-- The primary command (Done): accent-filled, like a WinUI AccentButton -->
-    <Style Selector="Button.tool.primary /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccentFill}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
-    </Style>
-    <Style Selector="Button.tool.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccentFillHover}" />
-      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
-    </Style>
-    <Style Selector="Button.tool.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource AccentFill}" />
-      <Setter Property="Opacity" Value="0.85" />
-    </Style>
-    <Style Selector="Button.tool.primary TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
-    </Style>
-
-    <!-- Toggle tools (tools, stroke sizes): selected = subtle fill + accent glyph, like a WinUI selected command -->
-    <Style Selector="ToggleButton.tool:checked /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SubtleSelected}" />
-      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
-    </Style>
-    <Style Selector="ToggleButton.tool:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SubtleSelectedHover}" />
-      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
-    </Style>
-    <Style Selector="ToggleButton.tool:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{DynamicResource SubtlePressed}" />
-    </Style>
-    <Style Selector="ToggleButton.tool TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
-    </Style>
-    <Style Selector="ToggleButton.tool:checked TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
-    </Style>
-    <Style Selector="ToggleButton.tool Ellipse">
-      <Setter Property="Fill" Value="{DynamicResource TextPrimary}" />
-    </Style>
-    <Style Selector="ToggleButton.tool:checked Ellipse">
-      <Setter Property="Fill" Value="{DynamicResource AccentText}" />
-    </Style>
-    <Style Selector="ToggleButton.tool Border">
-      <Setter Property="BorderBrush" Value="{DynamicResource TextPrimary}" />
-    </Style>
-    <Style Selector="ToggleButton.tool:checked Border">
-      <Setter Property="BorderBrush" Value="{DynamicResource AccentText}" />
-    </Style>
-    <Style Selector=":is(Button).tool:disabled">
-      <Setter Property="Opacity" Value="0.38" />
-    </Style>
-    <Style Selector=":is(Button).tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="Transparent" />
-    </Style>
-    <Style Selector="Button.swatch">
-      <Setter Property="Width" Value="27" />
-    </Style>
-    <Style Selector="ToggleButton.stroke">
-      <Setter Property="Width" Value="32" />
-    </Style>
-    <Style Selector="Button.zoom">
-      <Setter Property="Width" Value="50" />
-    </Style>
-    <Style Selector="Rectangle.divider">
-      <Setter Property="Width" Value="1" />
-      <Setter Property="Height" Value="20" />
-      <Setter Property="Margin" Value="5,0" />
-      <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Fill" Value="{DynamicResource Divider}" />
-    </Style>
+    <!-- Key caps (tooltips, shortcut fields): radius 5, Line2 border with a 2 px bottom, mono text (5.2, 5.3) -->
     <Style Selector="Border.keycap">
-      <Setter Property="Background" Value="{DynamicResource SubtleHover}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="3" />
-      <Setter Property="Padding" Value="5,0,5,1" />
+      <Setter Property="Background" Value="{DynamicResource Bg3}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+      <Setter Property="BorderThickness" Value="1,1,1,2" />
+      <Setter Property="CornerRadius" Value="5" />
+      <Setter Property="Padding" Value="6,1,6,1" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="TextElement.FontFamily" Value="{StaticResource MonoFont}" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource TextPrimary}" />
     </Style>
     <Style Selector="TextBlock.tiphint">
       <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />

@@ -58,7 +58,7 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   again discards). Same keys, colours, sizes, undo and text editing as the editor window; no zoom.
 - **Editor** (with Annotate set to *In the editor window*):
   the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor's work area, and centred in it),
-  with a floating acrylic toolbar
+  with a floating toolbar (solid, in Shotgun's own palette and accent: `docs/SETTINGS.md` section 5)
   below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
   1366x768 laptop at 125 %) the palette and stroke sizes move to a second row. Enter / Done copies and saves, then
   closes; Ctrl+C
@@ -77,7 +77,7 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   | Pixelate | X | Drag; destructive in the saved image (block means of the original pixels; stroke size = block size, at least 10 px; leftover pixels are spread over the blocks, so no block at the edges is thinner). |
   | Crop | C | Drag the final image bounds (a drag back to where it started crops nothing), drag inside to move, handles to resize, double-click inside to reset. Applied on export. |
 
-  Palette: eight swatches (the first is the system accent; also Shift+1 to Shift+8, and [ / ] step through them) and
+  Palette: eight swatches (the first is Shotgun's accent, `docs/SETTINGS.md` 5.1; also Shift+1 to Shift+8, and [ / ] step through them) and
   three stroke sizes (also keys 1, 2, 3); a pick restyles the selected annotation, the text being typed or the shape
   being drawn or dragged (one undo step with it), only in what that kind shows (a stroke size does nothing to a
   highlighter, a colour nothing to pixelate, and records no undo step), and is remembered in settings.json. Newly
@@ -100,8 +100,9 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   an **Open spool folder** button; images that reach the folder later get a "Saved" toast of their own.
 - **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (while images are waiting; the
   tooltip shows how many), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
-- **Settings** (Mica, follows the Windows theme live unless Light or Dark is chosen; every change applies at once and
-  is saved atomically): *Capture*: the shortcut recorder (click, press the new chord; a modifier is needed except for
+- **Settings** (Mica; dark by default for a new profile, Light or following the Windows theme live can be chosen,
+  and a saved choice is kept: `docs/SETTINGS.md` section 5; every change applies at once and is saved atomically):
+  *Capture*: the shortcut recorder (click, press the new chord; a modifier is needed except for
   PrtScn and F1-F24; it registers at once, and a conflict is shown inline while the old shortcut stays), annotate (in
   the editor window, on the screen, off; a `settings.json` from before this setting keeps its choice: the old "open
   the editor after capture" on becomes the editor window, off becomes off). *Output*: copy to the clipboard, save to a folder, the folder (typed, or **Browse**, which
@@ -127,7 +128,7 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--capture` | Start a capture after the startup warm-up, as if the hotkey was pressed. |
 | `--selftest` | Unattended end-to-end flow including one of every annotation tool, exit 0 on success (see Testing). |
 | `--selftest-dpi` | The seven mixed-DPI checks. Exit 0 = all pass on a mixed-DPI layout; 3 = all pass but no monitor is above 100 % (not verified); 1 = a check failed. `--shots-dir DIR` also saves `dpi_*.png` evidence (real desktop content: keep it local; `screenshots/` is gitignored). |
-| `--selftest-wysiwyg` | Editor on screen vs exported PNG, every annotation type, on the 100 % primary and the high-DPI monitor (see Testing). Exit codes as for `--selftest-dpi`. `--shots-dir DIR` saves the screen grabs and exports, plus `ui_*.png` views of the toolbar and chrome (acrylic shows a blur of the desktop: keep those local). |
+| `--selftest-wysiwyg` | Editor on screen vs exported PNG, every annotation type, on the 100 % primary and the high-DPI monitor (see Testing). Exit codes as for `--selftest-dpi`. `--shots-dir DIR` saves the screen grabs and exports, plus `ui_*.png` views of the toolbar and chrome (screen grabs: keep those local). |
 | `--selftest-onscreen` | Annotating on the screen (V1.md 1.4.1) through the app's own handlers: toolbar placement on every monitor, every tool, region adjustments, the discard question, capture triggers, and overlay vs exported PNG (see Testing). Exit codes as for `--selftest-dpi`; `--shots-dir DIR` saves the screen grabs and exports. |
 | `--synthetic-frame` | Capture a deterministic test pattern instead of the desktop (`TestPattern` in Core). Everything downstream runs unchanged; runs are reproducible and their evidence images are safe to commit. |
 | `--bench-editor FILE` | Opens the editor on synthetic 800x500 and 3840x2160 captures and times preview / commit / undo updates and a full render; writes JSON. Visible: run it under the lock. |
@@ -136,6 +137,8 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--open-settings` | Open Settings at startup; `--on-monitor DISPLAYn\|index` picks the monitor. |
 | `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
 | `--selftest-settings` | Opens Settings and drives every control through its own handlers (see Testing); `--shots-dir DIR` saves light / dark screenshots (Mica shows the desktop: keep them local). |
+| `--selftest-theme` | The look of `docs/SETTINGS.md` section 5, in-process: Fluent switches, sliders, accent buttons and the focus ring use the Shotgun accent (not the Windows one) in both themes, the toolbar and toast are solid on the `Overlay` and `Line2` tokens, every text token reaches 4.5:1 for every accent candidate, toasts honour reduced motion. `--shots-dir DIR` writes the accent sample sheets (`accent_<name>_<theme>.png`, `contact_<theme>.png`): rendered off screen from generated content, no desktop. |
+| `--accent orange\|violet\|pink\|blue` | Another accent candidate, in-app, for automated runs only (sample runs; nothing is saved). |
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
 | `--capture-backend gdi\|dxgi\|auto` | Capture backend (V1.md 2.4). `auto` (the default) uses DXGI Desktop Duplication for HDR outputs and the measured faster backend for SDR outputs; `gdi` and `dxgi` force one backend for every output (DXGI still falls back to GDI per output when duplication fails). |
 | `--selftest-capture` | GDI vs DXGI on the same static content, per-output timing, access-lost recovery, HDR state and tone-mapping cost (see Testing). |
@@ -169,6 +172,7 @@ pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.ex
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-capture --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --capture-backend dxgi --exit-after 90
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-faults --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 180 --selftest-theme --exit-after 150 --shots-dir screenshots\theme
 pwsh -NoProfile -File tools\test-with-lock.ps1  # the lock script itself, on a temporary lock (no desktop)
 pwsh -NoProfile -File tools\gate.ps1          # --measure under the lock, compared to docs\budgets.json
 ```

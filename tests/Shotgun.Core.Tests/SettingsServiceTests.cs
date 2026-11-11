@@ -404,14 +404,14 @@ public sealed class SettingsServiceTests
     public void Load_raises_changed_with_origin_load_when_the_file_differs()
     {
         var fs = new FakeFileSystem();
-        fs.Put(File, """{ "version": 2, "general": { "theme": "Dark" } }""");
+        fs.Put(File, """{ "version": 2, "general": { "theme": "Light" } }""");
         using var service = new SettingsService(new SettingsStore(File, fs, new FakeClock(DateTimeOffset.UnixEpoch)));
         var seen = new List<SettingsChange>();
         service.Changed += seen.Add;
         service.Load();
         var c = Assert.Single(seen);
         Assert.Equal(ChangeOrigin.Load, c.Origin);
-        Assert.Equal(ThemePreference.Dark, c.After.General.Theme);
+        Assert.Equal(ThemePreference.Light, c.After.General.Theme);
         service.Load();
         Assert.Single(seen); // the same file again: no change
     }

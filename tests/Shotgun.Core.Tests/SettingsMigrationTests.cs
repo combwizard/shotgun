@@ -134,7 +134,7 @@ public sealed class SettingsMigrationTests
             {
               "version": 7,
               "capture": { "annotate": "Lasso", "hotkey": "Ctrl+Shift+F12", "actions": [ { "id": "a" } ] },
-              "general": { "theme": "Dark" },
+              "general": { "theme": "Light" },
               "uploads": { "service": "x" }
             }
             """;
@@ -144,7 +144,7 @@ public sealed class SettingsMigrationTests
         Assert.True(r.IsFromNewerVersion);
         Assert.Equal(7, r.FileVersion);
         Assert.Equal(7, r.Settings.Version);
-        Assert.Equal(ThemePreference.Dark, r.Settings.General.Theme);
+        Assert.Equal(ThemePreference.Light, r.Settings.General.Theme);
         Assert.Equal("Ctrl+Shift+F12", r.Settings.Capture.Hotkey.ToString());
         Assert.Equal(AnnotateMode.Window, r.Settings.Capture.Annotate);
         Assert.Contains(r.Issues, i => i.Contains("Lasso", StringComparison.Ordinal));

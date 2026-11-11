@@ -189,7 +189,7 @@ public sealed record EditorSettings
 {
     public const string AccentColor = "accent";
 
-    /// <summary>"accent" (system accent colour) or "#RRGGBB". The editor remembers the last colour picked here.</summary>
+    /// <summary>"accent" (Shotgun's accent colour, docs/SETTINGS.md 5.1) or "#RRGGBB". The editor remembers the last colour picked here.</summary>
     public string DefaultColor { get; set; } = AccentColor;
 
     /// <summary>The editor remembers the last stroke size picked here.</summary>
@@ -220,7 +220,8 @@ public sealed record GeneralSettings
     /// Run key itself, through its own value source (docs/SETTINGS.md 4.1).</summary>
     public bool LaunchAtSignIn { get; set; }
 
-    public ThemePreference Theme { get; set; } = ThemePreference.System;
+    /// <summary>Dark for a new profile (docs/SETTINGS.md 5); a saved value is kept as it is.</summary>
+    public ThemePreference Theme { get; set; } = ThemePreference.Dark;
 
     [JsonExtensionData]
     public UnknownJsonMembers? Unknown { get; set; }
@@ -229,7 +230,7 @@ public sealed record GeneralSettings
     {
         ArgumentNullException.ThrowIfNull(issues);
         var s = this;
-        var theme = AppSettings.RepairEnum(s.Theme, ThemePreference.System, "theme", issues);
+        var theme = AppSettings.RepairEnum(s.Theme, ThemePreference.Dark, "theme", issues);
         if (theme != s.Theme) s = s with { Theme = theme };
         return s.Unknown is { Count: 0 } ? s with { Unknown = null } : s;
     }

@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Shotgun.App.Theme;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Geometry;
 using Shotgun.Platform.Windows;
@@ -44,7 +45,8 @@ internal sealed record ToastContent(ToastKind Kind, string Title, string? Body, 
 }
 
 /// <summary>
-/// The toast: a small acrylic window at the bottom right of the primary work area. It never takes focus
+/// The toast: a small solid window (<c>Overlay</c> fill, <c>Line2</c> border; docs/SETTINGS.md 5) at the bottom right of
+/// the primary work area. It never takes focus
 /// (never activated, WS_EX_NOACTIVATE, so even a click leaves focus where it was), auto-hides after its duration,
 /// and hovering pauses that. Clicking opens Explorer with the file selected (on a worker; the path may be a share).
 /// Created once and parked between toasts (shown, DWM-cloaked, off-screen), like the overlays and the editor toolbar:
@@ -64,6 +66,8 @@ internal sealed class ToastWindow : Window
     private readonly TextBlock _detail;
     private readonly StackPanel _actions;
     private readonly Button _close;
+    private readonly Transitions _closeTransitions;
+    private readonly Transitions _rootTransitions;
     private DispatcherTimer? _slide;
     private bool _parked = true;
 
@@ -83,9 +87,9 @@ internal sealed class ToastWindow : Window
         Width = ToastWidth;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Position = new PixelPoint(-32000, -32000);
-        TransparencyLevelHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.None];
-        this.Bind(BackgroundProperty, this.GetResourceObservable("ToolbarTint"));
-        this.Bind(TransparencyBackgroundFallbackProperty, this.GetResourceObservable("ToolbarBackground"));
+        // Solid: no transparency level; the Line2 border is DWM's own, so it follows the rounded corners.
+        this.Bind(BackgroundProperty, this.GetResourceObservable("Overlay"));
+        Styles.Add(new ChromeStyles());
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
         Cursor = new Cursor(StandardCursorType.Hand);
@@ -94,15 +98,16 @@ internal sealed class ToastWindow : Window
         var appName = Text("Shotgun", 12, "TextSecondary");
         appName.Margin = new Thickness(8, 0, 0, 0);
         appName.VerticalAlignment = VerticalAlignment.Center;
+        _closeTransitions = [new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(120) }];
         _close = new Button
         {
             Classes = { "tool" },
-            Width = 28,
-            Height = 28,
+            Width = 26,
+            Height = 26,
             Opacity = 0,
             Content = new TextBlock { Text = "", Classes = { "glyph" }, FontSize = 11 },
             Cursor = new Cursor(StandardCursorType.Arrow),
-            Transitions = [new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(120) }],
+            Transitions = _closeTransitions,
         };
         ToolTip.SetTip(_close, "Dismiss");
         _close.Click += (_, e) =>
@@ -128,7 +133,7 @@ internal sealed class ToastWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 12, 0),
         };
-        _thumbFrame.Bind(Border.BorderBrushProperty, this.GetResourceObservable("CardStroke"));
+        _thumbFrame.Bind(Border.BorderBrushProperty, this.GetResourceObservable("Line"));
 
         _glyph = new TextBlock { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 7, 0) };
         _title = Text("", 14, "TextPrimary");
@@ -150,11 +155,12 @@ internal sealed class ToastWindow : Window
         Grid.SetColumn(texts, 1);
         body.Children.Add(texts);
 
+        _rootTransitions = [new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160), Easing = new CubicEaseOut() }];
         _root = new Border
         {
             Child = new StackPanel { Children = { header, body } },
             Background = Brushes.Transparent, // hit-testable everywhere
-            Transitions = [new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(160), Easing = new CubicEaseOut() }],
+            Transitions = _rootTransitions,
         };
         Content = _root;
 
@@ -175,6 +181,21 @@ internal sealed class ToastWindow : Window
     public ToastContent? Current { get; private set; }
 
     public bool IsHovered { get; private set; }
+
+    /// <summary>
+    /// Windows has animations turned off (docs/SETTINGS.md 5.3): the toast appears in place, with no slide and no fades.
+    /// Read when a toast is presented.
+    /// </summary>
+    public Func<bool> ReducedMotion { get; set; } = () => false;
+
+    /// <summary>The slide-in of the toast on screen is still running (harness).</summary>
+    internal bool IsSliding => _slide?.IsEnabled == true;
+
+    /// <summary>Opacity of the content (it fades in unless motion is reduced; harness).</summary>
+    internal double ContentOpacity => _root.Opacity;
+
+    /// <summary>The colour DWM draws the 1 px border in (Line2 over Overlay of the current theme; harness).</summary>
+    internal Color FrameBorderColor { get; private set; }
 
     /// <summary>Raised when a toast is on screen (after its placement), and when it is hidden (with the reason).</summary>
     public event Action<ToastContent>? Presented;
@@ -228,7 +249,10 @@ internal sealed class ToastWindow : Window
 
         if (!IsVisible) Park();
         UpdateLayout(); // SizeToContent: the native window takes its new height now, before it is placed
-        Place(animate: !wasShown);
+        bool reduced = ReducedMotion();
+        _close.Transitions = reduced ? null : _closeTransitions;
+        _root.Transitions = reduced ? null : _rootTransitions;
+        Place(animate: !wasShown && !reduced);
         RestartTimer();
         Log.Info($"toast: {content.Kind} '{content.Title}'{(content.Body != null ? " | " + content.Body : "")}");
         Presented?.Invoke(content);
@@ -243,7 +267,7 @@ internal sealed class ToastWindow : Window
         _detail.IsVisible = !string.IsNullOrEmpty(content.Detail);
         (_glyph.Text, var colour) = content.Kind switch
         {
-            ToastKind.Success => ("", "AccentText"),
+            ToastKind.Success => ("", "Accent"),
             ToastKind.Progress => ("", "TextSecondary"),
             ToastKind.Pending => ("", "WarningText"),
             ToastKind.Warning => ("", "WarningText"),
@@ -256,7 +280,7 @@ internal sealed class ToastWindow : Window
         _actions.Children.Clear();
         foreach (var a in content.Actions)
         {
-            var b = new Button { Content = a.Label, Padding = new Thickness(11, 4), FontSize = 12, Cursor = new Cursor(StandardCursorType.Arrow) };
+            var b = new Button { Content = a.Label, Classes = { "small" }, Cursor = new Cursor(StandardCursorType.Arrow) };
             b.Click += (_, e) =>
             {
                 e.Handled = true;
@@ -376,10 +400,14 @@ internal sealed class ToastWindow : Window
         _slide.Start();
     }
 
+    /// <summary>Dark title-bar mode and the Line2 border, for the current theme (our own window only).</summary>
     private void ApplyTitleBarTheme()
     {
         var h = Hwnd;
-        if (h != 0) Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == ThemeVariant.Dark);
+        if (h == 0) return;
+        Dwm.SetImmersiveDarkMode(h, ActualThemeVariant == ThemeVariant.Dark);
+        FrameBorderColor = App.Theme.For(ActualThemeVariant).OverlayBorder;
+        Dwm.SetBorderColor(h, Palette.ColorRef(FrameBorderColor));
     }
 
     private TextBlock Text(string text, double size, string brush)
@@ -427,10 +455,13 @@ internal sealed class ToastHost
 
     public event Action<ToastContent, string>? Dismissed;
 
+    /// <summary>Windows has animations turned off (docs/SETTINGS.md 5.3); asked each time a toast is presented.</summary>
+    public Func<bool> ReducedMotion { get; set; } = () => false;
+
     private ToastWindow Create()
     {
         long t0 = Timing.Now;
-        var w = new ToastWindow();
+        var w = new ToastWindow { ReducedMotion = () => ReducedMotion() };
         w.Presented += c =>
         {
             _history.Add(c.Title);
