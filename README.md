@@ -135,8 +135,10 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. A `--capture-backend` given to it is passed on to the children. With `--compare-backends gdi,dxgi` it is an interleaved A/B instead: N rounds of one child per backend (order alternating), then one idle child per backend, statistics per backend. |
 | `--force-theme light\|dark` | In-app theme override; no system setting is touched. |
 | `--open-settings` | Open Settings at startup; `--on-monitor DISPLAYn\|index` picks the monitor. |
+| `--open-settings-next [screen[#key]]` | Temporary, until the switch-over (`docs/SETTINGS.md` 10): open the new main window at startup, optionally on a screen and scrolled to a row or section with its card flashed and its control focused (`general`, `general#general.launchAtSignIn`, `editor#defaults`); an unknown screen or key opens the first screen and logs a warning. `--on-monitor` as for `--open-settings`. The tray, a second launch and toast actions still open the current Settings window. |
 | `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
 | `--selftest-settings` | Opens Settings and drives every control through its own handlers (see Testing); `--shots-dir DIR` saves light / dark screenshots (Mica shows the desktop: keep them local). |
+| `--selftest-settings-next` | The new main window (`docs/SETTINGS.md` 2, 4, 6) driven through its own handlers: no screen factory before it opens, hidden until its first frame, the top bar's `WM_NCHITTEST` answers (normal and maximised, sent only to its own window), every value of every generic row set through its control and checked live and in settings.json then undone and redone, slider drags and typing as one undo entry, a pending and a refusing gate, Ctrl+Z / Ctrl+Y / Alt+digit, deep links, the "On this page" anchors, one Tab stop per list, launch at sign-in through the profile fake, the Status screen, the attention dots, state.json. `--shots-dir DIR` writes every screen in both themes, rendered from the window itself (synthetic content). |
 | `--selftest-theme` | The look of `docs/SETTINGS.md` section 5, in-process: Fluent switches, sliders, accent buttons and the focus ring use the Shotgun accent (not the Windows one) in both themes, the toolbar and toast are solid on the `Overlay` and `Line2` tokens, every text token reaches 4.5:1 for every accent candidate, toasts honour reduced motion. `--shots-dir DIR` writes the accent sample sheets (`accent_<name>_<theme>.png`, `contact_<theme>.png`): rendered off screen from generated content, no desktop. |
 | `--accent orange\|violet\|pink\|blue` | Another accent candidate, in-app, for automated runs only (sample runs; nothing is saved). |
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
@@ -146,7 +148,9 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--debug-log-titles` | Allow window titles in the log (off by default). |
 
 Internal flags used by `--measure`, `--selftest-output` and `--selftest-faults` for their children: `--child-result
-FILE`, `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`, `--selftest-quit-flush`.
+FILE`, `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`, `--selftest-quit-flush`,
+`--measure-settings` (the main window's `settings_open_ms`, `settings_reopen_ms`, `settings_screen_switch_ms_max` and
+`settings_retained_private_ws_mb` / `_bytes_mb`, run by `--measure` after the self-test runs).
 Unknown flags and out-of-range numbers make the app exit with code 2 instead of starting.
 
 Comparison switches (environment, honoured only by automated runs: `--selftest*`, `--measure` and its children; a

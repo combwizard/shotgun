@@ -1,0 +1,313 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Shotgun.App.Shell.ShellStyles">
+  <!-- Styles of the main window only (docs/SETTINGS.md 5.4): the window loads an instance, so the overlay, the editor,
+       the toast and their warm-up never match against them. Colours are the theme tokens of Theme/ShotgunTheme.cs;
+       accent states follow 5.1 (3 % ink hover on rail and list items, 8 % accent for a selected rail or list item,
+       6 % / 40 % for a hovered choice card, 10 % / 60 % for a selected one, pressed = a 1 px shift down). Hovers
+       animate over 0.12 s (5.3). Window-level resources (Fluent aliases, scroll bar, slider) are set in MainWindow. -->
+
+  <!-- ===================================================== lists: one Tab stop each -->
+  <Style Selector="ListBox.rail, ListBox.anchors, ListBox.choices, ListBox.segments, ListBox.palette">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem, ListBox.anchors ListBoxItem, ListBox.segments ListBoxItem, ListBox.palette ListBoxItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.anchors ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.segments ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.palette ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.anchors ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.segments ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.palette ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverWash}" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.anchors ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.segments ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.choices ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+
+  <!-- ===================================================== rail: 72 px, glyph over an upper-case label -->
+  <Style Selector="ListBox.rail ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,2,6,2" />
+    <Setter Property="Height" Value="58" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="0,6,6,0" />
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.rail ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSelectedFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ListBox.rail TextBlock.railGlyph">
+    <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+    <Setter Property="FontSize" Value="22" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSoft}" />
+  </Style>
+  <Style Selector="ListBox.rail TextBlock.railLabel">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LetterSpacing" Value="0.55" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+  </Style>
+  <Style Selector="ListBox.rail ListBoxItem:selected TextBlock.railGlyph, ListBox.rail ListBoxItem:selected TextBlock.railLabel">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- ===================================================== "On this page" -->
+  <Style Selector="ListBox.anchors ListBoxItem">
+    <Setter Property="Padding" Value="12,0,8,0" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Margin" Value="0,1" />
+  </Style>
+  <Style Selector="ListBox.anchors ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="0,6,6,0" />
+    <Setter Property="BorderThickness" Value="2,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.anchors ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.anchors ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSelectedFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ListBox.anchors TextBlock.anchorText">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSoft}" />
+  </Style>
+  <Style Selector="ListBox.anchors.narrow TextBlock.anchorText">
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="ListBox.anchors ListBoxItem:selected TextBlock.anchorText">
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+  </Style>
+
+  <!-- ===================================================== choice cards: Bg2 base, translucent accent states on it -->
+  <Style Selector="ListBox.choices ListBoxItem">
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="Margin" Value="5" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{DynamicResource Bg2}" CornerRadius="8">
+          <ContentPresenter Name="PART_ContentPresenter"
+                            Background="Transparent"
+                            BorderBrush="{DynamicResource Line}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}">
+            <ContentPresenter.Transitions>
+              <Transitions>
+                <BrushTransition Property="Background" Duration="0:0:0.12" />
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+              </Transitions>
+            </ContentPresenter.Transitions>
+          </ContentPresenter>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.choices ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentHoverFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBorder}" />
+  </Style>
+  <Style Selector="ListBox.choices ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.choices ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentChoiceFill}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentChoiceBorder}" />
+  </Style>
+
+  <!-- ===================================================== segments -->
+  <Style Selector="Border.segmentsFrame">
+    <Setter Property="Background" Value="{DynamicResource Bg1}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="2" />
+  </Style>
+  <Style Selector="ListBox.segments ListBoxItem">
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="MinWidth" Value="70" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ListBox.segments ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="4" />
+  </Style>
+  <Style Selector="ListBox.segments ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                   ListBox.segments ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentChoiceFill}" />
+  </Style>
+  <Style Selector="ListBox.segments TextBlock.segmentText">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="ListBox.segments ListBoxItem:selected TextBlock.segmentText">
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- ===================================================== palette swatches -->
+  <Style Selector="ListBox.palette ListBoxItem">
+    <Setter Property="Padding" Value="2" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style Selector="ListBox.palette ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="CornerRadius" Value="16" />
+  </Style>
+  <Style Selector="ListBox.palette ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.palette Ellipse.swatchRing">
+    <Setter Property="Stroke" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.palette ListBoxItem:selected Ellipse.swatchRing">
+    <Setter Property="Stroke" Value="{DynamicResource TextPrimary}" />
+  </Style>
+
+  <!-- ===================================================== cards and rows (5.3) -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource Bg3}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="18,16,18,6" />
+  </Style>
+
+  <!-- ===================================================== buttons -->
+  <!-- Icon buttons: undo / redo (30 px), reset (26 px); transparent until hovered, radius 5 -->
+  <Style Selector="Button.icon">
+    <Setter Property="Width" Value="26" />
+    <Setter Property="Height" Value="26" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="5" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.icon.history">
+    <Setter Property="Width" Value="30" />
+    <Setter Property="Height" Value="30" />
+  </Style>
+  <Style Selector="Button.icon /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverWash}" />
+  </Style>
+  <Style Selector="Button.icon:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.text:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+  <Style Selector="Button.icon:disabled">
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+  <Style Selector="Button.icon:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.icon TextBlock.iconGlyph">
+    <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+
+  <!-- Caption buttons: 46 px wide, the top bar's full height; Close hovers to the error fill with white text -->
+  <Style Selector="Button.caption">
+    <Setter Property="Width" Value="46" />
+    <Setter Property="Height" Value="48" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.caption /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.caption:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverWash}" />
+  </Style>
+  <Style Selector="Button.caption TextBlock">
+    <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.caption.close:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource ErrorFill}" />
+  </Style>
+  <Style Selector="Button.caption.close:pointerover TextBlock, Button.caption.close:pressed TextBlock">
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- Text buttons: 32 px high, radius 6, 13 / 500 (600 on the accent button); neutral = Bg3 with a Line border -->
+  <Style Selector="Button.text">
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.text.accent">
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- ===================================================== inputs: 34 px, Bg1, Line border, 3 px 18 % accent ring on focus -->
+  <Style Selector="TextBox">
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="FontSize" Value="13" />
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="BoxShadow" Value="{DynamicResource InputFocusRing}" />
+  </Style>
+  <Style Selector="TextBox.number">
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="8,0" />
+  </Style>
+</Styles>

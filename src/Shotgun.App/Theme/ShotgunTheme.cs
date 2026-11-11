@@ -113,6 +113,13 @@ internal sealed class ShotgunTheme
     /// <summary>The palette Fluent derives its accent shades from (SystemAccentColor, ...Light1-3, ...Dark1-3).</summary>
     public ColorPaletteResources FluentPalette(ThemeVariant variant) => variant == ThemeVariant.Light ? _fluentLight : _fluentDark;
 
+    /// <summary>
+    /// The application's brush for a token in one variant: the same instance the theme dictionary holds, so a window
+    /// that aliases a Fluent key to it (the main window's window-scoped resources) follows an accent change live.
+    /// </summary>
+    public SolidColorBrush Brush(ThemeVariant variant, string token) =>
+        (variant == ThemeVariant.Light ? _light : _dark).TryGetValue(token, out var b) ? b : throw new ArgumentException($"no token '{token}'", nameof(token));
+
     /// <summary>Names of the Fluent keys re-pointed at a token (harness).</summary>
     public static IReadOnlyList<(string FluentKey, string Token)> Aliases => FluentAliases;
 

@@ -11,6 +11,10 @@ public sealed record ProfilePaths(string SettingsFile, string LogsDirectory, str
 
     public bool IsIsolated => IsolatedRoot != null;
 
+    /// <summary>Window state (docs/SETTINGS.md 3.5): <c>%LOCALAPPDATA%\Shotgun\state.json</c>, or
+    /// <c>DIR\local\Shotgun\state.json</c> in an isolated profile; next to the logs folder in both.</summary>
+    public string StateFile => Path.Combine(Path.GetDirectoryName(LogsDirectory) ?? LogsDirectory, "state.json");
+
     public static ProfilePaths ForUser(string roamingAppData, string localAppData, string pictures) => new(
         Path.Combine(roamingAppData, AppFolderName, "settings.json"),
         Path.Combine(localAppData, AppFolderName, "logs"),

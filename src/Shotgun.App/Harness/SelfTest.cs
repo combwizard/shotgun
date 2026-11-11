@@ -490,9 +490,13 @@ internal static class IdleMeasure
         await Task.Delay(TimeSpan.FromSeconds(seconds % 10));
         var (pb, pws) = ProcessMemory.Query();
         Log.Info($"idle memory after {seconds} s: private bytes {pb / 1048576.0:F1} MB, private working set {pws / 1048576.0:F1} MB");
+        // Nothing of the main window is built before it opens (docs/SETTINGS.md 7): no screen factory ran while idle.
+        int factoryCalls = host.Screens.FactoryCalls;
+        if (factoryCalls != 0) Log.Error($"idle measurement: {factoryCalls} screen factories ran although the main window never opened");
         var r = new HarnessResult
         {
-            ["ok"] = true,
+            ["ok"] = factoryCalls == 0,
+            ["screen_factory_calls"] = factoryCalls,
             ["idle_seconds"] = seconds,
             ["idle_private_bytes_mb"] = pb / 1048576.0,
             ["idle_private_working_set_mb"] = pws / 1048576.0,

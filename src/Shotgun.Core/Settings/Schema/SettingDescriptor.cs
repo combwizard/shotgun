@@ -61,6 +61,16 @@ public abstract record SettingDescriptor(SettingKey Key, string Name, string Des
     /// and the schema self-test; every descriptor of every page is fed through it.
     /// </summary>
     public abstract IReadOnlyList<string> CheckLaws(AppSettings sample);
+
+    /// <summary>Calls back with the typed descriptor: how UI code reaches <c>SettingDescriptor&lt;T&gt;</c> without
+    /// reflection (each row is built by a generic method for its own T).</summary>
+    public abstract TResult Accept<TResult>(ISettingVisitor<TResult> visitor);
+}
+
+/// <summary>Receives a descriptor with its value type (<see cref="SettingDescriptor.Accept"/>).</summary>
+public interface ISettingVisitor<out TResult>
+{
+    TResult Visit<T>(SettingDescriptor<T> descriptor);
 }
 
 public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string Description, EditorHint Hint, Lens<T> Lens, T Default)
@@ -73,6 +83,12 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
     public IReadOnlyList<Choice<T>>? Choices { get; init; }
 
     public NumberRange? Range { get; init; }
+
+    public override TResult Accept<TResult>(ISettingVisitor<TResult> visitor)
+    {
+        ArgumentNullException.ThrowIfNull(visitor);
+        return visitor.Visit(this);
+    }
 
     public override IReadOnlyList<string> CheckLaws(AppSettings sample)
     {

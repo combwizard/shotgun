@@ -1,0 +1,284 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Shotgun.App.Settings;
+using Shotgun.App.Settings.Rendering;
+using Shotgun.Core.Diagnostics;
+using Shotgun.Core.Output.Spool;
+using Shotgun.Core.Settings;
+
+namespace Shotgun.App.Shell;
+
+/// <summary>
+/// The Status screen (docs/SETTINGS.md 2.3), hand-built: cards for the capture shortcut (registered, or why not), the
+/// save folder (reachable, will be created, unreachable), the spool (pending count, last error, Retry now, Open spool
+/// folder) and the app (version, capture backend, Open logs folder). It listens to the existing events
+/// (<c>HotkeyStatusChanged</c>, <c>SpoolChanged</c>, settings changes) only while it is the visible screen.
+/// </summary>
+internal sealed class StatusScreen : IScreen
+{
+    public const string Id = "status";
+
+    private ScreenContext? _context;
+    private Card? _hotkey, _folder, _spool, _app;
+    private Button? _retry;
+    private Button? _openSpool;
+    private bool _active;
+    private bool _retrying;
+    private int _folderTicket;
+
+    string IScreen.Id => Id;
+
+    public string Title => "Status";
+
+    public string Glyph => "";
+
+    public Attention Attention => Attention.None;
+
+    public event Action? AttentionChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <summary>How often the cards were refreshed (harness: never while the screen is not visible).</summary>
+    public int Refreshes { get; private set; }
+
+    /// <summary>Completes after the last folder check (harness).</summary>
+    public Task FolderChecked { get; private set; } = Task.CompletedTask;
+
+    public bool IsActive => _active;
+
+    public (string Value, string Detail) HotkeyCard => _hotkey?.Read() ?? ("", "");
+
+    public (string Value, string Detail) FolderCard => _folder?.Read() ?? ("", "");
+
+    public (string Value, string Detail) SpoolCard => _spool?.Read() ?? ("", "");
+
+    public (string Value, string Detail) AppCard => _app?.Read() ?? ("", "");
+
+    public bool RetryEnabled => _retry?.IsEnabled == true;
+
+    public Control CreateView(ScreenContext context)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+        var s = context.Services;
+
+        _hotkey = new Card("Capture shortcut", "Captures a region from anywhere");
+        _folder = new Card("Save folder", "Where images go after the clipboard");
+        var openFolder = TextButton("Open save folder", accent: false, () => s.OpenSaveFolder());
+        _folder.Buttons.Children.Add(openFolder);
+        _spool = new Card("Spool", "Images saved on this PC, waiting to be moved to the save folder");
+        _openSpool = TextButton("Open spool folder", accent: false, () => s.OpenSpoolFolder());
+        _retry = TextButton("Retry now", accent: true, () => _ = RetryNowAsync());
+        _spool.Buttons.Children.Add(_openSpool);
+        _spool.Buttons.Children.Add(_retry);
+        _app = new Card("App", null);
+        _app.Buttons.Children.Add(TextButton("Open logs folder", accent: false, () => s.OpenLogsFolder()));
+
+        var title = Ui.Text("Status", 20, FontWeight.SemiBold, "TextPrimary");
+        var intro = Ui.Text("What Shotgun is doing right now. This screen updates while it is open.", 13, FontWeight.Normal, "TextSecondary", wrap: true);
+        intro.MaxWidth = 620;
+        intro.HorizontalAlignment = HorizontalAlignment.Left;
+        intro.Margin = new Thickness(0, 6, 0, 0);
+        var header = new StackPanel { Margin = new Thickness(28, 28, 28, 16), MaxWidth = PageView.ContentMaxWidth, HorizontalAlignment = HorizontalAlignment.Left, Children = { title, intro } };
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"), Margin = new Thickness(20, 0, 20, 64) };
+        var cards = new[] { _hotkey, _folder, _spool, _app };
+        for (int i = 0; i < cards.Length; i++)
+        {
+            Grid.SetColumn(cards[i].View, i % 2);
+            Grid.SetRow(cards[i].View, i / 2);
+            grid.Children.Add(cards[i].View);
+        }
+        var scroller = new ScrollViewer
+        {
+            Content = new LeftColumn { Child = grid, MaxChildWidth = PageView.ContentMaxWidth + 56 },
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        root.Children.Add(header);
+        Grid.SetRow(scroller, 1);
+        root.Children.Add(scroller);
+        return root;
+    }
+
+    public void OnActivated()
+    {
+        if (_context == null || _active) return;
+        _active = true;
+        _context.Services.HotkeyStatusChanged += Refresh;
+        _context.Services.SpoolChanged += OnSpoolChanged;
+        _context.Settings.Changed += OnSettingsChanged;
+        Refresh();
+        FolderChecked = CheckFolderAsync();
+    }
+
+    public void OnDeactivated()
+    {
+        if (_context == null || !_active) return;
+        _active = false;
+        _context.Services.HotkeyStatusChanged -= Refresh;
+        _context.Services.SpoolChanged -= OnSpoolChanged;
+        _context.Settings.Changed -= OnSettingsChanged;
+    }
+
+    public void Dispose() => OnDeactivated();
+
+    /// <summary>The Retry now button: every waiting image is tried at once.</summary>
+    public async Task RetryNowAsync()
+    {
+        if (_context == null) return;
+        _retrying = true;
+        Refresh();
+        try
+        {
+            await _context.Services.RetryNowAsync();
+        }
+        finally
+        {
+            _retrying = false;
+            if (_active) Refresh();
+        }
+    }
+
+    private void OnSpoolChanged(SpoolEvent e) => Refresh();
+
+    private void OnSettingsChanged(SettingsChange c)
+    {
+        if (c.Before.Output.SaveFolder == c.After.Output.SaveFolder && c.Before.Capture.Hotkey == c.After.Capture.Hotkey) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_active) return;
+            Refresh();
+            FolderChecked = CheckFolderAsync();
+        });
+    }
+
+    private void Refresh()
+    {
+        if (_context == null || !_active) return;
+        Refreshes++;
+        var s = _context.Services;
+
+        var chord = _context.Settings.Current.Capture.Hotkey;
+        var hk = s.HotkeyStatus;
+        if (hk == null) _hotkey!.Set(chord.ToString(), "Not registered: test runs never take the global shortcut", "TextSecondary");
+        else if (hk.Success) _hotkey!.Set(hk.Chord.ToString(), "Registered: captures a region from anywhere", "Success");
+        else _hotkey!.Set(hk.Chord.ToString(), hk.IsConflict ? $"Not registered: {hk.Chord} is already used by another application" : "Not registered: " + hk.Describe(), "ErrorText");
+
+        var items = s.PendingItems;
+        int n = items.Count;
+        if (n == 0)
+        {
+            _spool!.Set("0 waiting", "Everything is saved", "TextSecondary");
+        }
+        else
+        {
+            var error = items.Select(i => i.LastError).LastOrDefault(e => e != null);
+            var next = items.Where(i => i.NextAttemptUtc != null).Select(i => i.NextAttemptUtc!.Value).DefaultIfEmpty().Min();
+            string when = items.Any(i => i.State is SpoolItemState.Moving or SpoolItemState.MovingTimedOut) ? "Trying now"
+                : next != default ? "Next try at " + next.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)
+                : "Trying soon";
+            _spool!.Set($"{n} waiting", error != null ? $"{when}. Last error: {error.TrimEnd('.')}" : when, "WarningText");
+        }
+        _retry!.IsEnabled = n > 0 && !_retrying;
+        _retry.Content = _retrying ? "Retrying..." : "Retry now";
+        _openSpool!.IsEnabled = n > 0;
+
+        _app!.Set($"Shotgun {s.Version}", $"Capture backend: {s.CaptureBackendName} · {s.StackVersions}", "TextSecondary");
+    }
+
+    private async Task CheckFolderAsync()
+    {
+        if (_context == null) return;
+        var s = _context.Services;
+        var folder = s.SaveFolder;
+        int ticket = ++_folderTicket;
+        bool isDefault = _context.Settings.Current.Output.SaveFolder == null;
+        string where = (isDefault ? "Default folder: " : "") + folder;
+        _folder!.Set("Checking...", where, "TextSecondary");
+        FolderStatus status;
+        try
+        {
+            status = await s.CheckFolderAsync(folder); // on a worker, bounded: the folder may be a share
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("status: the folder check failed", ex);
+            status = FolderStatus.Unreachable;
+        }
+        if (ticket != _folderTicket || !_active) return;
+        switch (status)
+        {
+            case FolderStatus.Reachable:
+                _folder.Set("Reachable", where, "TextSecondary");
+                break;
+            case FolderStatus.WillBeCreated:
+                _folder.Set("Will be created", where + ". It is created at the first save.", "TextSecondary");
+                break;
+            case FolderStatus.Unreachable:
+                _folder.Set("Unreachable", where + ". Images wait in the spool until it is back.", "WarningText");
+                break;
+            default:
+                _folder.Set("Not usable", where + " is not a usable folder path.", "ErrorText");
+                break;
+        }
+    }
+
+    private static Button TextButton(string text, bool accent, Action click)
+    {
+        var b = new Button { Content = text, Classes = { "text" } };
+        if (accent) b.Classes.Add("accent");
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    /// <summary>One status card: an upper-case heading, the value (18 / 600), a detail line and its buttons.</summary>
+    private sealed class Card
+    {
+        private readonly TextBlock _value;
+        private readonly TextBlock _detail;
+        private string _detailBrush = "TextSecondary";
+
+        public Card(string heading, string? caption)
+        {
+            var h = Ui.Label(heading, 11, FontWeight.Bold, 0.14, "TextSoft");
+            var cap = Ui.Text(caption, 12, FontWeight.Normal, "TextSecondary", wrap: true);
+            cap.IsVisible = caption != null;
+            cap.Margin = new Thickness(0, 2, 0, 0);
+            _value = Ui.Text("", 18, FontWeight.SemiBold, "TextPrimary", wrap: true);
+            _value.Margin = new Thickness(0, 12, 0, 0);
+            _detail = Ui.Text("", 12, FontWeight.Normal, "TextSecondary", wrap: true);
+            _detail.LineHeight = 12 * 1.4;
+            _detail.Margin = new Thickness(0, 4, 0, 0);
+            Buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 14, 0, 0) };
+            View = new Border
+            {
+                Classes = { "card" },
+                Padding = new Thickness(18),
+                Margin = new Thickness(8, 0, 8, 16),
+                Child = new StackPanel { Children = { h, cap, _value, _detail, Buttons } },
+            };
+        }
+
+        public Border View { get; }
+
+        public StackPanel Buttons { get; }
+
+        public void Set(string value, string detail, string detailBrush)
+        {
+            _value.Text = value;
+            _detail.Text = detail;
+            if (detailBrush == _detailBrush) return;
+            _detailBrush = detailBrush;
+            Ui.Bind(_detail, TextBlock.ForegroundProperty, detailBrush);
+        }
+
+        public (string Value, string Detail) Read() => (_value.Text ?? "", _detail.Text ?? "");
+    }
+}

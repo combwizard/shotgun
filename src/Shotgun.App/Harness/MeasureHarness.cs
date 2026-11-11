@@ -28,6 +28,14 @@ internal static class MeasureHarness
         "ui_thread_max_block_ms_during_output", "capture_ms", "hdr_tone_map_ms_max",
     ];
 
+    /// <summary>The main window's keys (docs/SETTINGS.md 7), from the --measure-settings child; single values.</summary>
+    private static readonly string[] SettingsKeys =
+    [
+        "settings_open_ms", "settings_reopen_ms", "settings_screen_switch_ms_max",
+        "settings_retained_private_ws_mb", "settings_retained_private_bytes_mb",
+        "settings_growth_after_reopen_ws_mb", "settings_growth_after_reopen_bytes_mb",
+    ];
+
     public static int Run(AppOptions o, ProfilePaths profile)
     {
         ArgumentNullException.ThrowIfNull(o);
@@ -84,6 +92,15 @@ internal static class MeasureHarness
         var errors = runs.Where(r => r["ok"]?.GetValue<bool>() != true).Select(r => r["error"]?.GetValue<string>()).OfType<string>().ToList();
         if (errors.Count > 0) json["selftest_errors"] = new JsonArray(errors.Select(e => (JsonNode?)JsonValue.Create(e)).ToArray());
 
+        // The main window (docs/SETTINGS.md 7): open, first visits, close, retained memory, reopen, in one child.
+        Log.Info("measure: settings window run");
+        var (settings, settingsCode) = RunChild(self, Path.Combine(root, "runs", "settings"), ["--measure-settings", "--exit-after", "60", .. backendArgs], TimeSpan.FromSeconds(75));
+        json["settings_exit_code"] = settingsCode;
+        bool settingsOk = settings?["ok"]?.GetValue<bool>() == true;
+        foreach (var key in SettingsKeys) json[key] = Round(settings?[key]?.GetValue<double>());
+        if (settings?["settings_screen_visits"] is JsonArray visits) json["settings_screen_visits"] = visits.DeepClone();
+        if (!settingsOk && settings?["error"] is JsonNode settingsError) json["settings_error"] = settingsError.DeepClone();
+
         Log.Info($"measure: idle run ({o.IdleSeconds} s)");
         var (idle, idleCode) = RunChild(self, Path.Combine(root, "runs", "idle"),
             ["--idle-measure", o.IdleSeconds.ToString(CultureInfo.InvariantCulture), "--exit-after", (o.IdleSeconds + 40).ToString(CultureInfo.InvariantCulture), .. backendArgs],
@@ -101,12 +118,13 @@ internal static class MeasureHarness
             "post_capture_*: after the first selftest cycle (editor closed) plus --post-wait 5 s. idle_*: one process sat in the tray for idle_seconds. private_bytes = commit (PrivateUsage), private_working_set = resident private memory.",
             "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).",
             "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).",
-            "hdr_tone_map_ms_*: only with an HDR output. _max is the slowest tone map of each run; _per_capture is every HDR output of every capture of every run.");
+            "hdr_tone_map_ms_*: only with an HDR output. _max is the slowest tone map of each run; _per_capture is every HDR output of every capture of every run.",
+            "settings_*: one --measure-settings child (the main window, never activated). open / reopen: the open call to the first frame on screen (uncloaked after DwmFlush); screen_switch_ms_max: the slowest first visit to a screen (navigation to the next rendered frame); retained_*: memory 5 s after closing minus memory before opening, same process.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
-        Log.Info($"measure: wrote {outPath}; {ok}/{o.Runs} selftests ok, idle exit {idleCode}");
-        return ok == o.Runs && idle?["ok"]?.GetValue<bool>() == true ? Program.ExitOk : Program.ExitFailure;
+        Log.Info($"measure: wrote {outPath}; {ok}/{o.Runs} selftests ok, settings window {(settingsOk ? "ok" : "FAILED")}, idle exit {idleCode}");
+        return ok == o.Runs && idle?["ok"]?.GetValue<bool>() == true && settingsOk ? Program.ExitOk : Program.ExitFailure;
     }
 
     private static double? Round(double? v) => v is { } d ? Math.Round(d, 2) : null;

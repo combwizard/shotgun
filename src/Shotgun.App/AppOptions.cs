@@ -37,6 +37,18 @@ internal sealed class AppOptions
     /// <summary>--selftest-settings: opens Settings and drives every control through its own handlers.</summary>
     public bool SelfTestSettings { get; private set; }
 
+    /// <summary>--selftest-settings-next: the new main window (docs/SETTINGS.md phase 3) driven through its own handlers.</summary>
+    public bool SelfTestSettingsNext { get; private set; }
+
+    /// <summary>--measure-settings: child of --measure; opens and closes the new main window and reports its timing and memory.</summary>
+    public bool MeasureSettings { get; private set; }
+
+    /// <summary>--open-settings-next [screen[#key]]: open the new main window at startup (temporary, until the switch-over).</summary>
+    public bool OpenSettingsNext { get; private set; }
+
+    /// <summary>The deep link given to --open-settings-next ("general", "editor#editor.defaultStroke"), or null.</summary>
+    public string? OpenSettingsNextLink { get; private set; }
+
     /// <summary>--selftest-theme: the look (docs/SETTINGS.md 5): Fluent re-coloured with the Shotgun accent in both themes,
     /// toolbar and toast on the tokens, text contrast for every accent candidate; with --shots-dir the accent sample
     /// sheets (synthetic content only).</summary>
@@ -115,7 +127,7 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestSettingsNext || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
         || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
@@ -127,6 +139,8 @@ internal sealed class AppOptions
         SelfTestOnScreen ? "onscreen-test" :
         SelfTestOutput ? "output-test" :
         SelfTestSettings ? "settings-test" :
+        SelfTestSettingsNext ? "settings-next-test" :
+        MeasureSettings ? "settings-measure" :
         SelfTestTheme ? "theme-test" :
         SelfTestCapture ? "capture-test" :
         SelfTestSpoolRecovery ? "spool-recovery" :
@@ -167,6 +181,8 @@ internal sealed class AppOptions
                 case "--selftest-onscreen": o.SelfTestOnScreen = true; break;
                 case "--selftest-output": o.SelfTestOutput = true; break;
                 case "--selftest-settings": o.SelfTestSettings = true; break;
+                case "--selftest-settings-next": o.SelfTestSettingsNext = true; break;
+                case "--measure-settings": o.MeasureSettings = true; break;
                 case "--selftest-theme": o.SelfTestTheme = true; break;
                 case "--accent": o.Accent = Next(); break;
                 case "--selftest-capture": o.SelfTestCapture = true; break;
@@ -198,6 +214,11 @@ internal sealed class AppOptions
                     };
                     break;
                 case "--open-settings": o.OpenSettings = true; break;
+                case "--open-settings-next":
+                    o.OpenSettingsNext = true;
+                    // The deep link is optional: the next argument is one unless it is another flag.
+                    if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) o.OpenSettingsNextLink = args[++i];
+                    break;
                 case "--on-monitor": o.OnMonitor = Next(); break;
                 case "--capture-backend":
                     o.CaptureBackend = CaptureBackendSelection.Parse(Next());

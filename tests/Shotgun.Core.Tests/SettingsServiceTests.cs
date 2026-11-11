@@ -283,6 +283,30 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
+    public async Task A_pending_gate_is_announced_until_it_answers()
+    {
+        var (service, _) = Make();
+        using var __ = service;
+        var release = new TaskCompletionSource<CommitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.AddGate(new FakeGate(_ => release.Task));
+        var seen = new List<bool>();
+        service.GatePendingChanged += () => seen.Add(service.IsGatePending);
+        Assert.False(service.IsGatePending);
+        // An update no gate applies to is not "pending".
+        service.Update(Counter(7), "counter", ChangeOrigin.Pipeline);
+        await service.UpdateAsync(Counter(8), "counter", ChangeOrigin.Pipeline);
+        Assert.Empty(seen);
+        var pending = service.UpdateAsync(Hotkey("Ctrl+Shift+F9"), "hotkey", ChangeOrigin.Ui).AsTask();
+        Assert.True(service.IsGatePending);
+        Assert.Equal([true], seen);
+        release.SetResult(CommitResult.Refused("taken"));
+        var r = await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.False(r.Applied);
+        Assert.False(service.IsGatePending);
+        Assert.Equal([true, false], seen);
+    }
+
+    [Fact]
     public async Task Gated_updates_run_one_at_a_time()
     {
         var (service, _) = Make();

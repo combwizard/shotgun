@@ -11,6 +11,7 @@ using Shotgun.App.Harness;
 using Shotgun.App.Output;
 using Shotgun.App.Overlay;
 using Shotgun.App.Settings;
+using Shotgun.App.Shell;
 using Shotgun.App.Theme;
 using Shotgun.Core.Capture;
 using Shotgun.Core.Diagnostics;
@@ -53,6 +54,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private TrayIcon? _tray;
     private NativeMenuItem? _openSpoolItem;
     private SettingsWindow? _settingsWindow;
+    private MainWindow? _mainWindow;
+    private AppServices? _appServices;
     private bool _quitting;
     private bool _warm;
     private bool _hotkeySuspended;
@@ -150,6 +153,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     public IStartupRegistration StartupRegistration { get; }
 
     public ToastHost Toasts { get; } = new();
+
+    /// <summary>The main window's screens, registered as factories in <see cref="Compose"/> (docs/SETTINGS.md 2.3, 7).</summary>
+    public ScreenRegistry Screens { get; } = new();
+
+    /// <summary>What needs action, pushed by the services that own the state (docs/SETTINGS.md 2.5).</summary>
+    public AttentionHub Attention { get; } = new();
 
     public string TrayToolTip => _tray?.ToolTipText ?? "";
 
@@ -290,6 +299,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else if (Options.SelfTestOnScreen) _ = OnScreenSelfTest.RunAsync(this);
         else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
         else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
+        else if (Options.SelfTestSettingsNext) _ = SettingsNextSelfTest.RunAsync(this);
+        else if (Options.MeasureSettings) _ = SettingsMeasure.RunAsync(this);
         else if (Options.SelfTestTheme) _ = ThemeSelfTest.RunAsync(this);
         else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
         else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
@@ -299,6 +310,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else
         {
             if (Options.OpenSettings) ShowSettings();
+            if (Options.OpenSettingsNext) ShowSettingsNext(Options.OpenSettingsNextLink);
             if (Options.Capture) _ = StartCaptureAsync("--capture", automated: false);
         }
     }
@@ -412,7 +424,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
         // The folder's spool: local disk for the spool itself; the target goes through a switchable fake in test runs.
         IFileSystem targetFs = PhysicalFileSystem.Instance;
-        if (Options.FakeTarget != null || Options.SelfTestOutput || Options.SelfTestSettings)
+        if (Options.FakeTarget != null || Options.SelfTestOutput || Options.SelfTestSettings || Options.SelfTestSettingsNext)
         {
             FakeTarget = new FakeTargetFileSystem(PhysicalFileSystem.Instance, Options.FakeTarget ?? FakeTargetMode.Ok);
             targetFs = FakeTarget;
@@ -443,6 +455,15 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder), holdEscape);
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
+
+        // Gates (docs/SETTINGS.md 3.3): launch at sign-in is written outside the app, so it is vetoed before a commit.
+        SettingsService.AddGate(new StartupGate(StartupRegistration, () => Environment.ProcessPath));
+
+        // The main window's screens (docs/SETTINGS.md 2.3): factories only, nothing is built before the window opens.
+        // Rail order: Capture 10 and Output 20 come with their pages, then Editor, General, and Status at the bottom.
+        Screens.Add(new ScreenRegistration(EditorSettingsPage.Id, 30, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(EditorSettingsPage.Build(), Attention)));
+        Screens.Add(new ScreenRegistration(GeneralSettingsPage.Id, 40, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(GeneralSettingsPage.Build(), Attention)));
+        Screens.Add(new ScreenRegistration(StatusScreen.Id, 100, AtBottom: true, () => new StatusScreen()));
     }
 
     /// <summary>Remembers the editor's colour and stroke size across sessions (V1.md 1.4).</summary>
@@ -593,6 +614,10 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         var head = hk == null ? "Shotgun" : hk.Success ? $"Shotgun ({hk.Chord})" : "Shotgun (hotkey unavailable)";
         _tray.ToolTipText = pending == 0 ? head : $"{head}\n{pending} image{(pending == 1 ? "" : "s")} waiting to be saved";
         if (_openSpoolItem != null) _openSpoolItem.IsVisible = pending > 0;
+        // Attention (docs/SETTINGS.md 2.5): a shortcut that could not be registered is broken; images waiting in the
+        // spool after a failed move need attention.
+        Attention.Set("capture", hk is { Success: false } ? Shell.Attention.Error($"{hk.Chord} could not be registered") : Shell.Attention.None);
+        Attention.Set("output#spool", pending > 0 ? Shell.Attention.Warning($"{pending} image{(pending == 1 ? " is" : "s are")} waiting to be moved to the save folder") : Shell.Attention.None);
     }
 
     private void RegisterCaptureHotkey()
@@ -899,18 +924,23 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             var root = Path.GetPathRoot(folder);
             return !string.IsNullOrEmpty(root) && Directory.Exists(root) ? FolderStatus.WillBeCreated : FolderStatus.Unreachable;
         });
+        FolderStatus status;
         try
         {
-            return await check.WaitAsync(TimeSpan.FromSeconds(5));
+            status = await check.WaitAsync(TimeSpan.FromSeconds(5));
         }
         catch (TimeoutException)
         {
-            return FolderStatus.Unreachable;
+            status = FolderStatus.Unreachable;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            return FolderStatus.Unreachable;
+            status = FolderStatus.Unreachable;
         }
+        // The current save folder's reachability is attention for Output (docs/SETTINGS.md 2.5).
+        if (string.Equals(folder, SaveFolder, StringComparison.OrdinalIgnoreCase))
+            Attention.Set("output#folder", status == FolderStatus.Unreachable ? Shell.Attention.Warning("The save folder is not reachable right now") : Shell.Attention.None);
+        return status;
     }
 
     // ------------------------------------------------------------------ ISettingsHost: launch at sign-in
@@ -923,17 +953,18 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         return Task.Run(() => StartupRegistration.Query(exe));
     }
 
+    /// <summary>
+    /// The old window's switch. The write is the <see cref="StartupGate"/>'s, behind the settings service
+    /// (docs/SETTINGS.md 3.3), through the same value source as the main window's row: it syncs the stored flag to the
+    /// registration first, so a stale flag cannot turn the change into a no-op.
+    /// </summary>
     public async Task<StartupState> SetLaunchAtSignInAsync(bool enabled)
     {
         var exe = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var state = await Task.Run(() =>
-        {
-            StartupRegistration.SetEnabled(enabled, exe);
-            return StartupRegistration.Query(exe);
-        });
-        Log.Info($"launch at sign-in {(enabled ? "on" : "off")} ({StartupRegistration.Location}): registered {state.Registered}, for this exe {state.ForThisExe}");
-        UpdateSettings(s => s with { General = s.General with { LaunchAtSignIn = state.ForThisExe } }, $"launch at sign-in {state.ForThisExe}");
-        return state;
+        var source = new LaunchAtSignInSource(SettingsService, StartupRegistration, exe);
+        var result = await source.CommitAsync(enabled, ChangeOrigin.Ui);
+        if (!result.Applied) throw new InvalidOperationException(result.Error ?? "refused");
+        return source.State ?? await Task.Run(() => StartupRegistration.Query(exe));
     }
 
     // ------------------------------------------------------------------ windows and folders
@@ -968,6 +999,57 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     /// <summary>Raised when the Settings window opens (harness).</summary>
     public event Action? SettingsShown;
+
+    /// <summary>
+    /// The new main window (docs/SETTINGS.md 2), opened only by <c>--open-settings-next</c> and its harness until the
+    /// switch-over; the tray, a second launch and toast actions still open <see cref="ShowSettings"/>. Created hidden,
+    /// shown after its first frame, placed by <see cref="SettingsPlacement.Fit"/> on the monitor under the pointer
+    /// (or <c>--on-monitor</c>), at the size it had when it was last closed. <paramref name="link"/> is a deep link
+    /// (<c>screen</c> or <c>screen#key</c>); without one the last screen opens.
+    /// </summary>
+    public MainWindow ShowSettingsNext(string? link = null, bool activate = true, MonitorInfo? onMonitor = null)
+    {
+        long requested = Timing.Now;
+        if (_mainWindow != null)
+        {
+            if (link != null) _mainWindow.OpenLink(link);
+            if (activate && !Options.IsAutomated) _mainWindow.Activate();
+            return _mainWindow;
+        }
+        onMonitor ??= ResolveMonitorOption();
+        _appServices ??= new AppServices(this);
+        var store = new MainWindowStateStore(Profile.StateFile, PhysicalFileSystem.Instance);
+        var state = store.Load();
+        // Harness processes never activate windows; topmost keeps their window above the user's foreground window.
+        var w = new MainWindow(Screens, SettingsService, _appServices, state)
+        {
+            ShowActivated = activate && !Options.IsAutomated,
+            Topmost = Options.IsAutomated,
+            OpenRequestedAt = requested,
+        };
+        var m = onMonitor ?? (Options.IsAutomated ? null : MonitorLayout.FromPoint(CurrentMonitors, NativeCursor.GetPosition())) ?? MonitorLayout.Primary(CurrentMonitors);
+        var place = SettingsPlacement.Fit(m.WorkArea, m.Scale, w.Width, w.Height, MainWindow.MinimumWidth, MainWindow.MinimumHeight);
+        w.Width = place.Width;
+        w.Height = place.Height;
+        w.MinWidth = Math.Min(MainWindow.MinimumWidth, place.Width);
+        w.MinHeight = Math.Min(MainWindow.MinimumHeight, place.Height);
+        w.Position = new PixelPoint(place.X, place.Y);
+        w.CloakUntilFirstFrame();
+        w.Closing += (_, _) => store.Save(w.CurrentState);
+        w.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_mainWindow, w)) _mainWindow = null;
+            // Its screens, views and history are garbage now: give the memory back, as after a capture.
+            MemoryTrim.Schedule();
+        };
+        _mainWindow = w;
+        w.Show();
+        // Before the first frame: the opening screen (and a deep link's scroll position) is what that frame shows.
+        w.OpenLink(link, state.LastScreen);
+        return w;
+    }
+
+    public MainWindow? OpenMainWindow => _mainWindow;
 
     /// <summary>Where Settings goes on a work area (pure, unit-tested).</summary>
     internal static class SettingsPlacement
@@ -1041,6 +1123,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             Pipeline?.CancelCurrent();
             Editor?.CloseForReal();
             _settingsWindow?.Close();
+            _mainWindow?.Close();
             Toasts.CloseForReal();
             Overlays.CloseAll();
             FlushSettings();

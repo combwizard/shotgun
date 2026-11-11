@@ -62,6 +62,7 @@ public sealed class SettingsService : IDisposable
     private bool _saveRunning;
     private Task _saveTask = Task.CompletedTask;
     private bool _loggedSavingOff;
+    private int _gatesPending;
 
     public SettingsService(SettingsStore store)
     {
@@ -75,6 +76,16 @@ public sealed class SettingsService : IDisposable
 
     /// <summary>Raised on the caller's thread after every committed change.</summary>
     public event Action<SettingsChange>? Changed;
+
+    /// <summary>
+    /// A gated update is running (docs/SETTINGS.md 3.3): from the call of <see cref="UpdateAsync"/> that needs a gate
+    /// until its gates have answered. The Settings window disables Undo, Redo and the row that started it meanwhile.
+    /// </summary>
+    public bool IsGatePending => Volatile.Read(ref _gatesPending) > 0;
+
+    /// <summary>Raised when <see cref="IsGatePending"/> changes, on the thread of the gated update (the caller's, or
+    /// the thread its await resumed on).</summary>
+    public event Action? GatePendingChanged;
 
     /// <summary>
     /// Why changes are not saved this session (the file is from a newer version), or null when they are. Changes still
@@ -135,11 +146,24 @@ public sealed class SettingsService : IDisposable
         if (after == before) return CommitResult.Ok;
         if (!AnyGateApplies(before, after)) return Commit(change, what, origin, gatesCleared: false);
 
+        if (Interlocked.Increment(ref _gatesPending) == 1) GatePendingChanged?.Invoke();
+        try
+        {
+            return await RunGatedAsync(change, what, origin);
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _gatesPending) == 0) GatePendingChanged?.Invoke();
+        }
+    }
+
+    private async ValueTask<CommitResult> RunGatedAsync(Func<AppSettings, AppSettings> change, string what, ChangeOrigin origin)
+    {
         await _gated.WaitAsync();
         try
         {
-            before = _current;
-            after = change(before);
+            var before = _current;
+            var after = change(before);
             if (after == before) return CommitResult.Ok;
             var applied = new List<ISettingGate>();
             foreach (var gate in _gates)

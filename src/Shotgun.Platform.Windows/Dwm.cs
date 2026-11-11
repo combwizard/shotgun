@@ -149,6 +149,12 @@ public static unsafe class Dwm
         _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(uint)(ex | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
     }
 
+    /// <summary>WS_CAPTION, WS_THICKFRAME, WS_MINIMIZEBOX, WS_MAXIMIZEBOX (harness checks of the main window's frame).</summary>
+    public const uint StyleCaption = 0x00C00000, StyleThickFrame = 0x00040000, StyleMinimizeBox = 0x00020000, StyleMaximizeBox = 0x00010000;
+
+    /// <summary>The window's GWL_STYLE (read-only; harness checks of our own windows).</summary>
+    public static uint GetStyle(nint hwnd) => hwnd == 0 ? 0 : (uint)PInvoke.GetWindowLong(new HWND(hwnd), WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+
     /// <summary>True if the window has WS_EX_NOACTIVATE (read-only; harness checks of our own windows).</summary>
     public static bool HasNoActivate(nint hwnd)
     {

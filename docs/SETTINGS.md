@@ -63,12 +63,16 @@ those are built here. Section 8 says what each will need, so that the first buil
 
 The top bar is drawn by the app: `ExtendClientAreaToDecorationsHint` with
 `WindowDecorationProperties.ElementRole` on the drag area and the caption buttons, so resize borders, snap,
-maximise and Win+Shift+Arrow stay Windows' own. Whether Avalonia 12 or Windows draws the caption buttons in this
-mode is not known; the phase that builds the shell starts with a spike. The harness checks it in-process by
-sending `WM_NCHITTEST` to our own window at chosen points (expects caption, client, maximise button).
+maximise and Win+Shift+Arrow stay Windows' own (the window keeps its caption, thick-frame and min / max
+styles).
 
-Fallback if the spike fails: keep the standard title bar, tinted with `DWMWA_CAPTION_COLOR`, and put Undo and
-Redo at the right of the page header.
+In this mode Avalonia 12 draws its own title bar and caption buttons in a layer above the content; Windows
+draws none. They are removed with a decorations template that returns empty content (`NoDrawnDecorations` in
+`Shell/MainWindow.cs`), and the top bar's own buttons carry the minimise, maximise and close roles. The
+self-test checks it in-process by sending `WM_NCHITTEST` to our own window: the drag area answers caption,
+Undo and Redo answer client, the three buttons answer their own codes, and the resize borders sit outside the
+client area. Maximised, the client area is exactly the work area. The snap-layouts flyout on hovering the
+maximise button can only be checked by hand.
 
 ### 2.3 Screens
 
@@ -274,11 +278,23 @@ public interface IValueSource<T>
 internal sealed record SettingsPage(string Id, string Title, string Subtitle, string Intro, string Glyph,
     IReadOnlyList<SettingsSection> Sections);
 internal sealed record SettingsSection(string Id, string Heading, string? Caption,
-    IReadOnlyList<SettingRow> Rows, Func<AppSettings, IReadOnlyList<Validation>>? Validate = null);
+    IReadOnlyList<PageRow> Rows, Func<AppSettings, IReadOnlyList<Validation>>? Validate = null);
+internal abstract record PageRow;                         // a SettingRow or an InfoRow
 internal sealed record SettingRow(SettingDescriptor Descriptor,
-    Func<RowContext, Control>? CustomEditor = null,       // for EditorHint.Custom
-    Func<RowContext, IStatusProvider>? Status = null);    // feeds the row's message and the attention dots
+    Func<RowContext, IRowEditor>? CustomEditor = null,    // for EditorHint.Custom
+    Func<RowContext, IStatusProvider>? Status = null) : PageRow;
+internal sealed record InfoRow(...) : PageRow;            // text and buttons that are not a setting
 ```
+
+- An editor is an `IRowEditor`, not a bare control: undo and deep links need to know what takes the focus, and
+  the self-test drives the editor through it.
+- `SettingRow.WithSource<T>` gives a row its own value source (launch at sign-in reads the Run key).
+- `SettingRow.Layout` chooses cards or segments for a choice; the default is cards when any choice has a
+  description.
+- An `InfoRow` shows things that are not settings on a settings page: the version and **Open logs folder**,
+  the spool status with **Retry now**.
+- A row's status provider feeds the dot on its section's "On this page" entry. The dot on the rail comes from
+  the attention hub (2.5), whose keys are `screen` and `screen#section`.
 
 - One page file per feature, next to the feature: `Capture/CaptureSettingsPage.cs`,
   `Output/OutputSettingsPage.cs`, `Editor/EditorSettingsPage.cs`, `Shell/GeneralSettingsPage.cs`. Each has a
@@ -412,7 +428,9 @@ Segoe UI Variable (fallback Segoe UI), 13 px, line height 1.45. Numbers and key 
 - Card: `Bg3`, 1 px `Line`, radius 8, padding 18, 16 px below it.
 - Row: two columns, the text column and a control column 230 to 300 px wide, 20 px apart, centred vertically,
   12 px padding above and below, 1 px `Line` above every row except the first in its card. Every page uses this
-  one row style.
+  one row style. Every row, information rows included, reserves the 34 px of the reset button, so all controls
+  end at the same x. Choice cards are the exception to the control column: they run under the row's text,
+  across the full row width.
 - A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input.
 - Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), the switch as Fluent
   draws it (40 x 20) re-coloured, slider 4 px track with a 16 px thumb, number box 72 px wide and
@@ -444,7 +462,8 @@ their warm-up, do not match against them.
   Enter or Space starts recording: accent border and ring, "Press a key combination", held modifiers shown
   live, the button reads "Listening...". Esc or a click elsewhere cancels. Refusals and conflicts are shown
   under the row. While recording, the global hotkey is released, as today (`SuspendHotkey`). The logic is the
-  existing `HotkeyRecorder` and `KeyMap`.
+  existing `HotkeyRecorder` and `KeyMap`. It implements `IKeyRecorder` (`Shell/ShellKeys.cs`), so it takes
+  keys before Alt+digit and Ctrl+Z while it records.
 - **Folder field.** Text box, **Browse**, open-folder button, and the reachability line under it. The check
   runs off the UI thread (`CheckFolderAsync`); the picker start folder uses `SafePickerStartAsync`.
 - **Pattern field.** Text box with the live preview, the note, and the token chips, as today.
@@ -464,7 +483,9 @@ their warm-up, do not match against them.
   `settings_screen_switch_ms_max` (slowest first visit to a screen), `settings_retained_private_ws_mb` and
   `settings_retained_private_bytes_mb` (memory 5 s after closing, minus memory before opening, in the same
   process). Budgets go into `docs/budgets.json` at about 1.3 times the first baseline; `tools/gate.ps1` maps
-  keys by name and needs no change.
+  keys by name and needs no change. It also reports `settings_growth_after_reopen_*`: what a second open,
+  visit of every screen and close adds. That must level off over several rounds; a steady climb is a leak.
+- Closing the window trims memory the same way the capture path does.
 - Every existing budget must hold.
 
 ## 8. Room for growth (not built now)
@@ -537,7 +558,8 @@ Each phase leaves the app shippable with every gate passing.
    The current Settings window is left as it is.
 3. **Shell.** Sections 2, 4.2, 4.4 and 6 for the generic editors; the General and Editor pages; the Status
    screen. Opened only by `--open-settings-next`; the tray still opens the current window.
-4. **Capture and Output pages.** The bespoke controls and the gates for the hotkey and the Run key.
+4. **Capture and Output pages.** The bespoke controls and the gate for the hotkey (the Run key's gate came
+   with the General page).
 5. **Switch over.** Every way of opening Settings opens the new window; the old window, `ISettingsHost` and
    the old harness are deleted; budgets added; V1.md 1.6, the README and `docs/FRICTION.md` updated.
 6. **Review** by a fresh pair of eyes, then fixes.
