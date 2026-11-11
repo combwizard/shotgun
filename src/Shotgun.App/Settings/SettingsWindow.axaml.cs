@@ -175,7 +175,7 @@ public sealed partial class SettingsWindow : Window
         {
             if (_recorder.IsRecording) StopRecording(resume: true);
         };
-        HotkeyResetButton.Click += (_, _) => ApplyChord(HotkeyChord.Default);
+        HotkeyResetButton.Click += (_, _) => HotkeyApplied = ApplyChordAsync(HotkeyChord.Default);
 
         AnnotateBox.SelectionChanged += (_, _) =>
         {
@@ -316,7 +316,7 @@ public sealed partial class SettingsWindow : Window
                 break;
             case HotkeyRecordStatus.Captured when r.Chord is { } chord:
                 HotkeyButton.Classes.Set("recording", false);
-                ApplyChord(chord);
+                HotkeyApplied = ApplyChordAsync(chord);
                 break;
         }
         return r;
@@ -336,12 +336,26 @@ public sealed partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>Registers the chord now; a conflict is shown next to the field and the old shortcut stays.</summary>
-    internal HotkeyRegistration ApplyChord(HotkeyChord chord)
+    /// <summary>Completes when the last recorded or reset chord was applied or refused (harness).</summary>
+    internal Task HotkeyApplied { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Applies the chord through the settings service and its hotkey gate (registered first); a conflict is shown next
+    /// to the field and the old shortcut stays. The recorder's pause of the hotkey ends here either way.
+    /// </summary>
+    internal async Task<HotkeyRegistration> ApplyChordAsync(HotkeyChord chord)
     {
         _recorder.Stop();
         HotkeyButton.Classes.Set("recording", false);
-        var reg = Host.ApplyHotkey(chord);
+        HotkeyRegistration reg;
+        try
+        {
+            reg = await Host.ApplyHotkeyAsync(chord);
+        }
+        finally
+        {
+            Host.ResumeHotkey();
+        }
         _hotkeyError = reg.Success ? null
             : reg.IsConflict ? $"{chord} is already used by another application (for example ShareX). Try another shortcut."
             : $"{chord} could not be registered (Windows error {reg.Win32Error}). Try another shortcut.";
@@ -414,24 +428,15 @@ public sealed partial class SettingsWindow : Window
     internal void CommitFolder()
     {
         if (_loading) return;
-        var text = FolderBox.Text?.Trim().Trim('"') ?? "";
-        string? folder = text.Length == 0 ? null : text;
-        if (folder != null && !IsUsablePath(folder))
+        var entry = Output.SaveFolderEntry.Parse(FolderBox.Text);
+        if (!entry.IsValid)
         {
-            SetFolderCaption("Enter a full path, like D:\\Screenshots or \\\\server\\share\\Screenshots", "error");
+            SetFolderCaption(entry.Error!, "error");
             return;
         }
-        if (folder != null) folder = Path.TrimEndingDirectorySeparator(folder);
+        var folder = entry.Folder;
         if (folder != Host.Settings.Output.SaveFolder) Host.UpdateSettings(s => s with { Output = s.Output with { SaveFolder = folder } }, "save folder");
         FolderChecked = CheckFolderAsync();
-    }
-
-    private static bool IsUsablePath(string p)
-    {
-        if (p.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || p.Contains('*', StringComparison.Ordinal) || p.Contains('?', StringComparison.Ordinal)) return false;
-        if (!Path.IsPathFullyQualified(p)) return false;
-        // A colon is only allowed as the drive separator (no alternate data streams).
-        return p.LastIndexOf(':') <= 1;
     }
 
     private async Task CheckFolderAsync()
@@ -469,33 +474,8 @@ public sealed partial class SettingsWindow : Window
         FolderCaption.Classes.Set("warning", cls == "warning");
     }
 
-    /// <summary>
-    /// The folder picker's start location: the current folder only when it is local (a fixed or removable drive,
-    /// checked on a worker, bounded). A share, a mapped network drive or anything unknown gives null and the picker
-    /// starts in Pictures: Windows would resolve the start folder on the UI thread (CLAUDE.md: never touch a network
-    /// path there).
-    /// </summary>
-    internal static async Task<string?> SafePickerStartAsync(string folder)
-    {
-        if (string.IsNullOrWhiteSpace(folder) || folder.StartsWith(@"\\", StringComparison.Ordinal) || folder.StartsWith("//", StringComparison.Ordinal)
-            || !Path.IsPathFullyQualified(folder)) return null;
-        var check = Task.Run(() =>
-        {
-            var root = Path.GetPathRoot(folder);
-            if (string.IsNullOrEmpty(root)) return null;
-            var type = new DriveInfo(root).DriveType;
-            if (type is not (DriveType.Fixed or DriveType.Removable)) return null;
-            return Directory.Exists(folder) ? folder : null;
-        });
-        try
-        {
-            return await check.WaitAsync(TimeSpan.FromSeconds(2));
-        }
-        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            return null;
-        }
-    }
+    /// <inheritdoc cref="Output.SaveFolderEntry.SafePickerStartAsync"/>
+    internal static Task<string?> SafePickerStartAsync(string folder) => Output.SaveFolderEntry.SafePickerStartAsync(folder);
 
     private async Task BrowseAsync()
     {

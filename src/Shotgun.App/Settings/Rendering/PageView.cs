@@ -200,6 +200,12 @@ internal sealed class PageView : Grid, IDisposable
 
     public void OnActivated() => OnSettingsChanged(new SettingsChange(_context.Settings.Current, _context.Settings.Current, "", ChangeOrigin.Ui));
 
+    /// <summary>Another screen is shown: editors in use let go (a recording shortcut field resumes the hotkey).</summary>
+    public void OnDeactivated()
+    {
+        foreach (var r in _rows.Values) r.OnScreenHidden();
+    }
+
     public void Dispose()
     {
         _context.Settings.Changed -= OnSettingsChanged;
@@ -374,10 +380,12 @@ internal sealed class PageView : Grid, IDisposable
     {
         foreach (var s in _sections)
         {
-            // The hub's state for the section (pushed by the services) and the section's rows' own status providers.
+            // The hub's state for the section or one of its rows ("output#folder", "output#spool"), pushed by the
+            // services, and the section's rows' own status providers.
             var a = _attention($"{_page.Id}#{s.Section.Id}");
             foreach (var row in s.Section.Rows)
             {
+                a = Attention.Worst(a, _attention($"{_page.Id}#{row.Id}"));
                 if (_rows.TryGetValue(row.Id, out var view)) a = Attention.Worst(a, view.StatusAttention);
             }
             s.Dot.IsVisible = !a.IsNone;

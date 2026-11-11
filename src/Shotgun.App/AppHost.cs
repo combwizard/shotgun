@@ -58,7 +58,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private AppServices? _appServices;
     private bool _quitting;
     private bool _warm;
-    private bool _hotkeySuspended;
+    private CaptureHotkey? _captureHotkey;
+    private IDisposable? _oldWindowPause;
     private readonly List<string> _warmupFailures = [];
     private int _uiUnhandled, _unobserved;
     private long _lastCrashToast;
@@ -97,7 +98,10 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     public long TrayRegisteredTimestamp { get; private set; }
 
     /// <summary>Result of registering the capture hotkey; null when not attempted (automated runs).</summary>
-    public HotkeyRegistration? HotkeyStatus { get; private set; }
+    public HotkeyRegistration? HotkeyStatus => _captureHotkey?.Status;
+
+    /// <summary>The capture hotkey's registration, behind the <see cref="HotkeyGate"/> (docs/SETTINGS.md 3.3).</summary>
+    public CaptureHotkey CaptureHotkey => _captureHotkey ?? throw new InvalidOperationException("not started");
 
     public HotkeyWindow Hotkeys => _hotkeys ?? throw new InvalidOperationException("not started");
 
@@ -210,6 +214,9 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
         _hotkeys = new HotkeyWindow();
         _hotkeys.HotkeyPressed += OnHotkey;
+        // Automated runs never take the user's shortcut: only the self-tests' probe chords are ever registered there.
+        _captureHotkey = new CaptureHotkey(new WindowHotkeyRegistrar(_hotkeys, CaptureHotkeyId), Options.IsAutomated ? CaptureHotkey.IsHarnessProbe : _ => true);
+        _captureHotkey.StatusChanged += OnCaptureHotkeyStatusChanged;
         _displayWatcher = new DisplayChangeWatcher();
         _displayWatcher.DisplayChanged += OnDisplayChanged;
         _displayWatcher.EnvironmentChanged += OnDisplayEnvironmentChanged;
@@ -456,11 +463,21 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
 
-        // Gates (docs/SETTINGS.md 3.3): launch at sign-in is written outside the app, so it is vetoed before a commit.
+        // Gates (docs/SETTINGS.md 3.3): launch at sign-in and the capture hotkey are written outside the app, so they are
+        // vetoed before a commit. Every writer of either (both windows, undo, redo) goes through them.
         SettingsService.AddGate(new StartupGate(StartupRegistration, () => Environment.ProcessPath));
+        SettingsService.AddGate(new HotkeyGate(CaptureHotkey, OnUiThread));
+        // After a hotkey change is committed, listeners that read the settings see the new chord (the gate already
+        // reported the registration itself).
+        SettingsService.Changed += c =>
+        {
+            if (c.Before.Capture.Hotkey != c.After.Capture.Hotkey) OnCaptureHotkeyStatusChanged();
+        };
 
         // The main window's screens (docs/SETTINGS.md 2.3): factories only, nothing is built before the window opens.
-        // Rail order: Capture 10 and Output 20 come with their pages, then Editor, General, and Status at the bottom.
+        // Rail order: Capture, Output, Editor, General, and Status at the bottom.
+        Screens.Add(new ScreenRegistration(CaptureSettingsPage.Id, 10, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(CaptureSettingsPage.Build(), Attention)));
+        Screens.Add(new ScreenRegistration(OutputSettingsPage.Id, 20, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(OutputSettingsPage.Build(), Attention)));
         Screens.Add(new ScreenRegistration(EditorSettingsPage.Id, 30, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(EditorSettingsPage.Build(), Attention)));
         Screens.Add(new ScreenRegistration(GeneralSettingsPage.Id, 40, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(GeneralSettingsPage.Build(), Attention)));
         Screens.Add(new ScreenRegistration(StatusScreen.Id, 100, AtBottom: true, () => new StatusScreen()));
@@ -622,9 +639,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     private void RegisterCaptureHotkey()
     {
-        var reg = Hotkeys.Register(CaptureHotkeyId, Settings.Capture.Hotkey);
-        HotkeyStatus = reg;
-        UpdateTray();
+        var reg = CaptureHotkey.Register(Settings.Capture.Hotkey);
         if (reg.Success)
         {
             Log.Info($"RegisterHotKey: {reg.Describe()}");
@@ -638,55 +653,54 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     }
 
     /// <summary>
-    /// Settings' recorder: registers <paramref name="chord"/> as the capture hotkey now (RegisterHotKey is always
-    /// checked). On success it is saved; on failure the previous chord is registered again and settings stay.
+    /// The old Settings window's recorder: <paramref name="chord"/> becomes the capture hotkey through the settings
+    /// service, so through the <see cref="HotkeyGate"/> like every other writer (it registers first; on failure the
+    /// previous chord stays registered and the settings stay). The same chord again retries a registration that failed.
+    /// Returns the registration attempted (a successful one when an automated run accepted a chord it does not register).
     /// </summary>
-    public HotkeyRegistration ApplyHotkey(HotkeyChord chord)
+    public async Task<HotkeyRegistration> ApplyHotkeyAsync(HotkeyChord chord)
     {
-        var previous = Settings.Capture.Hotkey;
-        bool hadPrevious = HotkeyStatus is { Success: true };
-        _hotkeySuspended = false;
-        var reg = Hotkeys.Register(CaptureHotkeyId, chord);
-        Log.Info($"settings: hotkey {chord}: {reg.Describe()}{(reg.Success ? "" : $" (error {reg.Win32Error})")}");
-        if (reg.Success)
+        var hotkey = CaptureHotkey;
+        if (chord == Settings.Capture.Hotkey)
         {
-            HotkeyStatus = reg;
-            UpdateSettings(s => s with { Capture = s.Capture with { Hotkey = chord } }, $"hotkey {chord}");
+            var retry = hotkey.Retry(chord);
+            return hotkey.Status is { Chord: var c } st && c == chord ? st : new HotkeyRegistration(chord, retry.Applied, 0);
         }
-        else if (hadPrevious)
-        {
-            HotkeyStatus = Hotkeys.Register(CaptureHotkeyId, previous);
-        }
-        UpdateTray();
-        HotkeyStatusChanged?.Invoke();
-        return reg;
+        var result = await SettingsService.UpdateAsync(s => s with { Capture = s.Capture with { Hotkey = chord } }, $"hotkey {chord}", ChangeOrigin.Ui);
+        return hotkey.LastAttempt is { } attempt && attempt.Chord == chord ? attempt : new HotkeyRegistration(chord, result.Applied, result.Applied ? 0 : -1);
     }
 
-    public void SuspendHotkey()
-    {
-        if (_hotkeySuspended || HotkeyStatus is not { Success: true }) return;
-        Hotkeys.Unregister(CaptureHotkeyId);
-        _hotkeySuspended = true;
-        Log.Info("hotkey released while the shortcut recorder listens");
-    }
+    /// <summary>The old window's recorder starts: the capture hotkey is paused so its keys reach the recorder.</summary>
+    public void SuspendHotkey() => _oldWindowPause ??= CaptureHotkey.Suspend(() => Settings.Capture.Hotkey);
 
+    /// <summary>The old window's recorder ended: its pause ends (the hotkey is registered again unless a change did).</summary>
     public void ResumeHotkey()
     {
-        if (!_hotkeySuspended) return;
-        _hotkeySuspended = false;
-        HotkeyStatus = Hotkeys.Register(CaptureHotkeyId, Settings.Capture.Hotkey);
-        Log.Info($"hotkey re-registered after recording: {HotkeyStatus.Describe()}");
-        UpdateTray();
-        HotkeyStatusChanged?.Invoke();
+        var pause = _oldWindowPause;
+        _oldWindowPause = null;
+        pause?.Dispose();
     }
 
     /// <summary>Releases the capture hotkey (harness clean-up after it registered probe chords).</summary>
-    public void UnregisterCaptureHotkey()
+    public void UnregisterCaptureHotkey() => CaptureHotkey.Release();
+
+    /// <summary>The tray, the attention hub and the windows hear of the registration (the gate, a pause, a retry).</summary>
+    private void OnCaptureHotkeyStatusChanged()
     {
-        Hotkeys.Unregister(CaptureHotkeyId);
-        HotkeyStatus = null;
         UpdateTray();
         HotkeyStatusChanged?.Invoke();
+    }
+
+    /// <summary>The hotkey window belongs to the UI thread: a gate resumed on a worker registers through it there.</summary>
+    private static ValueTask<CommitResult> OnUiThread(Func<CommitResult> apply) =>
+        Dispatcher.UIThread.CheckAccess() ? new ValueTask<CommitResult>(apply()) : new ValueTask<CommitResult>(Dispatcher.UIThread.InvokeAsync(apply).GetTask());
+
+    /// <summary>The capture id of the app's hotkey window.</summary>
+    private sealed class WindowHotkeyRegistrar(HotkeyWindow window, int id) : IHotkeyRegistrar
+    {
+        public HotkeyRegistration Register(HotkeyChord chord) => window.Register(id, chord);
+
+        public void Unregister() => window.Unregister(id);
     }
 
     private void OnHotkey(int id)

@@ -34,6 +34,8 @@ internal static class MeasureHarness
         "settings_open_ms", "settings_reopen_ms", "settings_screen_switch_ms_max",
         "settings_retained_private_ws_mb", "settings_retained_private_bytes_mb",
         "settings_growth_after_reopen_ws_mb", "settings_growth_after_reopen_bytes_mb",
+        "settings_growth_after_last_reopen_ws_mb", "settings_growth_after_last_reopen_bytes_mb",
+        "settings_windows_alive_after_gc", "settings_managed_heap_after_gc_mb",
     ];
 
     public static int Run(AppOptions o, ProfilePaths profile)
@@ -94,11 +96,12 @@ internal static class MeasureHarness
 
         // The main window (docs/SETTINGS.md 7): open, first visits, close, retained memory, reopen, in one child.
         Log.Info("measure: settings window run");
-        var (settings, settingsCode) = RunChild(self, Path.Combine(root, "runs", "settings"), ["--measure-settings", "--exit-after", "60", .. backendArgs], TimeSpan.FromSeconds(75));
+        var (settings, settingsCode) = RunChild(self, Path.Combine(root, "runs", "settings"), ["--measure-settings", "--exit-after", "90", .. backendArgs], TimeSpan.FromSeconds(105));
         json["settings_exit_code"] = settingsCode;
         bool settingsOk = settings?["ok"]?.GetValue<bool>() == true;
         foreach (var key in SettingsKeys) json[key] = Round(settings?[key]?.GetValue<double>());
         if (settings?["settings_screen_visits"] is JsonArray visits) json["settings_screen_visits"] = visits.DeepClone();
+        if (settings?["settings_reopen_rounds"] is JsonArray reopenRounds) json["settings_reopen_rounds"] = reopenRounds.DeepClone();
         if (!settingsOk && settings?["error"] is JsonNode settingsError) json["settings_error"] = settingsError.DeepClone();
 
         Log.Info($"measure: idle run ({o.IdleSeconds} s)");
@@ -119,7 +122,7 @@ internal static class MeasureHarness
             "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).",
             "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).",
             "hdr_tone_map_ms_*: only with an HDR output. _max is the slowest tone map of each run; _per_capture is every HDR output of every capture of every run.",
-            "settings_*: one --measure-settings child (the main window, never activated). open / reopen: the open call to the first frame on screen (uncloaked after DwmFlush); screen_switch_ms_max: the slowest first visit to a screen (navigation to the next rendered frame); retained_*: memory 5 s after closing minus memory before opening, same process.");
+            "settings_*: one --measure-settings child (the main window, never activated). open / reopen: the open call to the first frame on screen (uncloaked after DwmFlush); screen_switch_ms_max: the slowest first visit to a screen (navigation to the next rendered frame); retained_*: memory 5 s after closing minus memory before opening, same process; growth_after_reopen_* / growth_after_last_reopen_*: what the first / last of five more open, visit-every-screen and close rounds added since the first close (settings_reopen_rounds lists each).");
 
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));

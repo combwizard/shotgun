@@ -586,6 +586,18 @@ internal sealed class MainWindow : Window
             d["TextControlForegroundPointerOver"] = B("TextPrimary");
             d["TextControlForegroundFocused"] = B("TextPrimary");
             d["TextControlPlaceholderForeground"] = B("TextSecondary");
+            // A disabled row is at 45 % opacity (docs/SETTINGS.md 5.3): its inputs and buttons keep their own look
+            // inside it (Fluent's grey fills would dim them twice). A button disabled in an enabled row (Clear at the
+            // default, Retry now with nothing waiting) keeps its fill and border and reads one text step down.
+            d["TextControlBackgroundDisabled"] = B("Bg1");
+            d["TextControlBorderBrushDisabled"] = B("Line");
+            d["TextControlForegroundDisabled"] = B("TextPrimary");
+            foreach (var prefix in new[] { "Button", "AccentButton" })
+            {
+                d[prefix + "BackgroundDisabled"] = B("Bg3");
+                d[prefix + "BorderBrushDisabled"] = B("Line");
+                d[prefix + "ForegroundDisabled"] = B("TextSecondary");
+            }
             d["SliderTrackFill"] = B("Line2");
             d["SliderTrackFillPointerOver"] = B("Line2");
             d["SliderTrackFillPressed"] = B("Line2");

@@ -36,8 +36,11 @@ internal interface ISettingsHost
 
     event Action? HotkeyStatusChanged;
 
-    /// <summary>Registers <paramref name="chord"/> as the capture hotkey now; on failure the previous one stays registered.</summary>
-    HotkeyRegistration ApplyHotkey(HotkeyChord chord);
+    /// <summary>
+    /// Makes <paramref name="chord"/> the capture hotkey through the settings service and its hotkey gate: registered
+    /// first; on failure the previous one stays registered. Completes at once when no other gated change is running.
+    /// </summary>
+    Task<HotkeyRegistration> ApplyHotkeyAsync(HotkeyChord chord);
 
     /// <summary>While the recorder listens, the capture hotkey is released so its keys reach the recorder.</summary>
     void SuspendHotkey();

@@ -84,6 +84,10 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
 
     public NumberRange? Range { get; init; }
 
+    /// <summary>How a value reads in words (the reset button's tooltip, "Reset to default (the default folder)");
+    /// null: the choice's label, the number with its unit, or the value's own text.</summary>
+    public Func<T, string>? Format { get; init; }
+
     public override TResult Accept<TResult>(ISettingVisitor<TResult> visitor)
     {
         ArgumentNullException.ThrowIfNull(visitor);

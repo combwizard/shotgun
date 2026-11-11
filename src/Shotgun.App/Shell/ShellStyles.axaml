@@ -294,6 +294,70 @@
   <Style Selector="Button.text.accent">
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
+  <!-- Small text buttons (28 px): Record and Clear next to a shortcut field -->
+  <Style Selector="Button.text.small">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
+  <!-- An icon button beside an input (the folder field's open button): as tall as a button, radius 6 -->
+  <Style Selector="Button.icon.field">
+    <Setter Property="Width" Value="32" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="CornerRadius" Value="6" />
+  </Style>
+  <!-- Token chips: pills (radius 99), mono 12, the card's fill with a Line border; never focused (a click keeps the caret) -->
+  <Style Selector="Button.chip">
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Padding" Value="9,0" />
+    <Setter Property="CornerRadius" Value="99" />
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.chip:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+
+  <!-- ===================================================== shortcut field (6): a Bg0 well with key caps -->
+  <Style Selector="Button.keyField">
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Height" Value="34" />
+    <Setter Property="MinWidth" Value="120" />
+    <Setter Property="Padding" Value="6,0" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="HorizontalContentAlignment" Value="Left" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.keyField /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Bg0}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button.keyField:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.keyField:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Bg0}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+  </Style>
+  <Style Selector="Button.keyField.recording /template/ ContentPresenter#PART_ContentPresenter,
+                   Button.keyField.recording:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    <Setter Property="BoxShadow" Value="{DynamicResource InputFocusRing}" />
+  </Style>
+  <!-- Modifiers held while recording: an accent outline on the cap -->
+  <Style Selector="Border.keycap.held">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="TextBox.pattern">
+    <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+    <Setter Property="FontSize" Value="12.5" />
+  </Style>
 
   <!-- ===================================================== inputs: 34 px, Bg1, Line border, 3 px 18 % accent ring on focus -->
   <Style Selector="TextBox">

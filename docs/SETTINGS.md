@@ -210,6 +210,9 @@ public interface ISettingGate
   row that started it can be disabled.
 - Gates are implemented in `Shotgun.App` (`HotkeyGate`: register first, keep the old chord on failure;
   `StartupGate`) and added in `Compose`.
+- An automated run never takes a real shortcut: it registers only the self-tests' probe chords
+  (Ctrl+Alt+Shift+F13 to F24) and accepts any other chord without registering it. The row then says "Not
+  registered: test runs never take the global shortcut."
 
 ### 3.4 Settings and state
 
@@ -254,6 +257,7 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
     public Func<T, Validation?>? Validate { get; init; }
     public IReadOnlyList<Choice<T>>? Choices { get; init; }
     public NumberRange? Range { get; init; }
+    public Func<T, string>? Format { get; init; }               // the value in words, e.g. "the default folder"
 }
 
 public interface IValueSource<T>
@@ -293,8 +297,12 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
   description.
 - An `InfoRow` shows things that are not settings on a settings page: the version and **Open logs folder**,
   the spool status with **Retry now**.
-- A row's status provider feeds the dot on its section's "On this page" entry. The dot on the rail comes from
-  the attention hub (2.5), whose keys are `screen` and `screen#section`.
+- An editor that holds something beyond its control (a recording, a pause of the global hotkey, a running
+  check) also implements `IRowEditorLifetime`: it is told when its screen is hidden and is disposed with the
+  row.
+- A row's status provider feeds the dot on its section's "On this page" entry (the Shortcut entry's dot is the
+  hotkey row's status). The dot on the rail comes from the attention hub (2.5), whose keys are `screen`,
+  `screen#section` and `screen#row` (`output#spool` is the spool row inside the Folder section).
 
 - One page file per feature, next to the feature: `Capture/CaptureSettingsPage.cs`,
   `Output/OutputSettingsPage.cs`, `Editor/EditorSettingsPage.cs`, `Shell/GeneralSettingsPage.cs`. Each has a
@@ -429,8 +437,9 @@ Segoe UI Variable (fallback Segoe UI), 13 px, line height 1.45. Numbers and key 
 - Row: two columns, the text column and a control column 230 to 300 px wide, 20 px apart, centred vertically,
   12 px padding above and below, 1 px `Line` above every row except the first in its card. Every page uses this
   one row style. Every row, information rows included, reserves the 34 px of the reset button, so all controls
-  end at the same x. Choice cards are the exception to the control column: they run under the row's text,
-  across the full row width.
+  end at the same x. Three controls are too wide for the control column and run under the row's text instead,
+  ending at the control column's right edge: choice cards, the folder field and the file name field. The
+  shortcut field stays in the column and wraps **Clear** onto a second line for a four-key chord.
 - A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input.
 - Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), the switch as Fluent
   draws it (40 x 20) re-coloured, slider 4 px track with a 16 px thumb, number box 72 px wide and
@@ -458,7 +467,8 @@ their warm-up, do not match against them.
   when the value differs from the default, and hidden without changing the layout otherwise.
 - **Choice cards** for small enumerations: a grid of cards with a title and a one-line description. One Tab
   stop; arrows move and select.
-- **Hotkey field.** A field with key caps, then **Record** and **Clear** (reset to the default chord). Click,
+- **Hotkey field.** A field with key caps, then **Record** and **Clear** (reset to the default chord; disabled
+  while the chord is the default). Recording the current chord again retries a failed registration. Click,
   Enter or Space starts recording: accent border and ring, "Press a key combination", held modifiers shown
   live, the button reads "Listening...". Esc or a click elsewhere cancels. Refusals and conflicts are shown
   under the row. While recording, the global hotkey is released, as today (`SuspendHotkey`). The logic is the
@@ -466,9 +476,10 @@ their warm-up, do not match against them.
   keys before Alt+digit and Ctrl+Z while it records.
 - **Folder field.** Text box, **Browse**, open-folder button, and the reachability line under it. The check
   runs off the UI thread (`CheckFolderAsync`); the picker start folder uses `SafePickerStartAsync`.
-- **Pattern field.** Text box with the live preview, the note, and the token chips, as today.
+- **Pattern field.** Text box with the live preview, the note, and the token chips, as today. The chips take
+  no focus: a click inserts the token at the caret, and twelve chips are not twelve Tab stops.
 - **Buttons.** Neutral (`Bg3`, `Line` border; hover: accent text and 50% accent border), accent (accent fill,
-  `TextOnAccent`), and outline-danger. A busy button shows a small spinner and changed text.
+  `TextOnAccent`), and outline-danger. A busy button is disabled and its text changes ("Retrying...").
 - **Toasts** from this window use the existing `ToastHost`.
 
 ## 7. Start-up, memory and budgets
@@ -483,8 +494,13 @@ their warm-up, do not match against them.
   `settings_screen_switch_ms_max` (slowest first visit to a screen), `settings_retained_private_ws_mb` and
   `settings_retained_private_bytes_mb` (memory 5 s after closing, minus memory before opening, in the same
   process). Budgets go into `docs/budgets.json` at about 1.3 times the first baseline; `tools/gate.ps1` maps
-  keys by name and needs no change. It also reports `settings_growth_after_reopen_*`: what a second open,
-  visit of every screen and close adds. That must level off over several rounds; a steady climb is a leak.
+  keys by name and needs no change.
+- The same run then does five more rounds of open, visit every screen and close, and reports what each added
+  over the first close (`settings_reopen_rounds`, with `settings_growth_after_reopen_*` for the first round
+  and `settings_growth_after_last_reopen_*` for the last). These are not budget keys: native memory moves by
+  several MB between rounds without a trend. The leak check is `settings_windows_alive_after_gc`, which must
+  be 0: no closed window survives a full collection. Each round runs in its own method, so the harness itself
+  holds no window.
 - Closing the window trims memory the same way the capture path does.
 - Every existing budget must hold.
 
@@ -531,8 +547,9 @@ the desktop lock.
 
 **Self-tests**
 
-- `--selftest-settings` is rewritten to walk the schema: for every generic row, set each value through the
-  row's control, check the live value and the saved file, undo, redo. It keeps every scenario of the current
+- `--selftest-settings` walks the schema (until the switch-over it is `--selftest-settings-next`, which is
+  renamed then, and the old window's self-test is deleted): for every generic row, set each value through the
+  row's control, check the live value and the saved file, undo, redo. It keeps every scenario of the old
   self-test (recording, modifiers, refusals, conflict, cancel, folder check, picker result, pattern and chips,
   retry, colour, stroke, launch at sign-in through the profile fake with the real Run key unchanged) and adds:
   undo through a gate, a deep link to a row, anchors, one Tab stop per list, the title-bar hit test, screen

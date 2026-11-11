@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Shotgun.App.Settings.Pages;
 using Shotgun.Core.Output;
 using Shotgun.Core.Settings;
@@ -6,59 +7,54 @@ using Shotgun.Core.Settings.Schema;
 namespace Shotgun.App.Harness;
 
 /// <summary>
-/// A page registered only by <c>--selftest-settings-next</c>: the generic editors that no page of this phase uses yet
-/// (the slider with its number box, the text box, a row disabled by <c>EnabledWhen</c>, choice cards over a
-/// three-way enum), over real settings, and enough rows to scroll, for the anchor checks. The Capture and Output
-/// pages of the next phase declare their own descriptors for these members; this page is not one of them and is not
-/// in the coverage test.
+/// A page registered only by <c>--selftest-settings-next</c>, for what no real page exercises: the generic text editor
+/// (the file name row is the bespoke <c>PatternField</c>) and a page tall enough to scroll, with enough sections for the
+/// "On this page" checks. Its text row reads and writes a value in memory (<see cref="LabTextSource"/>), never
+/// settings.json: every member of the settings has its row on a real page, so the lab declares no settings key and is
+/// not in the coverage test. The slider, the number box, choice cards, switches, reset and <c>EnabledWhen</c> are
+/// checked on the Output and Capture pages' real rows.
 /// </summary>
 internal static class HarnessLabPage
 {
     public const string Id = "lab";
 
-    public static readonly SettingDescriptor<bool> SaveToFolder = new(
-        new("output.saveToFolder"), "Save to a folder", "Harness: the switch that enables the file-name row below.", EditorHint.Toggle,
-        new(s => s.Output.SaveToFolder, (s, v) => s with { Output = s.Output with { SaveToFolder = v } }), true);
+    public const string TextDefault = "lab {counter}";
 
-    public static readonly SettingDescriptor<int> Timeout = new(
-        new("output.folderTimeoutSeconds"), "Give up after", "Harness: a number with a range, a step and a unit.", EditorHint.Number,
-        new(s => s.Output.FolderTimeoutSeconds, (s, v) => s with { Output = s.Output with { FolderTimeoutSeconds = v } }), 10)
+    /// <summary>A text row with validation over a value in memory (its lens is never used: the row has its own source).</summary>
+    public static readonly SettingDescriptor<string> Text = new(
+        new("lab.text"), "Text", "Harness: a text row with validation (the file name rules), over a value in memory.", EditorHint.Text,
+        new(_ => TextDefault, (s, _) => s), TextDefault)
     {
-        Range = new(OutputSettings.MinTimeoutSeconds, OutputSettings.MaxTimeoutSeconds, 1, "s"),
-    };
-
-    public static readonly SettingDescriptor<string> Pattern = new(
-        new("output.fileNamePattern"), "File name", "Harness: a text row with validation, disabled while Save to a folder is off.", EditorHint.Text,
-        new(s => s.Output.FileNamePattern, (s, v) => s with { Output = s.Output with { FileNamePattern = v } }), OutputSettings.DefaultFileNamePattern)
-    {
-        EnabledWhen = s => s.Output.SaveToFolder,
-        Validate = v => FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". The last valid pattern stays in use.") : null,
-    };
-
-    public static readonly SettingDescriptor<AnnotateMode> Annotate = new(
-        new("capture.annotate"), "Where the tools are", "Harness: choice cards with descriptions.", EditorHint.Choice,
-        new(s => s.Capture.Annotate, (s, v) => s with { Capture = s.Capture with { Annotate = v } }), AnnotateMode.Window)
-    {
-        Choices =
-        [
-            new(AnnotateMode.Window, "In the editor window", "A window opens with the capture"),
-            new(AnnotateMode.OnScreen, "On the screen", "Annotate where you captured"),
-            new(AnnotateMode.Off, "Off", "Straight to the outputs"),
-        ],
+        Validate = v => FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". The last valid text stays in use.") : null,
     };
 
     public static SettingsPage Build()
     {
-        var notes = Enumerable.Range(1, 6)
-            .Select(i => (PageRow)new InfoRow($"lab.note{i}", $"Note {i}", "Synthetic text that makes the page tall enough to scroll, so the anchors can be checked.", _ => new Avalonia.Controls.Border { Width = 1 }))
-            .ToList();
-        return new SettingsPage(Id, "Lab", "Self-test page", "Generic editors over real settings, for the self-test only.", "",
+        static PageRow Note(string section, int i) =>
+            new InfoRow($"lab.{section}{i}", $"Note {i}", "Synthetic text that makes the page tall enough to scroll, so the anchors can be checked.", _ => new Border { Width = 1 });
+        return new SettingsPage(Id, "Lab", "Self-test page", "Generic editors no real page uses, for the self-test only.", "",
         [
-            new SettingsSection("switches", "Switches", "A toggle row", [new SettingRow(SaveToFolder)]),
-            new SettingsSection("numbers", "Numbers", "Slider, box and unit", [new SettingRow(Timeout)]),
-            new SettingsSection("text", "Text", "Validation keeps the last valid value", [new SettingRow(Pattern)]),
-            new SettingsSection("choices", "Choices", "Cards with descriptions", [new SettingRow(Annotate)]),
-            new SettingsSection("notes", "Notes", "Filler rows", notes),
+            new SettingsSection("text", "Text", "Validation keeps the last valid value", [SettingRow.WithSource(Text, _ => new LabTextSource())]),
+            new SettingsSection("first", "First", "Filler rows", [.. Enumerable.Range(1, 3).Select(i => Note("first", i))]),
+            new SettingsSection("second", "Second", "Filler rows", [.. Enumerable.Range(1, 4).Select(i => Note("second", i))]),
+            new SettingsSection("third", "Third", "Filler rows", [.. Enumerable.Range(1, 4).Select(i => Note("third", i))]),
+            new SettingsSection("fourth", "Fourth", "Filler rows", [.. Enumerable.Range(1, 2).Select(i => Note("fourth", i))]),
         ]);
+    }
+}
+
+/// <summary>The lab text row's value: in memory, never in settings.json; no gate.</summary>
+internal sealed class LabTextSource : IValueSource<string>
+{
+    public string Current { get; private set; } = HarnessLabPage.TextDefault;
+
+    public event Action? Changed;
+
+    public ValueTask<CommitResult> CommitAsync(string value, ChangeOrigin origin)
+    {
+        if (value == Current) return new ValueTask<CommitResult>(CommitResult.Ok);
+        Current = value;
+        Changed?.Invoke();
+        return new ValueTask<CommitResult>(CommitResult.Ok);
     }
 }

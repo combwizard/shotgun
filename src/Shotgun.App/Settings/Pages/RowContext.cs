@@ -47,6 +47,15 @@ internal interface IRowEditor
     bool BelowText { get; }
 }
 
+/// <summary>
+/// An editor that holds something while it is in use (a shortcut field pauses the capture hotkey while it records):
+/// told when its screen is hidden, and disposed with its row (the window closing). It lets go of it in both.
+/// </summary>
+internal interface IRowEditorLifetime : IDisposable
+{
+    void OnScreenHidden();
+}
+
 /// <summary>A typed row control. <see cref="Drive"/> is the harness's entry point: it sets the value through the
 /// control, exactly as input would (the control's own handler commits it).</summary>
 internal interface IRowEditor<T> : IRowEditor

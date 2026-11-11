@@ -87,6 +87,11 @@ internal abstract class RowView : IDisposable
     {
     }
 
+    /// <summary>Another screen is shown: an editor in use (a recording shortcut field) lets go.</summary>
+    public virtual void OnScreenHidden()
+    {
+    }
+
     /// <summary>Shows a message under the row (an error from an undo, a refusal), or clears it.</summary>
     public void ShowMessage(Validation? message)
     {
@@ -139,10 +144,15 @@ internal abstract class RowView : IDisposable
     }
 }
 
-/// <summary>A row that is not a setting (About), in the same style.</summary>
+/// <summary>
+/// A row that is not a setting (About, the spool), in the same style. A control that is also an
+/// <see cref="IStatusProvider"/> (the spool's) puts its message under the row and its attention on the section's dot,
+/// and is disposed with the row.
+/// </summary>
 internal sealed class InfoRowView : RowView
 {
     private readonly Control _control;
+    private readonly IStatusProvider? _status;
 
     public InfoRowView(InfoRow row, ScreenContext context, bool first) : base(row, first)
     {
@@ -150,9 +160,40 @@ internal sealed class InfoRowView : RowView
         SetText(row.Name, row.Description);
         _control = row.Create(context);
         PlaceControl(_control, belowText: false);
+        _status = _control as IStatusProvider;
+        if (_status != null)
+        {
+            _status.Changed += OnStatusChanged;
+            ShowMessage(_status.Message);
+        }
     }
 
+    public Control Control => _control;
+
     public override Control? FocusTarget => _control.Focusable ? _control : null;
+
+    public override Attention StatusAttention => _status?.Attention ?? Attention.None;
+
+    public override void Dispose()
+    {
+        if (_status != null)
+        {
+            _status.Changed -= OnStatusChanged;
+            _status.Dispose();
+        }
+        base.Dispose();
+    }
+
+    private void OnStatusChanged()
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(OnStatusChanged);
+            return;
+        }
+        ShowMessage(_status?.Message);
+        RaiseStatusChanged();
+    }
 }
 
 /// <summary>
@@ -230,6 +271,9 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
     public IRowEditor<T>? TypedEditor => _typedEditor;
 
     public Button ResetButton => _reset;
+
+    /// <summary>The row's status provider (the folder's reachability, the shortcut's registration), or null.</summary>
+    public IStatusProvider? Status => _status;
 
     /// <summary>Visible and usable: the value differs from the default (hidden without changing the layout otherwise).</summary>
     public bool ResetShown => _reset.IsHitTestVisible;
@@ -317,8 +361,11 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         UpdateEnabled();
     }
 
+    public override void OnScreenHidden() => (_editor as IRowEditorLifetime)?.OnScreenHidden();
+
     public override void Dispose()
     {
+        (_editor as IDisposable)?.Dispose();
         _source.Changed -= OnSourceChanged;
         _context.Settings.GatePendingChanged -= OnGatePendingChanged;
         if (_status != null)
@@ -330,9 +377,10 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         base.Dispose();
     }
 
-    /// <summary>"Medium", "10 s", "On", or "the default folder" for a null value.</summary>
+    /// <summary>"Medium", "10 s", "On", or what the descriptor's <c>Format</c> says ("the default folder").</summary>
     public string Describe(T value)
     {
+        if (Descriptor.Format is { } format) return format(value);
         if (Descriptor.Choices?.FirstOrDefault(c => EqualityComparer<T>.Default.Equals(c.Value, value)) is { } choice) return choice.Label;
         return value switch
         {
@@ -374,7 +422,9 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         }
         var value = _source.Current;
         _typedEditor?.Show(value);
+        // The value moved (an undo, another writer): an earlier refusal or invalid entry no longer applies.
         _entryMessage = null;
+        _commitMessage = null;
         UpdateMessage();
         UpdateReset();
         ValueChanged?.Invoke();

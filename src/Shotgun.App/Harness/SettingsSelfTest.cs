@@ -140,6 +140,7 @@ internal static class SettingsSelfTest
             $"A alone: {rejected.Status}, caption '{w.HotkeyCaptionText}'");
         var mods = KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift;
         var captured = w.HandleRecorderKey(Key.F23, mods, isDown: true);
+        await WithTimeout(w.HotkeyApplied, 5000, "the probe chord through the hotkey gate");
         Require(captured.Status == HotkeyRecordStatus.Captured && captured.Chord == Probe, $"probe: {captured.Status} {captured.Chord}");
         Require(host.HotkeyStatus is { Success: true } hs && hs.Chord == Probe && host.Settings.Capture.Hotkey == Probe && !w.HotkeyCaptionIsError,
             $"probe not registered live: {host.HotkeyStatus?.Describe()}, settings {host.Settings.Capture.Hotkey}, caption '{w.HotkeyCaptionText}'");
@@ -152,6 +153,7 @@ internal static class SettingsSelfTest
         Require(other.Success, "could not take the conflict chord: " + other.Describe());
         w.StartRecording();
         var conflict = w.HandleRecorderKey(Key.F22, mods, isDown: true);
+        await WithTimeout(w.HotkeyApplied, 5000, "the conflicting chord through the hotkey gate");
         Require(conflict.Status == HotkeyRecordStatus.Captured, $"F22: {conflict.Status}");
         Require(w.HotkeyCaptionIsError && w.HotkeyCaptionText.Contains("already used by another application", StringComparison.Ordinal),
             $"conflict caption '{w.HotkeyCaptionText}'");

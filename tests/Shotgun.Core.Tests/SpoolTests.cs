@@ -324,6 +324,11 @@ public sealed class SpoolTests : IDisposable
         var s = await StartRecovered();
         await WaitFor(() => _targetStore.FileExists(Path.Combine(Target, "shot.png")), "startup delivery");
         await WaitFor(() => s.PendingCount == 0 && SpoolFiles.Count == 0, "spool empty");
+        // The worker raises Delivered after the count and the files changed: wait for the event itself (FRICTION P11-11).
+        await WaitFor(() =>
+        {
+            lock (_events) return _events.Any(e => e.Kind == SpoolEventKind.Delivered);
+        }, "the delivered event");
         lock (_events)
         {
             Assert.Contains(_events, e => e.Kind == SpoolEventKind.Recovered && e.PendingCount == 1);

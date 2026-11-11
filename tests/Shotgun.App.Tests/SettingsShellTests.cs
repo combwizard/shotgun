@@ -1,13 +1,17 @@
 using System.Reflection;
 using System.Text.Json;
 using Avalonia.Input;
+using Shotgun.App.Capture;
 using Shotgun.App.Editor;
+using Shotgun.App.Output;
+using Shotgun.App.Settings;
 using Shotgun.App.Settings.Pages;
 using Shotgun.App.Settings.Rendering;
 using Shotgun.App.Shell;
 using Shotgun.Core.Output;
 using Shotgun.Core.Settings;
 using Shotgun.Core.Settings.Schema;
+using Shotgun.Platform.Windows;
 
 namespace Shotgun.App.Tests;
 
@@ -17,30 +21,15 @@ namespace Shotgun.App.Tests;
 /// </summary>
 public sealed class SettingsCoverageTests
 {
-    /// <summary>
-    /// TEMPORARY: members the Capture and Output pages of the next phase (docs/SETTINGS.md 10, phase 4) give rows to.
-    /// Printed by <see cref="Every_leaf_has_a_descriptor_or_is_state_never_both"/>; it must be empty by the end of
-    /// that phase.
-    /// </summary>
-    internal static readonly IReadOnlyList<string> NotYetMigrated =
-    [
-        "capture.hotkey",
-        "capture.annotate",
-        "output.copyToClipboard",
-        "output.saveToFolder",
-        "output.saveFolder",
-        "output.fileNamePattern",
-        "output.folderTimeoutSeconds",
-    ];
-
     /// <summary>Every page registered in <c>AppHost.Compose</c>.</summary>
-    internal static IReadOnlyList<SettingsPage> Pages { get; } = [EditorSettingsPage.Build(), GeneralSettingsPage.Build()];
+    internal static IReadOnlyList<SettingsPage> Pages { get; } =
+        [CaptureSettingsPage.Build(), OutputSettingsPage.Build(), EditorSettingsPage.Build(), GeneralSettingsPage.Build()];
 
     internal static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [.. Pages.SelectMany(p => p.Descriptors)];
 
     private static readonly AppSettings Sample = new()
     {
-        Capture = new CaptureSettings { Annotate = AnnotateMode.OnScreen },
+        Capture = new CaptureSettings { Annotate = AnnotateMode.OnScreen, Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x53) },
         Output = new OutputSettings { CopyToClipboard = false, SaveFolder = @"\\nas\shots", FolderTimeoutSeconds = 30, FileNamePattern = "{counter}" },
         Editor = new EditorSettings { DefaultColor = "#E53935", DefaultStroke = StrokeSize.Large },
         General = new GeneralSettings { Theme = ThemePreference.Light, LaunchAtSignIn = true },
@@ -74,14 +63,12 @@ public sealed class SettingsCoverageTests
         var problems = new List<string>();
         foreach (var leaf in leaves)
         {
-            int homes = (described.Contains(leaf) ? 1 : 0) + (state.Contains(leaf) ? 1 : 0) + (NotYetMigrated.Contains(leaf) ? 1 : 0);
+            int homes = (described.Contains(leaf) ? 1 : 0) + (state.Contains(leaf) ? 1 : 0);
             if (homes == 0) problems.Add($"{leaf}: no descriptor, not in StateKeys");
-            if (homes > 1) problems.Add($"{leaf}: in more than one of descriptors, StateKeys and the not-yet-migrated list");
+            if (homes > 1) problems.Add($"{leaf}: both a descriptor and in StateKeys");
         }
-        foreach (var key in described.Concat(NotYetMigrated)) if (!leaves.Contains(key)) problems.Add($"{key}: not a member of AppSettings");
+        foreach (var key in described) if (!leaves.Contains(key)) problems.Add($"{key}: not a member of AppSettings");
         Assert.Empty(problems);
-        TestContext.Current.SendDiagnosticMessage($"not yet migrated (must be empty by the end of the Capture and Output phase): {string.Join(", ", NotYetMigrated)}");
-        TestContext.Current.TestOutputHelper?.WriteLine($"not yet migrated ({NotYetMigrated.Count}): {string.Join(", ", NotYetMigrated)}");
     }
 
     public static TheoryData<string> DescriptorKeys()
@@ -152,9 +139,346 @@ public sealed class SettingsCoverageTests
     [Fact]
     public void Output_timeout_range_matches_the_model()
     {
-        // The next phase's "Give up after" row (docs/SETTINGS.md 4.3) uses the model's own range.
+        // "Give up after" (docs/SETTINGS.md 4.3): 1 to 120 s, the model's own range, step 1.
         Assert.Equal(1, OutputSettings.MinTimeoutSeconds);
         Assert.Equal(120, OutputSettings.MaxTimeoutSeconds);
+        Assert.Equal(new NumberRange(1, 120, 1, "s"), OutputSettingsPage.FolderTimeoutSeconds.Range);
+    }
+
+    [Fact]
+    public void The_folder_rows_follow_save_to_a_folder()
+    {
+        var on = new AppSettings();
+        var off = on with { Output = on.Output with { SaveToFolder = false } };
+        foreach (var d in new SettingDescriptor[] { OutputSettingsPage.SaveFolder, OutputSettingsPage.FileNamePattern, OutputSettingsPage.FolderTimeoutSeconds })
+        {
+            Assert.True(d.EnabledWhen!(on), d.Key.Path);
+            Assert.False(d.EnabledWhen!(off), d.Key.Path);
+        }
+        Assert.Null(OutputSettingsPage.SaveToFolder.EnabledWhen);
+        Assert.Null(OutputSettingsPage.CopyToClipboard.EnabledWhen);
+        var folder = OutputSettingsPage.Build().Sections.Single(s => s.Id == "folder");
+        Assert.Contains(folder.Rows, r => r is InfoRow { Id: OutputSettingsPage.SpoolRowId });
+        Assert.Empty(folder.Validate!(on));
+        Assert.Single(folder.Validate!(off with { Output = off.Output with { CopyToClipboard = false } }));
+    }
+
+    [Fact]
+    public void The_shortcut_row_has_its_own_source_and_status_and_the_annotate_row_cards()
+    {
+        var row = CaptureSettingsPage.Build().Sections.SelectMany(s => s.Rows).OfType<SettingRow>().Single(r => r.Descriptor == CaptureSettingsPage.Hotkey);
+        Assert.IsType<Func<RowContext, IValueSource<HotkeyChord>>>(row.SourceFactory);
+        Assert.NotNull(row.CustomEditor);
+        Assert.NotNull(row.Status);
+        Assert.Equal(ChoiceLayout.Cards, new SettingRow(CaptureSettingsPage.Annotate).EffectiveLayout(CaptureSettingsPage.Annotate));
+        Assert.Equal(["In the editor window", "On the screen", "Off"], CaptureSettingsPage.Annotate.Choices!.Select(c => c.Label));
+    }
+
+    [Theory]
+    [InlineData("{yyyy}-{MM}-{dd}", true)]
+    [InlineData("CON", true)]                 // allowed: the preview shows "_CON" and says why
+    [InlineData("a:b?c", true)]
+    [InlineData("{window} title", false)]     // unknown token
+    [InlineData("   ", false)]                // empty
+    [InlineData("...", false)]                // nothing left after sanitizing
+    public void The_file_name_row_validates_with_the_pattern_rules(string pattern, bool valid)
+    {
+        var v = OutputSettingsPage.FileNamePattern.Validate!(pattern);
+        Assert.Equal(valid, v == null);
+        if (!valid) Assert.EndsWith("The last valid pattern stays in use.", v!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_shortcut_row_refuses_a_chord_that_cannot_be_used()
+    {
+        Assert.Null(CaptureSettingsPage.Hotkey.Validate!(HotkeyChord.Default));
+        Assert.Null(CaptureSettingsPage.Hotkey.Validate!(new HotkeyChord(HotkeyModifiers.None, 0x7B))); // F12 alone
+        Assert.StartsWith("Add Ctrl", CaptureSettingsPage.Hotkey.Validate!(new HotkeyChord(HotkeyModifiers.None, 0x41))!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Reset_tooltips_say_what_the_default_is()
+    {
+        Assert.Equal("the default folder", OutputSettingsPage.SaveFolder.Format!(null));
+        Assert.Equal(@"D:\Shots", OutputSettingsPage.SaveFolder.Format!(@"D:\Shots"));
+    }
+}
+
+/// <summary>The folder box's text and the folder line (docs/SETTINGS.md 6): parsed and described without touching a disk.</summary>
+public sealed class SaveFolderEntryTests
+{
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("\"\"", null)]
+    [InlineData(@"D:\Shots", @"D:\Shots")]
+    [InlineData(@"  ""D:\Shots\""  ", @"D:\Shots")]      // "Copy as path", with a trailing separator
+    [InlineData(@"D:\", @"D:\")]                           // a root keeps its separator
+    [InlineData(@"\\nas\share\shots\", @"\\nas\share\shots")]
+    public void Usable_entries_become_the_folder_or_the_default(string text, string? folder)
+    {
+        var p = SaveFolderEntry.Parse(text);
+        Assert.True(p.IsValid);
+        Assert.Equal(folder, p.Folder);
+    }
+
+    [Theory]
+    [InlineData(@"relative\path")]
+    [InlineData(@"D:shots")]           // drive-relative
+    [InlineData(@"D:\shots\*")]
+    [InlineData(@"D:\shots?")]
+    [InlineData(@"C:\a:b")]            // an alternate data stream
+    [InlineData("D:\\a\0b")]
+    public void Unusable_entries_are_errors_that_change_nothing(string text)
+    {
+        var p = SaveFolderEntry.Parse(text);
+        Assert.False(p.IsValid);
+        Assert.StartsWith("Enter a full path", p.Error, StringComparison.Ordinal);
+        Assert.NotNull(SaveFolderEntry.Problem(text.Trim()));
+    }
+
+    [Fact]
+    public void A_stored_null_is_the_default_and_valid()
+    {
+        Assert.Null(SaveFolderEntry.Problem(null));
+        Assert.Null(SaveFolderEntry.Problem(@"\\nas\share"));
+        Assert.Null(OutputSettingsPage.SaveFolder.Validate!(null));
+        Assert.NotNull(OutputSettingsPage.SaveFolder.Validate!("shots"));
+    }
+
+    [Fact]
+    public async Task The_picker_never_starts_on_a_share()
+    {
+        Assert.Null(await SaveFolderEntry.SafePickerStartAsync(@"\\shotgun-test.invalid\share"));
+        Assert.Null(await SaveFolderEntry.SafePickerStartAsync("//shotgun-test.invalid/share"));
+        Assert.Null(await SaveFolderEntry.SafePickerStartAsync("relative"));
+        Assert.Null(await SaveFolderEntry.SafePickerStartAsync(""));
+    }
+
+    [Theory]
+    [InlineData("Reachable", @"D:\Shots", false, Severity.Info, "Images are saved here.")]
+    [InlineData("Reachable", @"\\nas\shots", false, Severity.Info, "Network folder, reachable.")]
+    [InlineData("WillBeCreated", @"D:\Shots", true, Severity.Info, "Default folder. The folder does not exist yet")]
+    [InlineData("Unreachable", @"\\nas\shots", false, Severity.Warning, "Not reachable right now.")]
+    [InlineData("Invalid", "x", false, Severity.Error, "This is not a usable folder path.")]
+    public void The_folder_line_says_what_happens_to_the_images(string status, string folder, bool isDefault, Severity severity, string start)
+    {
+        // FolderStatus is internal: a public test method takes its name.
+        var v = FolderReachability.Describe(Enum.Parse<FolderStatus>(status), folder, isDefault);
+        Assert.Equal(severity, v.Severity);
+        Assert.StartsWith(start, v.Message, StringComparison.Ordinal);
+    }
+}
+
+/// <summary>
+/// The capture hotkey's registration and its gate (docs/SETTINGS.md 3.3): register first, keep the old chord on failure,
+/// pauses for a recording, the automated runs' probe-only rule. With a fake registrar: no RegisterHotKey, no window.
+/// </summary>
+public sealed class HotkeyGateTests
+{
+    private static readonly HotkeyChord A = new(HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift, 0x86);
+    private static readonly HotkeyChord B = new(HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift, 0x84);
+    private static readonly HotkeyChord C = new(HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift, 0x85);
+
+    private sealed class FakeRegistrar : IHotkeyRegistrar
+    {
+        public HashSet<HotkeyChord> TakenElsewhere { get; } = [];
+
+        public HotkeyChord? Registered { get; private set; }
+
+        public List<string> Calls { get; } = [];
+
+        public HotkeyRegistration Register(HotkeyChord chord)
+        {
+            Registered = null;
+            Calls.Add("register " + chord);
+            if (TakenElsewhere.Contains(chord)) return new HotkeyRegistration(chord, false, HotkeyRegistration.ErrorHotkeyAlreadyRegistered);
+            Registered = chord;
+            return new HotkeyRegistration(chord, true, 0);
+        }
+
+        public void Unregister()
+        {
+            Calls.Add("unregister");
+            Registered = null;
+        }
+    }
+
+    private static AppSettings With(HotkeyChord c) => new() { Capture = new CaptureSettings { Hotkey = c } };
+
+    [Fact]
+    public async Task A_change_registers_the_new_chord_first()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        var gate = new HotkeyGate(hk);
+        Assert.True(gate.Applies(With(A), With(B)));
+        Assert.False(gate.Applies(With(A), With(A) with { Output = new OutputSettings { CopyToClipboard = false } }));
+        var r = await gate.TryApplyAsync(With(A), With(B));
+        Assert.True(r.Applied);
+        Assert.Equal(B, reg.Registered);
+        Assert.Equal(B, hk.Status!.Chord);
+        Assert.True(hk.Status.Success);
+    }
+
+    [Fact]
+    public async Task A_taken_chord_is_refused_and_the_old_one_stays_registered()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        reg.TakenElsewhere.Add(C);
+        var r = await new HotkeyGate(hk).TryApplyAsync(With(A), With(C));
+        Assert.False(r.Applied);
+        Assert.Equal($"{C} is already used by another application. Pick another shortcut; {A} still works.", r.Error);
+        Assert.Equal(A, reg.Registered);
+        Assert.Equal(new HotkeyRegistration(A, true, 0), hk.Status);
+        Assert.Equal(new HotkeyRegistration(C, false, HotkeyRegistration.ErrorHotkeyAlreadyRegistered), hk.LastAttempt);
+    }
+
+    [Fact]
+    public async Task A_refusal_without_a_working_old_chord_says_only_what_failed()
+    {
+        var reg = new FakeRegistrar();
+        reg.TakenElsewhere.Add(A);
+        var hk = new CaptureHotkey(reg, _ => true);
+        Assert.False(hk.Register(A).Success); // start-up: taken
+        reg.TakenElsewhere.Add(C);
+        var r = await new HotkeyGate(hk).TryApplyAsync(With(A), With(C));
+        Assert.Equal($"{C} is already used by another application. Pick another shortcut.", r.Error);
+        Assert.Equal(new HotkeyRegistration(A, false, HotkeyRegistration.ErrorHotkeyAlreadyRegistered), hk.Status); // unchanged
+        Assert.Null(reg.Registered);
+    }
+
+    [Fact]
+    public async Task The_service_refuses_the_change_and_keeps_its_settings()
+    {
+        var dir = Directory.CreateTempSubdirectory("shotgun-gate-");
+        try
+        {
+            using var service = new SettingsService(new SettingsStore(Path.Combine(dir.FullName, "settings.json"), Core.IO.PhysicalFileSystem.Instance, Core.Time.SystemClock.Instance));
+            var reg = new FakeRegistrar();
+            var hk = new CaptureHotkey(reg, _ => true);
+            hk.Register(service.Current.Capture.Hotkey);
+            service.AddGate(new HotkeyGate(hk));
+            Assert.Throws<InvalidOperationException>(() => service.Update(s => s with { Capture = s.Capture with { Hotkey = B } }, "sync", ChangeOrigin.Ui));
+            Assert.True((await service.UpdateAsync(s => s with { Capture = s.Capture with { Hotkey = B } }, "b", ChangeOrigin.Ui)).Applied);
+            Assert.Equal(B, service.Current.Capture.Hotkey);
+            reg.TakenElsewhere.Add(C);
+            var refused = await service.UpdateAsync(s => s with { Capture = s.Capture with { Hotkey = C } }, "c", ChangeOrigin.Undo);
+            Assert.False(refused.Applied);
+            Assert.Equal(B, service.Current.Capture.Hotkey);
+            Assert.Equal(B, reg.Registered);
+            service.Flush(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Automated_runs_register_only_probe_chords()
+    {
+        Assert.True(CaptureHotkey.IsHarnessProbe(A));
+        Assert.False(CaptureHotkey.IsHarnessProbe(HotkeyChord.Default));
+        Assert.False(CaptureHotkey.IsHarnessProbe(new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x86)));
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, CaptureHotkey.IsHarnessProbe);
+        var gate = new HotkeyGate(hk);
+        Assert.True((await gate.TryApplyAsync(With(HotkeyChord.Default), With(A))).Applied);
+        Assert.Equal(A, reg.Registered);
+        // Back to the default: accepted, the probe released, nothing registered ("not registered in test runs").
+        Assert.True((await gate.TryApplyAsync(With(A), With(HotkeyChord.Default))).Applied);
+        Assert.Null(reg.Registered);
+        Assert.Null(hk.Status);
+        Assert.DoesNotContain("register " + HotkeyChord.Default, reg.Calls);
+    }
+
+    [Fact]
+    public void A_pause_releases_the_chord_and_the_last_one_to_end_registers_it_again()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        var first = hk.Suspend(() => A);
+        var second = hk.Suspend(() => A);
+        Assert.True(hk.IsSuspended);
+        Assert.Null(reg.Registered);
+        first.Dispose();
+        first.Dispose(); // once only
+        Assert.Null(reg.Registered);
+        Assert.Equal(1, hk.Suspensions);
+        second.Dispose();
+        Assert.Equal(A, reg.Registered);
+        Assert.False(hk.IsSuspended);
+        Assert.Equal(0, hk.Suspensions);
+    }
+
+    [Fact]
+    public void A_change_during_a_pause_ends_it_and_the_pause_does_not_register_the_old_chord_again()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        var pause = hk.Suspend(() => B);
+        Assert.True(hk.TryChange(A, B).Applied);
+        Assert.False(hk.IsSuspended);
+        reg.Calls.Clear();
+        pause.Dispose();
+        Assert.Empty(reg.Calls);
+        Assert.Equal(B, reg.Registered);
+    }
+
+    [Fact]
+    public void A_refused_change_during_a_pause_registers_the_old_chord_again()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        var pause = hk.Suspend(() => A);
+        reg.TakenElsewhere.Add(C);
+        Assert.False(hk.TryChange(A, C).Applied);
+        Assert.Equal(A, reg.Registered);
+        pause.Dispose();
+        Assert.Equal(A, reg.Registered);
+        Assert.True(hk.Status!.Success);
+    }
+
+    [Fact]
+    public void A_lost_chord_is_reported_and_the_same_chord_again_retries_it()
+    {
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        int changes = 0;
+        hk.StatusChanged += () => changes++;
+        var pause = hk.Suspend(() => A);
+        reg.TakenElsewhere.Add(A); // taken while it was released
+        pause.Dispose();
+        Assert.False(hk.Status!.Success);
+        Assert.True(hk.Status.IsConflict);
+        Assert.True(changes > 0);
+        Assert.False(hk.Retry(A).Applied);
+        reg.TakenElsewhere.Clear();
+        Assert.True(hk.Retry(A).Applied);
+        Assert.Equal(A, reg.Registered);
+        reg.Calls.Clear();
+        Assert.True(hk.Retry(A).Applied);
+        Assert.Empty(reg.Calls); // registered already: nothing to do
+    }
+
+    [Fact]
+    public void Undoing_a_change_swaps_the_arguments()
+    {
+        // The service undoes an applied gate after a later gate refused by calling it with before and after swapped.
+        var reg = new FakeRegistrar();
+        var hk = new CaptureHotkey(reg, _ => true);
+        hk.Register(A);
+        Assert.True(hk.TryChange(A, B).Applied);
+        Assert.True(hk.TryChange(B, A).Applied);
+        Assert.Equal(A, reg.Registered);
     }
 }
 

@@ -45,9 +45,7 @@ internal sealed class SettingsPageScreen : ISettingsScreen
 
     public void OnActivated() => _view?.OnActivated();
 
-    public void OnDeactivated()
-    {
-    }
+    public void OnDeactivated() => _view?.OnDeactivated();
 
     public bool Contains(string anchorOrKey) =>
         Page.Sections.Any(s => s.Id == anchorOrKey || s.Rows.Any(r => r.Id == anchorOrKey));

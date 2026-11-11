@@ -2,6 +2,7 @@ using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Shotgun.App.Settings;
+using Shotgun.Core.Output;
 using Shotgun.Core.Output.Spool;
 using Shotgun.Core.Settings;
 using Shotgun.Platform.Windows;
@@ -52,12 +53,24 @@ internal sealed class AppServices
         remove => _host.HotkeyStatusChanged -= value;
     }
 
+    /// <summary>
+    /// Pauses the capture hotkey while a shortcut field records, so its keys reach the field (docs/SETTINGS.md 6).
+    /// Dispose the token when the recording ends, however it ends.
+    /// </summary>
+    public IDisposable SuspendCaptureHotkey() => _host.CaptureHotkey.Suspend(() => _host.Settings.Capture.Hotkey);
+
+    /// <summary>The same chord recorded again: a registration that failed or is paused is tried again (no settings change).</summary>
+    public CommitResult RetryCaptureHotkey(HotkeyChord chord) => _host.CaptureHotkey.Retry(chord);
+
     // ---- output
 
     /// <summary>The folder images go to now (the configured one, else the default).</summary>
     public string SaveFolder => _host.SaveFolder;
 
     public string DefaultSaveFolder => _host.DefaultSaveFolder;
+
+    /// <summary>The base name (no extension) an image captured now would get with <paramref name="pattern"/>.</summary>
+    public SanitizedName PreviewFileName(string pattern) => _host.PreviewFileName(pattern);
 
     /// <summary>On a worker, bounded (the folder may be a share).</summary>
     public Task<FolderStatus> CheckFolderAsync(string folder) => _host.CheckFolderAsync(folder);

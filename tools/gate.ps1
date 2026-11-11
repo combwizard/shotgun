@@ -45,7 +45,8 @@ if (-not $MeasurementFile) {
     $MeasurementFile = Join-Path $repo ("artifacts\gate\measure-{0:yyyyMMdd-HHmmss}.json" -f (Get-Date))
     New-Item -ItemType Directory -Force -Path (Split-Path $MeasurementFile) | Out-Null
     # Each selftest child has --exit-after 60 and the harness kills a child at 75 s; leave room for all of them.
-    $exitAfter = $Runs * 80 + $IdleSeconds + 120
+    # The --measure-settings child has --exit-after 90 and is killed at 105 s.
+    $exitAfter = $Runs * 80 + $IdleSeconds + 150
     $measureArgs = @('--measure', $MeasurementFile, '--runs', "$Runs", '--idle-seconds', "$IdleSeconds", '--exit-after', "$exitAfter")
     if ($Note) { $measureArgs += @('--measure-note', $Note) }
     & (Join-Path $PSScriptRoot 'with-lock.ps1') -Exe $Exe -TimeoutSec ($exitAfter + 30) @measureArgs
