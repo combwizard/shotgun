@@ -45,7 +45,7 @@ public sealed class SettingValueSource<T> : IValueSource<T>
 
     private void OnServiceChanged(SettingsChange change)
     {
-        if (!EqualityComparer<T>.Default.Equals(_lens.Get(change.Before), _lens.Get(change.After))) _changed?.Invoke();
+        if (!EqualityComparer<T>.Default.Equals(_lens.Get(change.Before), _lens.Get(change.After))) Diagnostics.SafeInvoke.Each(_changed, $"settings: {Key} Changed");
     }
 }
 

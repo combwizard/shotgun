@@ -155,8 +155,11 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 
 Internal flags used by `--measure`, `--selftest-output` and `--selftest-faults` for their children: `--child-result
 FILE`, `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`, `--selftest-quit-flush`,
-`--measure-settings` (the main window's `settings_open_ms`, `settings_reopen_ms`, `settings_screen_switch_ms_max` and
-`settings_retained_private_ws_mb` / `_bytes_mb`, run by `--measure` after the self-test runs).
+`--selftest-settings-startup` (started on a seeded settings.json: the start-up toast and what is saved),
+`--measure-settings` (the main window's `settings_open_ms`, `settings_reopen_ms`, `settings_slowest_first_visit_ms` and
+`settings_retained_private_ws_mb` / `_bytes_mb`, run by `--measure` after the self-test runs). With
+`--capture-backend gdi` and an HDR output, `--measure` also runs a few `--selftest` children with `auto` and records
+them under `auto_pass` (report only).
 Unknown flags and out-of-range numbers make the app exit with code 2 instead of starting.
 
 Comparison switches (environment, honoured only by automated runs: `--selftest*`, `--measure` and its children; a
@@ -184,7 +187,7 @@ pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.ex
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-faults --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 180 --selftest-theme --exit-after 150 --shots-dir screenshots\theme
 pwsh -NoProfile -File tools\test-with-lock.ps1  # the lock script itself, on a temporary lock (no desktop)
-pwsh -NoProfile -File tools\gate.ps1          # --measure under the lock, compared to docs\budgets.json
+pwsh -NoProfile -File tools\gate.ps1          # --measure (GDI pinned) under the lock, compared to docs\budgets.json
 ```
 
 `with-lock.ps1` takes `.desktop.lock` atomically (waits, treats locks older than 6 minutes as stale and takes a stale
@@ -356,7 +359,10 @@ the worst of ten runs at the switch-over, 2026-11-11, `docs/FRICTION.md` P12-10)
 No closed window survives a full collection, and nothing of it is built before it opens (0 screen factory calls in
 the idle run). With an HDR output on a desktop where nothing moves, a capture waits 100 ms for a DXGI image and then
 falls back (Known gaps): the gate's hotkey-to-overlay median was 181-186 ms that night for this build and for the one
-before it alike, and 67-70 ms with `--capture-backend gdi`.
+before it alike, and 67-70 ms with `--capture-backend gdi`. Since the review fixes (`docs/FRICTION.md` P13-14) every
+budgeted run uses `--capture-backend gdi`; two gate runs measured hotkey to overlay 69.3 / 68.1 ms and every budget
+passed, settings ones included (retained 26.9 / 25.0 MB working set, 27.6 / 26.0 MB private bytes). The gate's
+report-only `auto` pass on the same desktop: 185.1 / 184.6 ms, 3 of 3 captures fell back to GDI.
 
 The clipboard costs the UI thread under 1 ms for a 4K image (`--selftest-output`); the work itself, 25-55 ms for a
 4K image whose PNG does not compress, runs on the clipboard thread.
@@ -490,7 +496,9 @@ these files, and the compiler names every one you miss:
   Keeping the duplication alive for HDR outputs would fix it, at the memory cost measured in P4-7; that is a decision
   for later (issue #34). In practice it is rare: with one output in HDR, 51 of 51 real `auto` captures on a normal
   desktop got a DXGI frame for it. `--selftest-capture` keeps its own test window presenting (unchanged pixels) so it
-  measures what it should (`docs/FRICTION.md` P5-9).
+  measures what it should (`docs/FRICTION.md` P5-9). The gate pins `--capture-backend gdi` for every budget, so its
+  result does not depend on whether the desktop moved; with an HDR output it reports a few `auto` runs and how many of
+  their captures fell back, without failing on them (P13).
 - Annotating on the screen: annotation sizes follow one DPI per capture (the region's monitor, or where the first
   annotation is drawn), as in the editor window; on a region spanning a 100 % and a 150 % monitor a stroke has the same
   pixel width on both. The magnifier shows the frozen frame without annotations. While the Region tool is active its

@@ -30,6 +30,8 @@ namespace Shotgun.App.Harness;
 /// <item>A setting change broadcast to our own watcher window re-reads the monitor layout and re-warms the overlays.</item>
 /// <item>A changed move timeout reaches the spool at once; a setting changed just before Quit is on disk after it
 /// (a child process, slow settings writes).</item>
+/// <item>A child started on a corrupt, a newer-version and an unreadable settings.json gets the start-up toast that fits,
+/// and only the corrupt one is ever written (<see cref="SettingsStartupCheck"/>).</item>
 /// </list>
 /// </summary>
 internal static class FaultSelfTest
@@ -48,6 +50,7 @@ internal static class FaultSelfTest
             await CancelBeforeCaptureStartsAsync(host, r);
             await LayoutRefreshAsync(host, r);
             await SettingsAsync(host, r);
+            await SettingsStartupAsync(host, r);
             r["ok"] = true;
             exit = Program.ExitOk;
             Log.Info("FAULTS SELFTEST PASSED");
@@ -278,6 +281,133 @@ internal static class FaultSelfTest
         var loaded = new SettingsStore(path, Core.IO.PhysicalFileSystem.Instance, Core.Time.SystemClock.Instance).Load();
         Require(loaded.Settings.Output.NextCounter == QuitFlushCheck.Marker, $"the setting changed just before Quit was lost: counter {loaded.Settings.Output.NextCounter}, expected {QuitFlushCheck.Marker} ({loaded.Status})");
         r["settings"] = $"ok: move timeout reaches the spool at once; a change made just before Quit is on disk (child PID {child.Id})";
+    }
+
+    /// <summary>
+    /// docs/SETTINGS.md 9: a child started on a seeded settings.json gets its start-up toast. Corrupt: renamed, "Settings
+    /// were reset", the next change is written. Newer (a version 3 file with a member whose type changed) and unreadable
+    /// (held open here with no sharing while the child starts): "Settings will not be saved", the Status screen's
+    /// attention, and the file is left exactly as it was.
+    /// </summary>
+    private static async Task SettingsStartupAsync(AppHost host, HarnessResult r)
+    {
+        var cases = new (string Name, string Seed, string Status)[]
+        {
+            ("corrupt", """{ "version": 2, "general": """, nameof(SettingsLoadStatus.Corrupt)),
+            ("newer", """{ "version": 3, "output": { "folderTimeoutSeconds": 2.5, "copyToClipboard": false }, "general": { "theme": "Light" } }""", "Newer"),
+            ("unreadable", """{ "version": 2, "general": { "theme": "Light" } }""", nameof(SettingsLoadStatus.Unreadable)),
+        };
+        var lines = new List<string>();
+        foreach (var c in cases)
+        {
+            var childProfile = Path.Combine(host.Profile.IsolatedRoot!, "settings-startup-" + c.Name);
+            var settingsFile = Core.Profiles.ProfilePaths.Isolated(childProfile).SettingsFile;
+            Directory.CreateDirectory(Path.GetDirectoryName(settingsFile)!);
+            File.WriteAllText(settingsFile, c.Seed);
+            var resultFile = Path.Combine(childProfile, "result.json");
+            // Unreadable: no sharing at all while the child starts (it retries for about a second, then gives up).
+            var hold = c.Name == "unreadable" ? new FileStream(settingsFile, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+            int code;
+            try
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+                foreach (var a in new[] { "--selftest-settings-startup", "--profile-dir", childProfile, "--child-result", resultFile, "--exit-after", "30" }) psi.ArgumentList.Add(a);
+                using var child = System.Diagnostics.Process.Start(psi) ?? throw new HarnessException($"could not start the settings-startup child ({c.Name})");
+                if (!await Task.Run(() => child.WaitForExit(40000)))
+                {
+                    child.Kill(entireProcessTree: true);
+                    throw new HarnessException($"settings-startup child ({c.Name}) did not exit");
+                }
+                code = child.ExitCode;
+            }
+            finally
+            {
+                hold?.Dispose();
+            }
+            var result = File.Exists(resultFile) ? System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(resultFile)) : null;
+            Require(code == Program.ExitOk, $"settings-startup child ({c.Name}) exited {code}: {result?["error"]}");
+            Require(result?["status"]?.GetValue<string>() == c.Status, $"settings-startup child ({c.Name}): status {result?["status"]}, expected {c.Status}");
+            var dir = Path.GetDirectoryName(settingsFile)!;
+            if (c.Name == "corrupt")
+            {
+                var bad = Directory.GetFiles(dir, "settings.json.bad-*");
+                Require(bad.Length == 1 && File.ReadAllText(bad[0]) == c.Seed, $"corrupt: {bad.Length} quarantined files");
+                var saved = new SettingsStore(settingsFile, Core.IO.PhysicalFileSystem.Instance, Core.Time.SystemClock.Instance).Load();
+                Require(saved.Settings.Output.NextCounter == SettingsStartupCheck.Marker, $"corrupt: the change after the reset was not written ({saved.Status}, counter {saved.Settings.Output.NextCounter})");
+            }
+            else
+            {
+                Require(File.ReadAllText(settingsFile) == c.Seed, $"{c.Name}: settings.json was changed");
+                Require(Directory.GetFiles(dir).Length == 1, $"{c.Name}: other files next to settings.json: {string.Join(", ", Directory.GetFiles(dir).Select(Path.GetFileName))}");
+            }
+            lines.Add($"{c.Name}: '{result?["toast"]}'");
+        }
+        r["settings_startup"] = "ok: " + string.Join("; ", lines) + "; corrupt renamed and the next change written, newer and unreadable left untouched";
+    }
+}
+
+/// <summary>
+/// --selftest-settings-startup (child of --selftest-faults), on a settings.json the parent seeded: the start-up toast
+/// that fits the load (docs/SETTINGS.md 3.1, 9), saving off and the Status screen's attention exactly when the file must
+/// not be written, then the toast cleared (through its own dismiss) before anything else, then a change and no further
+/// toast. Writes what it found to --child-result.
+/// </summary>
+internal static class SettingsStartupCheck
+{
+    public const int Marker = 4343;
+
+    public static async Task RunAsync(AppHost host)
+    {
+        var r = new HarnessResult();
+        int exit = Program.ExitFailure;
+        try
+        {
+            var load = host.SettingsLoad ?? throw new HarnessException("no settings load result");
+            string status = load.IsFromNewerVersion ? "Newer" : load.Status.ToString();
+            r["status"] = status;
+            string toast = load.Status == SettingsLoadStatus.Corrupt ? AppHost.SettingsResetToast
+                : load.IsFromNewerVersion || load.Status == SettingsLoadStatus.Unreadable ? AppHost.SettingsNotSavedToast
+                : throw new HarnessException($"the seeded file loaded as {status}: nothing to check");
+            r["toast"] = toast;
+            Require(await EventuallyAsync(() => host.Toasts.History.Contains(toast), 5000), $"no '{toast}' toast; shown: [{string.Join(", ", host.Toasts.History)}]");
+
+            bool mustNotSave = load.Status != SettingsLoadStatus.Corrupt;
+            var reason = host.SettingsService.SavingDisabledReason;
+            Require((reason != null) == mustNotSave, $"saving off: {reason ?? "no"}, expected {(mustNotSave ? "off" : "on")}");
+            var attention = host.Attention.Get(Shell.StatusScreen.SettingsAttentionKey);
+            Require(attention.Level == (mustNotSave ? Shell.AttentionLevel.Warning : Shell.AttentionLevel.None), $"status attention {attention}");
+
+            // The start-up toast is cleared before any other toast is expected.
+            host.Toasts.Window.Dismiss("harness: start-up toast seen");
+            Require(await EventuallyAsync(() => host.Toasts.Window.Current == null, 3000), "the start-up toast did not clear");
+            int shown = host.Toasts.History.Count;
+            host.UpdateSettings(s => s with { Output = s.Output with { NextCounter = Marker } }, "settings-startup: counter", ChangeOrigin.Harness);
+            Require(await host.SettingsService.FlushAsync(TimeSpan.FromSeconds(5)), $"flush failed: {host.SettingsService.LastSaveError}");
+            await Task.Delay(300);
+            Require(host.Toasts.History.Count == shown, $"another toast after the change: [{string.Join(", ", host.Toasts.History.Skip(shown))}]");
+            r["ok"] = true;
+            exit = Program.ExitOk;
+            Log.Info("SETTINGS STARTUP CHECK PASSED");
+        }
+        catch (Exception ex)
+        {
+            r["ok"] = false;
+            r["error"] = ex.ToString();
+            Log.Error("SETTINGS STARTUP CHECK FAILED", ex);
+        }
+        r.WriteTo(host.Options.ChildResult);
+        host.Quit(exit);
+    }
+
+    private static async Task<bool> EventuallyAsync(Func<bool> condition, int ms)
+    {
+        long t0 = Timing.Now;
+        while (!condition())
+        {
+            if (Timing.Ms(t0, Timing.Now) > ms) return false;
+            await Task.Delay(25);
+        }
+        return true;
     }
 }
 

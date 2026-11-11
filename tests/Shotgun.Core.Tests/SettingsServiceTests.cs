@@ -90,14 +90,38 @@ public sealed class SettingsModelTests
         int changes = 0;
         service.Changed += _ => changes++;
         var before = service.Current;
-        // A copy of every section with the same values: equal by value, so nothing is raised or written.
+        // A copy of every section with the same values, and of every unknown-member holder with new JSON elements (a
+        // `with` copy alone would share the holder and pass by reference): equal by content, so nothing is raised or written.
+        var copies = new List<(UnknownJsonMembers? Original, UnknownJsonMembers? Copy)>();
+        UnknownJsonMembers? Copy(UnknownJsonMembers? m)
+        {
+            UnknownJsonMembers? c = null;
+            if (m != null)
+            {
+                c = new UnknownJsonMembers();
+                foreach (var (name, value) in m)
+                {
+                    using var doc = JsonDocument.Parse(value.GetRawText());
+                    c[name] = doc.RootElement.Clone();
+                }
+            }
+            copies.Add((m, c));
+            return c;
+        }
         var result = service.Update(s => s with
         {
-            Capture = s.Capture with { },
-            Output = s.Output with { CopyToClipboard = s.Output.CopyToClipboard },
-            Editor = s.Editor with { },
-            General = s.General with { },
+            Unknown = Copy(s.Unknown),
+            Capture = s.Capture with { Unknown = Copy(s.Capture.Unknown) },
+            Output = s.Output with { CopyToClipboard = s.Output.CopyToClipboard, Unknown = Copy(s.Output.Unknown) },
+            Editor = s.Editor with { Unknown = Copy(s.Editor.Unknown) },
+            General = s.General with { Unknown = Copy(s.General.Unknown) },
         }, "nothing", ChangeOrigin.Harness);
+        Assert.Equal(5, copies.Count);
+        Assert.All(copies, c =>
+        {
+            Assert.NotNull(c.Original);
+            Assert.NotSame(c.Original, c.Copy);
+        });
         Assert.True(result.Applied);
         Assert.Equal(0, changes);
         Assert.Same(before, service.Current);
@@ -125,6 +149,37 @@ public sealed class SettingsModelTests
         Assert.Equal(new AppSettings(), whole);
         Assert.Contains(all, i => i.Contains("capture section missing", StringComparison.Ordinal));
         Assert.Contains(all, i => i.Contains("theme 5", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(@"relative\shots", false)]
+    [InlineData(@"shots", false)]
+    [InlineData(@"\shots", false)]
+    [InlineData(@"D:shots", false)]
+    [InlineData(@"D:\shots\*", false)]
+    [InlineData(@"D:\shots:stream", false)]
+    [InlineData(@"D:\Shots", true)]
+    [InlineData(@"D:\", true)]
+    [InlineData(@"\\nas\share\shots", true)]
+    public void A_stored_save_folder_meets_the_rows_rule_on_load(string folder, bool kept)
+    {
+        var fs = new FakeFileSystem();
+        fs.Put(File, new JsonObject { ["version"] = 2, ["output"] = new JsonObject { ["saveFolder"] = folder } }.ToJsonString());
+        var r = Store(fs).Load();
+        Assert.Equal(SettingsLoadStatus.Loaded, r.Status);
+        Assert.Equal(kept ? folder : null, r.Settings.Output.SaveFolder);
+        if (kept) Assert.Empty(r.Issues);
+        else Assert.Contains(r.Issues, i => i.Contains("not a full folder path", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_stored_pattern_the_row_would_refuse_is_kept_and_logged()
+    {
+        // Made safe when used, so it is not thrown away; the issue goes to the log.
+        var issues = new List<string>();
+        var output = new OutputSettings { FileNamePattern = "shot-{window}" }.Normalize(issues);
+        Assert.Equal("shot-{window}", output.FileNamePattern);
+        Assert.Contains(issues, i => i.Contains("{window}", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -163,10 +218,117 @@ public sealed class SettingsModelTests
     [Fact]
     public void Every_enum_in_the_model_has_a_lenient_converter()
     {
+        // Every enum reachable from AppSettings, at any depth: in a section, in a nested record, in a list item or a
+        // dictionary value. One without a converter in SettingsJsonContext would be written as a number, and a word for
+        // it in a file would quarantine the whole file.
         var converters = SettingsJsonContext.Default.Options.Converters.Select(c => c.GetType()).ToHashSet();
-        var enums = SettingsLeaves.All().Select(l => l.Type).Where(t => t.IsEnum).Distinct().ToList();
-        Assert.NotEmpty(enums);
+        var enums = ModelWalk.EnumsIn(typeof(AppSettings));
+        Assert.Equal([typeof(AnnotateMode), typeof(StrokeSize), typeof(ThemePreference)], enums.OrderBy(t => t.Name));
         foreach (var e in enums) Assert.Contains(typeof(LenientEnumConverter<>).MakeGenericType(e), converters);
+    }
+
+    [Fact]
+    public void The_enum_walk_reaches_list_items_dictionary_values_and_nested_records()
+    {
+        Assert.Equal([typeof(AnnotateMode), typeof(StrokeSize), typeof(ThemePreference)],
+            ModelWalk.EnumsIn(typeof(ModelWalk.Probe)).OrderBy(t => t.Name));
+    }
+
+    [Fact]
+    public void No_enum_is_written_as_a_number()
+    {
+        // Every member set, every enum to a value other than its first, so a number could not pass for a default.
+        var full = new AppSettings
+        {
+            Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x41), Annotate = AnnotateMode.Off },
+            Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = false, SaveFolder = @"D:\Shots", FileNamePattern = "{counter}", NextCounter = 3, FolderTimeoutSeconds = 20 },
+            Editor = new EditorSettings { DefaultColor = "#E53935", DefaultStroke = StrokeSize.Large },
+            General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Light },
+        };
+        var json = JsonNode.Parse(SettingsStore.Serialize(full));
+        var checkedEnums = ModelWalk.AssertNoEnumIsANumber(json, typeof(AppSettings), "$");
+        Assert.Equal(3, checkedEnums);
+    }
+}
+
+/// <summary>Walks the settings model's types and a JSON tree against them (tests only, by reflection).</summary>
+internal static class ModelWalk
+{
+    /// <summary>A model with enums only reachable through a list, a dictionary and a nested record.</summary>
+    internal sealed record Probe(List<ProbeItem> Items, Dictionary<string, ThemePreference> ByName, ProbeNested? Nested, HotkeyChord ConvertedAsText);
+
+    internal sealed record ProbeItem(AnnotateMode Mode);
+
+    internal sealed record ProbeNested(StrokeSize[] Strokes);
+
+    /// <summary>Every enum type reachable from <paramref name="root"/>: properties, nullable and array elements,
+    /// generic collection items (dictionary values too). A type with its own <c>[JsonConverter]</c> is written by it and
+    /// is not walked into (<see cref="HotkeyChord"/> is text, its modifiers enum never reaches the JSON).</summary>
+    public static IReadOnlyList<Type> EnumsIn(Type root)
+    {
+        var found = new HashSet<Type>();
+        var seen = new HashSet<Type>();
+        var stack = new Stack<Type>([root]);
+        while (stack.Count > 0)
+        {
+            var t = stack.Pop();
+            t = Nullable.GetUnderlyingType(t) ?? t;
+            if (!seen.Add(t)) continue;
+            if (t.IsEnum)
+            {
+                found.Add(t);
+                continue;
+            }
+            if (t.GetCustomAttribute<System.Text.Json.Serialization.JsonConverterAttribute>() != null || t == typeof(string) || t == typeof(JsonElement)) continue;
+            if (t.IsArray)
+            {
+                stack.Push(t.GetElementType()!);
+                continue;
+            }
+            if (typeof(System.Collections.IEnumerable).IsAssignableFrom(t))
+            {
+                foreach (var i in t.GetInterfaces().Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))) stack.Push(i.GetGenericArguments()[0]);
+                continue;
+            }
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+            {
+                foreach (var a in t.GetGenericArguments()) stack.Push(a);
+                continue;
+            }
+            if (t.IsPrimitive || t.Namespace?.StartsWith("System", StringComparison.Ordinal) == true) continue;
+            foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (p.GetCustomAttribute<System.Text.Json.Serialization.JsonExtensionDataAttribute>() == null) stack.Push(p.PropertyType);
+            }
+        }
+        return [.. found];
+    }
+
+    /// <summary>Asserts every enum-typed value in <paramref name="node"/> is written as a word; returns how many it checked.</summary>
+    public static int AssertNoEnumIsANumber(JsonNode? node, Type type, string path)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        if (node == null) return 0;
+        if (type.IsEnum)
+        {
+            Assert.True(node.GetValueKind() == JsonValueKind.String, $"{path} ({type.Name}) is written as {node.ToJsonString()}");
+            return 1;
+        }
+        int n = 0;
+        if (node is JsonArray array && (type.IsArray ? type.GetElementType() : type.IsGenericType ? type.GetGenericArguments()[0] : null) is { } item)
+        {
+            for (int i = 0; i < array.Count; i++) n += AssertNoEnumIsANumber(array[i], item, $"{path}[{i}]");
+        }
+        else if (node is JsonObject obj)
+        {
+            foreach (var (name, child) in obj)
+            {
+                var p = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                    .FirstOrDefault(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name) == name && p.GetCustomAttribute<System.Text.Json.Serialization.JsonExtensionDataAttribute>() == null);
+                if (p != null) n += AssertNoEnumIsANumber(child, p.PropertyType, path + "." + name);
+            }
+        }
+        return n;
     }
 }
 
@@ -410,18 +572,137 @@ public sealed class SettingsServiceTests
     }
 
     [Fact]
-    public async Task A_failed_write_is_logged_and_the_next_change_is_written()
+    public async Task A_failed_write_is_kept_until_a_later_write_works_and_flush_reports_it()
     {
         var (service, fs) = Make();
         using var _ = service;
+        int raised = 0;
+        service.SaveStatusChanged += () => raised++;
         fs.FailMove = new IOException("disk full");
         service.Update(Counter(7), "counter", ChangeOrigin.Harness);
         await service.Saved.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         Assert.False(fs.FileExists(File));
-        fs.FailMove = null;
+        Assert.Equal("disk full", service.LastSaveError);
+        Assert.Equal(1, raised);
+        Assert.False(service.Flush(TimeSpan.FromSeconds(1))); // nothing pending, but the last write failed
+        Assert.False(await service.FlushAsync(TimeSpan.FromSeconds(1)));
+
+        // Failing again with the same error is no news.
         service.Update(Counter(8), "counter", ChangeOrigin.Harness);
         await service.Saved.WaitAsync(TimeSpan.FromSeconds(5), Ct);
-        Assert.Equal(8, OnDisk(fs).Output.NextCounter);
+        Assert.Equal(1, raised);
+
+        fs.FailMove = null;
+        service.Update(Counter(9), "counter", ChangeOrigin.Harness);
+        await service.Saved.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal(9, OnDisk(fs).Output.NextCounter);
+        Assert.Null(service.LastSaveError);
+        Assert.Equal(2, raised);
+        Assert.True(service.Flush(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    public async Task An_update_made_while_a_gated_one_is_pending_runs_after_it_and_sees_its_result()
+    {
+        var (service, fs) = Make();
+        using var _ = service;
+        var release = new TaskCompletionSource<CommitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        service.AddGate(new FakeGate(c =>
+        {
+            calls.Add($"{c.Before.Capture.Hotkey} -> {c.After.Capture.Hotkey}");
+            return calls.Count == 1 ? release.Task : Task.FromResult(CommitResult.Ok);
+        }));
+        var first = service.UpdateAsync(Hotkey("F9"), "F9", ChangeOrigin.Ui).AsTask();
+        // The snapshot still says Ctrl+PrtScn: this used to return Applied at once and then be overwritten by the first.
+        var back = service.UpdateAsync(Hotkey("Ctrl+PrtScn"), "back", ChangeOrigin.Ui).AsTask();
+        Assert.False(back.IsCompleted);
+        release.SetResult(CommitResult.Ok);
+        Assert.True((await first.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.True((await back.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal(HotkeyChord.Default, service.Current.Capture.Hotkey);
+        Assert.Equal(["Ctrl+PrtScn -> F9", "F9 -> Ctrl+PrtScn"], calls);
+        await service.Saved.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal(HotkeyChord.Default, OnDisk(fs).Capture.Hotkey);
+    }
+
+    [Fact]
+    public async Task A_change_that_needs_no_gate_on_a_stale_view_runs_the_gate_when_its_turn_comes()
+    {
+        var (service, _) = Make();
+        using var __ = service;
+        var release = new TaskCompletionSource<CommitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = new List<string>();
+        service.AddGate(new FakeGate(c =>
+        {
+            calls.Add($"{c.Before.Capture.Hotkey} -> {c.After.Capture.Hotkey}");
+            return calls.Count == 1 ? release.Task : Task.FromResult(CommitResult.Ok);
+        }));
+        var first = service.UpdateAsync(Hotkey("F9"), "F9", ChangeOrigin.Ui).AsTask();
+        // On the current snapshot only the counter differs, so no gate applies; once the first lands the hotkey does too.
+        var both = service.UpdateAsync(s => Counter(5)(Hotkey("Ctrl+PrtScn")(s)), "both", ChangeOrigin.Harness).AsTask();
+        Assert.False(both.IsCompleted);
+        release.SetResult(CommitResult.Ok);
+        await first.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.True((await both.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal(HotkeyChord.Default, service.Current.Capture.Hotkey);
+        Assert.Equal(5, service.Current.Output.NextCounter);
+        Assert.Equal(["Ctrl+PrtScn -> F9", "F9 -> Ctrl+PrtScn"], calls);
+    }
+
+    [Fact]
+    public async Task A_subscriber_that_throws_does_not_stop_the_others_or_turn_the_change_into_a_refusal()
+    {
+        var (service, _) = Make();
+        using var __ = service;
+        service.Changed += _ => throw new InvalidOperationException("a reactor's bug");
+        int later = 0;
+        service.Changed += _ => later++;
+        service.GatePendingChanged += () => throw new InvalidOperationException("a window's bug");
+        int pending = 0;
+        service.GatePendingChanged += () => pending++;
+        Assert.True(service.Update(Counter(3), "counter", ChangeOrigin.Pipeline).Applied);
+        Assert.Equal(1, later);
+        service.AddGate(FakeGate.Returning(_ => CommitResult.Ok));
+        Assert.True((await service.UpdateAsync(Hotkey("F9"), "hotkey", ChangeOrigin.Ui)).Applied);
+        Assert.Equal("F9", service.Current.Capture.Hotkey.ToString());
+        Assert.Equal(2, later);
+        Assert.Equal(2, pending); // on and off
+    }
+
+    [Fact]
+    public async Task Flush_waits_for_a_gated_update_still_pending_and_then_for_its_write()
+    {
+        var (service, fs) = Make();
+        using var _ = service;
+        var release = new TaskCompletionSource<CommitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.AddGate(new FakeGate(_ => release.Task));
+        var pending = service.UpdateAsync(Hotkey("F9"), "hotkey", ChangeOrigin.Ui).AsTask();
+        var flush = service.FlushAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(100, Ct);
+        Assert.False(flush.IsCompleted);
+        release.SetResult(CommitResult.Ok);
+        Assert.True(await flush.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        Assert.Equal("F9", OnDisk(fs).Capture.Hotkey.ToString());
+        Assert.True((await pending).Applied);
+    }
+
+    [Fact]
+    public async Task Flush_gives_up_on_a_gate_that_never_answers_and_its_late_answer_after_dispose_is_harmless()
+    {
+        var (service, fs) = Make();
+        var release = new TaskCompletionSource<CommitResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.AddGate(new FakeGate(_ => release.Task));
+        var pending = service.UpdateAsync(Hotkey("F9"), "hotkey", ChangeOrigin.Ui).AsTask();
+        Assert.False(service.Flush(TimeSpan.FromMilliseconds(50)));
+        Assert.False(await service.FlushAsync(TimeSpan.FromMilliseconds(50)));
+        service.Dispose();
+        // Quit has gone on; the gate answers late. This used to release a disposed semaphore (ObjectDisposedException).
+        release.SetResult(CommitResult.Ok);
+        Assert.True((await pending.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal("F9", service.Current.Capture.Hotkey.ToString()); // in memory
+        await service.Saved.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.False(fs.FileExists(File)); // nothing is written once the service is closed
     }
 
     [Fact]

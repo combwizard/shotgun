@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Shotgun.App.Settings;
@@ -46,7 +45,6 @@ internal static class GeneralSettingsPage
 
     public static SettingsPage Build()
     {
-        var version = typeof(GeneralSettingsPage).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
         return new SettingsPage(Id, "General", "Look and start-up",
             "How Shotgun looks and when it starts. Every change applies at once; Undo takes it back while this window is open.",
             "",
@@ -59,13 +57,10 @@ internal static class GeneralSettingsPage
                 ]),
                 new SettingsSection("about", "About", null,
                 [
-                    new InfoRow("about.version", $"Shotgun {version}", StackVersions(), OpenLogsButton),
+                    new InfoRow("about.version", $"Shotgun {AppInfo.Version}", AppInfo.StackVersions, OpenLogsButton),
                 ]),
             ]);
     }
-
-    private static string StackVersions() =>
-        $"Avalonia {typeof(Window).Assembly.GetName().Version?.ToString(3) ?? "?"} · .NET {Environment.Version.ToString(3)}";
 
     private static Button OpenLogsButton(ScreenContext context)
     {

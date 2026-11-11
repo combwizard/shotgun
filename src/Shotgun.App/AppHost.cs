@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -252,6 +253,7 @@ internal sealed class AppHost : IDisposable
 
         _instance.ActivationRequested += () => Dispatcher.UIThread.Post(() =>
         {
+            if (_quitting) return;
             Log.Info("second launch: opening Settings");
             ShowSettings();
         });
@@ -310,6 +312,7 @@ internal sealed class AppHost : IDisposable
         else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
         else if (Options.SelfTestFaults) _ = FaultSelfTest.RunAsync(this);
         else if (Options.SelfTestQuitFlush) QuitFlushCheck.Run(this);
+        else if (Options.SelfTestSettingsStartup) _ = SettingsStartupCheck.RunAsync(this);
         else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
         else
         {
@@ -476,7 +479,7 @@ internal sealed class AppHost : IDisposable
         Screens.Add(new ScreenRegistration(OutputSettingsPage.Id, 20, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(OutputSettingsPage.Build(), Attention)));
         Screens.Add(new ScreenRegistration(EditorSettingsPage.Id, 30, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(EditorSettingsPage.Build(), Attention)));
         Screens.Add(new ScreenRegistration(GeneralSettingsPage.Id, 40, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(GeneralSettingsPage.Build(), Attention)));
-        Screens.Add(new ScreenRegistration(StatusScreen.Id, 100, AtBottom: true, () => new StatusScreen()));
+        Screens.Add(new ScreenRegistration(StatusScreen.Id, 100, AtBottom: true, () => new StatusScreen(Attention)));
     }
 
     /// <summary>Remembers the editor's colour and stroke size across sessions (V1.md 1.4).</summary>
@@ -505,22 +508,52 @@ internal sealed class AppHost : IDisposable
 
     // ------------------------------------------------------------------ settings: load, change, persist
 
+    /// <summary>The title of the toast shown when settings.json is from a newer version or cannot be read.</summary>
+    public const string SettingsNotSavedToast = "Settings will not be saved";
+
+    /// <summary>The title of the toast shown when settings.json was readable but could not be written.</summary>
+    public const string SettingsSaveFailedToast = "Settings could not be saved";
+
+    /// <summary>The title of the toast shown when a corrupt settings.json was renamed.</summary>
+    public const string SettingsResetToast = "Settings were reset";
+
+    /// <summary>At most one "could not be saved" toast in this time: a save that keeps failing must not nag.</summary>
+    private static readonly TimeSpan SaveFailedToastInterval = TimeSpan.FromMinutes(10);
+
+    private long _lastSaveFailedToast;
+    private bool _saveFailing;
+
+    /// <summary>What the start-up load of settings.json found (harness).</summary>
+    public SettingsLoadResult? SettingsLoad { get; private set; }
+
+    /// <summary>The settings file's save state changed: a write failed, or worked again (UI thread).</summary>
+    public event Action? SettingsSaveStatusChanged;
+
     private void LoadSettings()
     {
-        var result = SettingsService.Load();
-        Log.Info($"settings: {result.Status} from {SettingsStore.Path}" + (result.Status == SettingsLoadStatus.Loaded && result.FileVersion != AppSettings.CurrentVersion ? $" (file version {result.FileVersion})" : ""));
+        // Raised on the save worker: the toast, the Status screen's attention and its card follow on the UI thread.
+        SettingsService.SaveStatusChanged += () => Dispatcher.UIThread.Post(OnSettingsSaveStatusChanged);
+        var result = SettingsLoad = SettingsService.Load();
+        Log.Info($"settings: {result.Status} from {SettingsStore.Path}" + (result.Status == SettingsLoadStatus.Loaded && result.FileVersion != AppSettings.CurrentVersion ? $" (file version {result.UnreadableVersion ?? result.FileVersion.ToString(CultureInfo.InvariantCulture)})" : ""));
         if (result.Status == SettingsLoadStatus.Corrupt)
         {
-            ShowStartupToast(new ToastContent(ToastKind.Warning, "Settings were reset",
+            ShowStartupToast(new ToastContent(ToastKind.Warning, SettingsResetToast,
                 $"settings.json could not be read and was renamed to {Path.GetFileName(result.QuarantinedPath ?? "settings.json.bad")}.",
                 "Shotgun is using the defaults.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
         }
         else if (result.IsFromNewerVersion)
         {
-            ShowStartupToast(new ToastContent(ToastKind.Warning, "Settings will not be saved",
-                "settings.json is from a newer version of Shotgun.",
-                "Shotgun uses what it understands. Changes you make now last until you quit.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
+            ShowStartupToast(new ToastContent(ToastKind.Warning, SettingsNotSavedToast,
+                result.UnreadableVersion != null ? "settings.json says a version this Shotgun cannot read." : "settings.json is from a newer version of Shotgun.",
+                "Shotgun uses what it understands and leaves the file as it is. Changes you make now last until you quit.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
         }
+        else if (result.Status == SettingsLoadStatus.Unreadable)
+        {
+            ShowStartupToast(new ToastContent(ToastKind.Warning, SettingsNotSavedToast,
+                "settings.json could not be read: another program has it open, or access is denied.",
+                "Shotgun is using the defaults and leaves the file as it is. Changes you make now last until you quit.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
+        }
+        UpdateSettingsAttention();
         if (Options.ForceTheme == null) SetThemeVariant(Settings.General.Theme);
         // Reactor: the theme applies at once (in-app only, no system setting). As before, a theme picked in Settings
         // applies even under --force-theme; only the theme loaded at start-up yields to it.
@@ -528,6 +561,38 @@ internal sealed class AppHost : IDisposable
         {
             if (c.Before.General.Theme != c.After.General.Theme) SetThemeVariant(c.After.General.Theme);
         };
+    }
+
+    /// <summary>
+    /// A write of settings.json failed or worked again. The Status screen shows it (attention and its Settings card)
+    /// for as long as it lasts; a toast says so when saving starts to fail, at most once every
+    /// <see cref="SaveFailedToastInterval"/>, never for every failed save.
+    /// </summary>
+    private void OnSettingsSaveStatusChanged()
+    {
+        UpdateSettingsAttention();
+        SafeInvoke.Each(SettingsSaveStatusChanged, "settings: SettingsSaveStatusChanged");
+        var error = SettingsService.LastSaveError;
+        bool failing = error != null;
+        bool started = failing && !_saveFailing;
+        _saveFailing = failing;
+        if (!started || _quitting) return;
+        if (_lastSaveFailedToast != 0 && Timing.Ms(_lastSaveFailedToast, Timing.Now) < SaveFailedToastInterval.TotalMilliseconds) return;
+        _lastSaveFailedToast = Timing.Now;
+        ShowStartupToast(new ToastContent(ToastKind.Error, SettingsSaveFailedToast, error,
+            "Changes still apply until you quit. The Status screen shows when saving works again.", null,
+            [new ToastAction("Open Status", () => ShowSettings(StatusScreen.Id))], TimeSpan.FromSeconds(8), IsOutput: false));
+    }
+
+    /// <summary>The Status screen's attention for the settings file: red while writes fail, amber while saving is off
+    /// for the session (a newer or unreadable file).</summary>
+    private void UpdateSettingsAttention()
+    {
+        var s = SettingsService;
+        Attention.Set(StatusScreen.SettingsAttentionKey,
+            s.LastSaveError is { } e ? Shell.Attention.Error("Settings could not be saved: " + e)
+            : s.SavingDisabledReason is { } r ? Shell.Attention.Warning("Settings are not saved this session: " + r)
+            : Shell.Attention.None);
     }
 
     /// <summary>Applies a change now and persists it: atomic write (temp + rename), coalesced, on a worker.</summary>
@@ -591,7 +656,10 @@ internal sealed class AppHost : IDisposable
         _openSpoolItem = new NativeMenuItem("Open spool folder") { IsVisible = false, ToolTip = "Images that are waiting to be moved to the save folder" };
         _openSpoolItem.Click += (_, _) => OpenSpoolFolder();
         var settings = _settingsItem = new NativeMenuItem("Settings");
-        settings.Click += (_, _) => ShowSettings();
+        settings.Click += (_, _) =>
+        {
+            if (!_quitting) ShowSettings(); // Quit may still be waiting for the last settings write
+        };
         var quit = new NativeMenuItem("Quit");
         quit.Click += (_, _) => Quit(Program.ExitOk);
         menu.Items.Add(capture);
@@ -1059,7 +1127,33 @@ internal sealed class AppHost : IDisposable
             _mainWindow?.Close();
             Toasts.CloseForReal();
             Overlays.CloseAll();
-            FlushSettings();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("error during quit", ex);
+        }
+        _ = FinishQuitAsync(exitCode);
+    }
+
+    /// <summary>
+    /// Settings changes are written on a worker, and a gated change (the shortcut, launch at sign-in) may still be
+    /// waiting for its gate, whose answer comes back on this thread: a change made just before Quit (the last colour
+    /// picked, a counter taken by the last save, a toggle whose Run key write is under way) would be lost with the
+    /// process. The UI thread waits for both without blocking, at most <see cref="SettingsFlushOnQuit"/> in all, then
+    /// the app ends. With nothing pending this all happens at once, inside <see cref="Quit"/>.
+    /// </summary>
+    private async Task FinishQuitAsync(int exitCode)
+    {
+        try
+        {
+            await SettingsService.FlushAsync(SettingsFlushOnQuit);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("settings: flush on quit failed", ex);
+        }
+        try
+        {
             Dispose();
         }
         catch (Exception ex)
@@ -1069,12 +1163,6 @@ internal sealed class AppHost : IDisposable
         if (_lifetime is ClassicDesktopStyleApplicationLifetime cd) cd.Shutdown(exitCode);
         else _lifetime.TryShutdown(exitCode);
     }
-
-    /// <summary>
-    /// Settings changes are written on a worker; a change made just before Quit (the last colour picked, a counter
-    /// taken by the last save) would be lost with the process. Waits for it, at most <see cref="SettingsFlushOnQuit"/>.
-    /// </summary>
-    private void FlushSettings() => SettingsService.Flush(SettingsFlushOnQuit);
 
     /// <summary>
     /// WM_DISPLAYCHANGE (layout, resolution, rotation, HDR on or off): the HDR detection is re-run on the next capture

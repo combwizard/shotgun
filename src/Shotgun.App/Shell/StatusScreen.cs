@@ -23,13 +23,23 @@ internal sealed class StatusScreen : IScreen
 {
     public const string Id = "status";
 
+    /// <summary>The hub's key for the settings file: red while writes fail, amber while saving is off (pushed by the host).</summary>
+    public const string SettingsAttentionKey = "status#settings";
+
+    private readonly AttentionHub _hub;
     private ScreenContext? _context;
-    private Card? _hotkey, _folder, _spool, _app;
+    private Card? _hotkey, _folder, _spool, _app, _settings;
     private Button? _retry;
     private Button? _openSpool;
     private bool _active;
     private bool _retrying;
     private int _folderTicket;
+
+    public StatusScreen(AttentionHub hub)
+    {
+        _hub = hub ?? throw new ArgumentNullException(nameof(hub));
+        _hub.Changed += OnHubChanged;
+    }
 
     string IScreen.Id => Id;
 
@@ -37,13 +47,12 @@ internal sealed class StatusScreen : IScreen
 
     public string Glyph => "";
 
-    public Attention Attention => Attention.None;
+    /// <summary>What the hub holds for this screen (the settings file's save state).</summary>
+    public Attention Attention => _hub.ForScreen(Id);
 
-    public event Action? AttentionChanged
-    {
-        add { }
-        remove { }
-    }
+    public event Action? AttentionChanged;
+
+    public (string Value, string Detail) SettingsCard => _settings?.Read() ?? ("", "");
 
     /// <summary>How often the cards were refreshed (harness: never while the screen is not visible).</summary>
     public int Refreshes { get; private set; }
@@ -79,6 +88,7 @@ internal sealed class StatusScreen : IScreen
         _spool.Buttons.Children.Add(_retry);
         _app = new Card("App", null);
         _app.Buttons.Children.Add(TextButton("Open logs folder", accent: false, () => s.OpenLogsFolder()));
+        _settings = new Card("Settings file", "Where your settings are kept");
 
         var title = Ui.Text("Status", 20, FontWeight.SemiBold, "TextPrimary");
         var intro = Ui.Text("What Shotgun is doing right now. This screen updates while it is open.", 13, FontWeight.Normal, "TextSecondary", wrap: true);
@@ -87,8 +97,8 @@ internal sealed class StatusScreen : IScreen
         intro.Margin = new Thickness(0, 6, 0, 0);
         var header = new StackPanel { Margin = new Thickness(28, 28, 28, 16), MaxWidth = PageView.ContentMaxWidth, HorizontalAlignment = HorizontalAlignment.Left, Children = { title, intro } };
 
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto"), Margin = new Thickness(20, 0, 20, 64) };
-        var cards = new[] { _hotkey, _folder, _spool, _app };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto"), Margin = new Thickness(20, 0, 20, 64) };
+        var cards = new[] { _hotkey, _folder, _spool, _app, _settings };
         for (int i = 0; i < cards.Length; i++)
         {
             Grid.SetColumn(cards[i].View, i % 2);
@@ -113,6 +123,7 @@ internal sealed class StatusScreen : IScreen
         _active = true;
         _context.Services.HotkeyStatusChanged += Refresh;
         _context.Services.SpoolChanged += OnSpoolChanged;
+        _context.Services.SettingsSaveStatusChanged += Refresh;
         _context.Settings.Changed += OnSettingsChanged;
         Refresh();
         FolderChecked = CheckFolderAsync();
@@ -124,10 +135,20 @@ internal sealed class StatusScreen : IScreen
         _active = false;
         _context.Services.HotkeyStatusChanged -= Refresh;
         _context.Services.SpoolChanged -= OnSpoolChanged;
+        _context.Services.SettingsSaveStatusChanged -= Refresh;
         _context.Settings.Changed -= OnSettingsChanged;
     }
 
-    public void Dispose() => OnDeactivated();
+    public void Dispose()
+    {
+        OnDeactivated();
+        _hub.Changed -= OnHubChanged;
+    }
+
+    private void OnHubChanged(string key)
+    {
+        if (AttentionHub.ScreenOf(key) == Id) AttentionChanged?.Invoke();
+    }
 
     /// <summary>The Retry now button: every waiting image is tried at once.</summary>
     public async Task RetryNowAsync()
@@ -191,6 +212,10 @@ internal sealed class StatusScreen : IScreen
         _openSpool!.IsEnabled = n > 0;
 
         _app!.Set($"Shotgun {s.Version}", $"Capture backend: {s.CaptureBackendName} · {s.StackVersions}", "TextSecondary");
+
+        if (s.SettingsSaveError is { } saveError) _settings!.Set("Not saved", $"The last change could not be written to {s.SettingsFile}: {saveError.TrimEnd('.')}. Changes still apply until you quit; the next one tries again.", "ErrorText");
+        else if (s.SettingsSavingDisabledReason is { } reason) _settings!.Set("Not saved this session", $"{reason}. Shotgun leaves the file as it is; changes apply until you quit.", "WarningText");
+        else _settings!.Set("Saved", s.SettingsFile, "TextSecondary");
     }
 
     private async Task CheckFolderAsync()

@@ -31,7 +31,7 @@ internal static class MeasureHarness
     /// <summary>The main window's keys (docs/SETTINGS.md 7), from the --measure-settings child; single values.</summary>
     private static readonly string[] SettingsKeys =
     [
-        "settings_open_ms", "settings_reopen_ms", "settings_screen_switch_ms_max",
+        "settings_open_ms", "settings_reopen_ms", "settings_slowest_first_visit_ms",
         "settings_retained_private_ws_mb", "settings_retained_private_bytes_mb",
         "settings_growth_after_reopen_ws_mb", "settings_growth_after_reopen_bytes_mb",
         "settings_growth_after_last_reopen_ws_mb", "settings_growth_after_last_reopen_bytes_mb",
@@ -113,6 +113,12 @@ internal static class MeasureHarness
         json["idle_private_bytes_mb"] = Round(idle?["idle_private_bytes_mb"]?.GetValue<double>());
         json["idle_private_working_set_mb"] = Round(idle?["idle_private_working_set_mb"]?.GetValue<double>());
 
+        // Report only: the gate pins GDI for every budgeted run (with an HDR output, `auto` captures it through DXGI,
+        // which waits for a frame on a still desktop and falls back: README, Known gaps). So that path stays in view,
+        // an HDR output gets a few `auto` runs of its own, outside every budget.
+        if (o.CaptureBackendGiven && o.CaptureBackend == CaptureBackendRequest.Gdi && HdrOutputCount() is > 0 and var hdr)
+            json["auto_pass"] = AutoPass(self, root, Math.Min(o.Runs, 3), hdr);
+
         json["notes"] = new JsonArray(
             "hotkey_to_overlay_ms: capture trigger -> every per-monitor overlay has a rendered frame, all are uncloaked and DwmFlush() returned (on screen). *_rendered_ms stops at the last CompositionBatch.Rendered, before uncloak.",
             "confirm_to_editor_ms: selection confirmed -> editor's first frame rendered, editor + toolbar uncloaked, DwmFlush() returned. The editor window is pre-created hidden and re-used.",
@@ -122,7 +128,8 @@ internal static class MeasureHarness
             "exe_bytes: size of the measured executable (the self-contained single file when run from publish/self-contained).",
             "capture_ms: the capture backend's own time for the first capture of the process (all outputs, frame ready).",
             "hdr_tone_map_ms_*: only with an HDR output. _max is the slowest tone map of each run; _per_capture is every HDR output of every capture of every run.",
-            "settings_*: one --measure-settings child (the main window, never activated). open / reopen: the open call to the first frame on screen (uncloaked after DwmFlush); screen_switch_ms_max: the slowest first visit to a screen (navigation to the next rendered frame); retained_*: memory 5 s after closing minus memory before opening, same process; growth_after_reopen_* / growth_after_last_reopen_*: what the first / last of five more open, visit-every-screen and close rounds added since the first close (settings_reopen_rounds lists each).");
+            "settings_*: one --measure-settings child (the main window, never activated). open / reopen: the open call to the first frame on screen (uncloaked after DwmFlush); slowest_first_visit_ms: the slowest first visit to a screen (navigation to the next rendered frame); retained_*: memory 5 s after closing minus memory before opening, same process; growth_after_reopen_* / growth_after_last_reopen_*: what the first / last of five more open, visit-every-screen and close rounds added since the first close (settings_reopen_rounds lists each).",
+            "auto_pass (report only, never a budget): with --capture-backend gdi and an HDR output, a few --selftest children with --capture-backend auto; captures_fell_back counts the measured captures in which an output planned for DXGI was read through GDI instead.");
 
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         File.WriteAllText(outPath, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
@@ -131,6 +138,56 @@ internal static class MeasureHarness
     }
 
     private static double? Round(double? v) => v is { } d ? Math.Round(d, 2) : null;
+
+    /// <summary>How many outputs run in HDR now (0 when they cannot be queried).</summary>
+    private static int HdrOutputCount()
+    {
+        try
+        {
+            return Platform.Windows.Capture.DisplayOutputs.Query().Count(d => d.IsHdr);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("measure: could not query the display outputs; no auto pass", ex);
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The report-only <c>auto</c> runs: <paramref name="runs"/> --selftest children with <c>--capture-backend auto</c>.
+    /// What the hotkey path costs when an HDR output goes through DXGI, and how many of the measured captures fell back
+    /// to GDI (a duplication that got no frame in time, on a desktop where nothing moved). Never a budget.
+    /// </summary>
+    private static JsonObject AutoPass(string self, string root, int runs, int hdrOutputs)
+    {
+        Log.Info($"measure: report-only auto pass ({runs} runs, {hdrOutputs} HDR output{(hdrOutputs == 1 ? "" : "s")})");
+        var results = new List<JsonObject>();
+        var codes = new JsonArray();
+        for (int i = 1; i <= runs; i++)
+        {
+            var (r, code) = RunChild(self, Path.Combine(root, "runs", $"auto-{i}"), ["--selftest", "--post-wait", "5", "--exit-after", "60", "--capture-backend", "auto"], TimeSpan.FromSeconds(75));
+            codes.Add((JsonNode?)JsonValue.Create(code));
+            if (r != null) results.Add(r);
+            Thread.Sleep(750);
+        }
+        var pass = new JsonObject
+        {
+            ["runs"] = runs,
+            ["hdr_outputs"] = hdrOutputs,
+            ["exit_codes"] = codes,
+            ["successful_runs"] = results.Count(r => r["ok"]?.GetValue<bool>() == true),
+            ["captures"] = results.Count(r => r["capture_fell_back"] != null),
+            ["captures_fell_back"] = results.Count(r => r["capture_fell_back"]?.GetValue<bool>() == true),
+            ["fallback_reasons"] = new JsonArray(results.SelectMany(r => r["capture_fallback_reasons"] as JsonArray ?? [])
+                .OfType<JsonNode>().Select(n => n.GetValue<string>()).Distinct(StringComparer.Ordinal).Select(s => (JsonNode?)JsonValue.Create(s)).ToArray()),
+        };
+        foreach (var key in new[] { "hotkey_to_overlay_ms", "capture_ms", "post_capture_private_bytes_mb", "post_capture_private_working_set_mb" })
+        {
+            var values = results.Select(r => r[key]).OfType<JsonNode>().Select(v => v.GetValue<double>()).ToList();
+            if (values.Count > 0) pass[key] = Stats(values);
+        }
+        return pass;
+    }
 
     private static List<double> PerCaptureToneMap(IEnumerable<JsonObject> runs) =>
         runs.SelectMany(r => r["hdr_tone_map_ms_values"] as JsonArray ?? []).OfType<JsonNode>().Select(v => v.GetValue<double>()).ToList();

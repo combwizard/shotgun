@@ -101,6 +101,117 @@ public sealed class SettingsHistoryTests
     }
 
     [Fact]
+    public async Task A_chain_of_quick_changes_stops_extending_its_entry_after_the_maximum_span()
+    {
+        var time = new FakeTimeProvider();
+        var h = new SettingsHistory(time);
+        var src = new FakeSource<int>(0);
+        // A change every 0.6 s for 7.2 s: each within a second of the last, but an entry takes changes for 5 s only.
+        for (int v = 1; v <= 13; v++)
+        {
+            Set(h, src, Timeout, v);
+            time.Advance(TimeSpan.FromMilliseconds(600));
+        }
+        Assert.Equal(2, h.UndoCount);
+        await h.UndoAsync();
+        Assert.InRange(src.Current, 8, 10); // back to where the second entry began, not to 0
+        await h.UndoAsync();
+        Assert.Equal(0, src.Current);
+    }
+
+    [Fact]
+    public async Task A_change_recorded_during_a_pending_undo_is_kept_and_the_undone_entry_is_in_neither_list()
+    {
+        var h = new SettingsHistory(new FakeTimeProvider());
+        var timeout = new FakeSource<int>(10);
+        var pattern = new FakeSource<string>("a");
+        Set(h, timeout, Timeout, 11);
+        timeout.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var undo = h.UndoAsync().AsTask();
+        // Meanwhile a row commits (the window disables its rows while busy, but the history does not rely on it).
+        Set(h, pattern, Pattern, "b");
+        timeout.Hold.SetResult();
+        Assert.True((await undo.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal(10, timeout.Current);
+        Assert.Equal(1, h.UndoCount); // the new change only; the undone entry used to stay here as well
+        Assert.Equal(Pattern.Path, h.UndoLabel);
+        Assert.Equal(0, h.RedoCount); // the new change cleared redo
+        Assert.True((await h.UndoAsync()).Applied);
+        Assert.Equal("a", pattern.Current);
+        Assert.Equal(10, timeout.Current);
+    }
+
+    [Fact]
+    public async Task A_change_recorded_during_a_pending_redo_does_not_throw_and_the_redo_stays_undoable_below_it()
+    {
+        var h = new SettingsHistory(new FakeTimeProvider());
+        var timeout = new FakeSource<int>(10);
+        var pattern = new FakeSource<string>("a");
+        Set(h, timeout, Timeout, 11);
+        await h.UndoAsync();
+        timeout.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var redo = h.RedoAsync().AsTask();
+        Set(h, pattern, Pattern, "b"); // clears the redo list under the pending redo: this used to make RemoveAt(-1) throw
+        timeout.Hold.SetResult();
+        Assert.True((await redo.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal(11, timeout.Current);
+        Assert.Equal(2, h.UndoCount);
+        Assert.Equal(0, h.RedoCount);
+        Assert.Equal(Pattern.Path, h.UndoLabel); // the newer change is on top, the redone one below it
+        await h.UndoAsync();
+        await h.UndoAsync();
+        Assert.Equal("a", pattern.Current);
+        Assert.Equal(10, timeout.Current);
+    }
+
+    [Fact]
+    public async Task A_change_recorded_during_a_pending_step_never_coalesces_into_its_entry()
+    {
+        var h = new SettingsHistory(new FakeTimeProvider());
+        var src = new FakeSource<int>(10);
+        Set(h, src, Timeout, 11);
+        src.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var undo = h.UndoAsync().AsTask();
+        h.Record(Timeout, Timeout.Path, src, 11, 12); // same key, same source, within the window
+        Assert.Equal(2, h.UndoCount);
+        src.Hold.SetResult();
+        await undo.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        Assert.Equal(1, h.UndoCount);
+    }
+
+    [Fact]
+    public async Task A_clear_during_a_pending_step_leaves_the_history_empty()
+    {
+        var h = new SettingsHistory(new FakeTimeProvider());
+        var src = new FakeSource<int>(10);
+        Set(h, src, Timeout, 11);
+        await h.UndoAsync();
+        src.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var redo = h.RedoAsync().AsTask();
+        h.Clear();
+        src.Hold.SetResult();
+        Assert.True((await redo.WaitAsync(TimeSpan.FromSeconds(5), Ct)).Applied);
+        Assert.Equal(0, h.UndoCount);
+        Assert.Equal(0, h.RedoCount);
+    }
+
+    [Fact]
+    public async Task A_subscriber_that_throws_does_not_stop_the_history()
+    {
+        var h = new SettingsHistory(new FakeTimeProvider());
+        var src = new FakeSource<int>(10);
+        h.Changed += () => throw new InvalidOperationException("a button's bug");
+        int later = 0;
+        h.Changed += () => later++;
+        Set(h, src, Timeout, 11);
+        var r = await h.UndoAsync();
+        Assert.True(r.Applied);
+        Assert.Equal(10, src.Current);
+        Assert.Equal(1, h.RedoCount);
+        Assert.True(later >= 3); // recorded, busy, done
+    }
+
+    [Fact]
     public void Another_key_starts_a_new_entry()
     {
         var h = new SettingsHistory(new FakeTimeProvider());

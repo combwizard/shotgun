@@ -63,6 +63,10 @@ internal sealed class AppOptions
     /// <summary>--selftest-quit-flush: child of --selftest-faults; changes a setting with slow writes and quits at once.</summary>
     public bool SelfTestQuitFlush { get; private set; }
 
+    /// <summary>--selftest-settings-startup: child of --selftest-faults; started on a settings.json the parent seeded (corrupt, newer,
+    /// unreadable), it checks the start-up toast and what is saved.</summary>
+    public bool SelfTestSettingsStartup { get; private set; }
+
     /// <summary>--real-unc: --selftest-output also tries one real, unresolvable UNC path (<c>\\shotgun-test.invalid\share</c>), once.</summary>
     public bool RealUnc { get; private set; }
 
@@ -123,7 +127,7 @@ internal sealed class AppOptions
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
     public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
-        || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+        || SelfTestFaults || SelfTestQuitFlush || SelfTestSettingsStartup || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
@@ -140,6 +144,7 @@ internal sealed class AppOptions
         SelfTestSpoolRecovery ? "spool-recovery" :
         SelfTestFaults ? "faults-test" :
         SelfTestQuitFlush ? "quit-flush" :
+        SelfTestSettingsStartup ? "settings-startup" :
         BenchEditorOut != null ? "bench-editor" : "app";
 
     /// <summary>Parses the command line; every malformed value (including numbers out of range) is a <see cref="FormatException"/>.</summary>
@@ -182,6 +187,7 @@ internal sealed class AppOptions
                 case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
                 case "--selftest-faults": o.SelfTestFaults = true; break;
                 case "--selftest-quit-flush": o.SelfTestQuitFlush = true; break;
+                case "--selftest-settings-startup": o.SelfTestSettingsStartup = true; break;
                 case "--real-unc": o.RealUnc = true; break;
                 case "--fake-target":
                     o.FakeTarget = Next().ToUpperInvariant() switch

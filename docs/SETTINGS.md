@@ -100,8 +100,9 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
 - A settings page is an `IScreen` implemented once (`SettingsPageScreen`) over a `SettingsPage` descriptor.
 - The **Status** screen is a hand-built screen: cards for the capture shortcut (registered, or why not), the
   save folder (reachable, will be created, unreachable), the spool (pending count, last error, **Retry now**,
-  **Open spool folder**) and the app (version, capture backend, **Open logs folder**). It refreshes from the
-  existing events (`HotkeyStatusChanged`, `SpoolChanged`) and only while it is the visible screen.
+  **Open spool folder**), the app (version, capture backend, **Open logs folder**) and the settings file (saved;
+  not saved, with the last write's error; not saved this session, with why). It refreshes from the existing events
+  (`HotkeyStatusChanged`, `SpoolChanged`, the settings file's save state) and only while it is the visible screen.
 
 ### 2.4 Navigation and keyboard
 
@@ -119,8 +120,9 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
   wheel, key or pointer.
 - **Deep links**: `--open-settings [screen[#key]]` (for example `--open-settings capture#capture.hotkey`) and
   toast actions open the screen, scroll to the row, flash its card and focus its control. An unknown screen or
-  key opens the first screen and logs a warning. "Shortcut unavailable" opens `capture#capture.hotkey`; it is the
-  only toast whose action opens Settings ("Saved locally, will retry" opens the spool folder in Explorer).
+  key opens the first screen and logs a warning. "Shortcut unavailable" opens `capture#capture.hotkey` and
+  "Settings could not be saved" opens `status`; they are the only toasts whose action opens Settings ("Saved locally,
+  will retry" opens the spool folder in Explorer).
 - **Opening**: the tray's Settings, a second launch, a toast action and `--open-settings` all call one method
   (`AppHost.ShowSettings`). The window is built then; asked for again while it is open, it comes forward (restored
   if minimised) and follows the link, if any. A left click on the tray icon still starts a capture.
@@ -133,7 +135,9 @@ A dot on a rail button, and on the matching "On this page" entry, says something
 by colour alone: the tooltip and the row itself say what is wrong.
 
 First build: the capture shortcut could not be registered (Capture, red); the save folder is unreachable or
-images are waiting in the spool after a failed move (Output, amber). The Status screen shows the same states.
+images are waiting in the spool after a failed move (Output, amber); settings.json could not be written (Status, red)
+or is not saved this session because it is from a newer version or could not be read (Status, amber). The Status
+screen shows the same states.
 
 Attention is pushed into a small hub by the services that own the state, so a later feature can show it on the
 tray while the window is closed. The hub costs nothing until something pushes.
@@ -149,16 +153,32 @@ Changes to how it is loaded:
 - **Migrations** are ordered steps, one per version, over `System.Text.Json.Nodes` before typed deserialization
   (`Settings/Migration/`). The v1 to v2 step moves out of `Normalize`; it stays content-based, because v1 files
   without a `version` member exist; such a file counts as version 1. The migrated file is written at load.
-  Before that, the original is copied to `settings.json.v<old>.bak`; if the copy fails, the file is left as it
-  is. A current-version file takes a fast path that does not build a node tree.
-- **A file from a newer version** is loaded as far as it can be read and is never saved with a lower version
-  number: the app keeps running on what it understood, saving is turned off for the session, and a toast says
-  so.
+  Before that, the original is copied to `settings.json.v<old>.bak`. A backup is never overwritten: one with the
+  same bytes is used as it is (a file whose rewrite keeps failing is migrated at every start), any other gets the
+  next free name (`settings.json.v1-1.bak`, `-2`...). If the copy fails, the file is left as it is. A rewrite that
+  fails is a save failure (3.2). A current-version file takes a fast path that does not build a node tree.
+- **A file from a newer version**, or one whose top-level `version` is there but not a 32-bit whole number
+  (`99999999999`, `"3"`, `2.5`, `null`), is never migrated, never quarantined and never saved: the app keeps running
+  on what it understood, saving is turned off for the session, and a toast says so. It is read section by section
+  through the generated metadata, and within a section that fails, member by member, so a member whose type changed
+  in that version (`"folderTimeoutSeconds": 2.5`, `"saveFolder": { "id": "nas" }`) costs only that member, which keeps
+  its default and is logged. A file that is not JSON at all is corrupt whatever version it says (the rename keeps
+  every byte of it).
+- **A file that cannot be read** (another program has it open without sharing, access is denied) is tried again for
+  about a second (waits of 50, 100, 150, 250 and 450 ms; a normal start reads once and never waits). If it stays
+  unreadable, the defaults are used for the session, the file is left alone, saving is turned off (a save would
+  replace the user's settings with the defaults), and the newer-version toast says so.
 - **Unknown members survive** a load and save, at every level (`[JsonExtensionData]`). The type that holds
   them compares by content, because the settings records must keep value equality: the service treats an
   update that changes nothing as no change.
 - **An unknown enum word** becomes the default with a logged issue. It no longer quarantines the whole file.
-- **`Normalize` is per section**: each section record repairs its own values and reports its issues.
+- **`Normalize` is per section**: each section record repairs its own values and reports its issues. It also applies
+  the rows' rules that need only the text, so a hand-edited value meets the same rule as a typed one: a save folder
+  that is not a full path (`"relative\\shots"` would resolve against the working directory) becomes the default
+  folder (`Shotgun.Core.Output.SaveFolderPath`, which the folder row uses too). The file name pattern is not repaired:
+  it is made safe whenever it is used (an unknown token is written as text, a name with nothing left falls back to the
+  default), so a pattern the row would refuse is only logged; replacing it would throw the user's text away for no
+  safety.
 - A corrupt file is still renamed to `settings.json.bad-<timestamp>` with a toast.
 
 ### 3.2 SettingsService
@@ -167,7 +187,7 @@ Changes to how it is loaded:
 single-writer save loop, flush on quit.
 
 ```csharp
-public enum ChangeOrigin { Load, Ui, Undo, Editor, Pipeline, DeepLink, Harness }
+public enum ChangeOrigin { Load, Ui, Undo, Editor, Pipeline, Sync, Harness }
 public sealed record SettingsChange(AppSettings Before, AppSettings After, string What, ChangeOrigin Origin);
 public sealed record CommitResult(bool Applied, string? Error = null);
 
@@ -177,15 +197,34 @@ public sealed class SettingsService
     public event Action<SettingsChange>? Changed;      // raised on the caller's thread, after the change
     public CommitResult Update(Func<AppSettings, AppSettings> change, string what, ChangeOrigin origin);
     public ValueTask<CommitResult> UpdateAsync(Func<AppSettings, AppSettings> change, string what,
-        ChangeOrigin origin);                          // runs the gates first
+        ChangeOrigin origin);                          // ordered; runs the gates first
     public void AddGate(ISettingGate gate);
+    public string? SavingDisabledReason { get; }       // a newer or unreadable file: nothing is saved this session
+    public string? LastSaveError { get; }              // the last write failed; a later good write clears it
+    public event Action? SaveStatusChanged;            // raised on the thread that wrote
     public Task Saved { get; }
-    public bool Flush(TimeSpan max);
+    public bool Flush(TimeSpan max);                   // blocks
+    public Task<bool> FlushAsync(TimeSpan max);        // the UI thread's, on quit
 }
 ```
 
 - **Reactors** subscribe to `Changed` and compare `Before` and `After`: the theme, the spool's folder timeout.
-  They replace the special cases inside today's `UpdateSettings`.
+  They replace the special cases inside today's `UpdateSettings`. Each subscriber of every event of the service, the
+  history and the value sources is called on its own (`SafeInvoke`): one that throws is logged and can stop neither
+  the others nor make a committed change look refused.
+- **Origins.** `Sync` is the stored copy of an outside value brought in line with it (the launch-at-sign-in flag
+  synced to the Run key): not a user change, nothing outside is written for it, and a reactor that skips `Load`
+  still sees it.
+- **Save failures are shown.** A failed write (also a migrated file that cannot be written back at start-up) is kept
+  in `LastSaveError` until a later write works. The Status screen shows it while it lasts: a red dot through the
+  attention hub (`status#settings`; amber while saving is off for the session) and its Settings file card. A toast
+  ("Settings could not be saved", with Open Status) says so when saving starts to fail, at most once every ten
+  minutes, never for every failed save.
+- **Quit** waits, at most 2 s in all, until no `UpdateAsync` is pending (a gate still answering, whose answer comes
+  back on the UI thread, so the UI thread waits with `FlushAsync` and does not block) and the last write has
+  finished. `Flush` and `FlushAsync` return false on a timeout or when the last write failed. `Dispose` stops saving
+  and disposes nothing a late gate answer still uses: a change committed after Quit stopped waiting applies in memory
+  only.
 - `AppHost` keeps one-line forwarders (`Settings`, `UpdateSettings`, `SettingsSaved`) so the harness call sites
   stay as they are.
 
@@ -207,9 +246,12 @@ public interface ISettingGate
   applied for the same change are undone, by calling them with before and after swapped.
 - `Update` does not run gates. A change that a gate applies to throws there, so a gate cannot be skipped by
   using the synchronous call.
-- Gated updates run one at a time. After the gates, the change function is applied again to the then-current
-  settings, so a change made meanwhile (a counter, the editor's style) is kept. This is correct because only
-  gated updates change what gates look at.
+- Every `UpdateAsync` is ordered, gated or not: one made while another is still waiting for its gate runs after it,
+  and decides on the settings that one left which gates apply (a request to set the shortcut back is not "already
+  done" because the pending change has not landed yet). With nothing pending and no gate that applies it completes at
+  once. After the gates, the change function is applied again to the then-current settings, so a change made
+  meanwhile with `Update` (a counter, the editor's style) is kept. This is correct because only gated updates change
+  what gates look at.
 - While a gated update is pending the service says so (`IsGatePending`, with an event), so Undo, Redo and the
   row that started it can be disabled.
 - Gates are implemented in `Shotgun.App` (`HotkeyGate`: register first, keep the old chord on failure;
@@ -345,8 +387,16 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
 - Only changes made in the window are recorded. State members (3.4) have no row and so never enter the
   history; window state (3.5) is not recorded either.
 - A stale entry is skipped and the next one is applied in the same Undo. Redo commits with the origin `Undo`.
+- The history is right whatever happens while an undo or redo waits for its gate (the window disables its rows
+  meanwhile, but the history does not rely on that). A change recorded meanwhile is a new change: it never extends
+  an entry, and it clears the redo list. When the step lands, its entry leaves the list it came from, found by
+  identity: an applied redo goes back on the undo list below the changes recorded meanwhile, an applied undo does not
+  go on the redo list (the newer change cleared it). A Clear meanwhile drops it.
 - Coalescing: one entry per slider drag (thumb drag start to end); one entry for typing while focus stays in a
-  box; otherwise the same key within 1 s.
+  box; otherwise the same key within 1 s of the entry's last change, for at most 5 s from its first. The window
+  slides with each change, so without the cap a run of quick clicks or arrow presses would be one entry however long
+  it went on, and Undo would jump back past everything tried along the way; with it, Undo steps back about every 5 s
+  of such a run.
 - After an undo or redo the screen with that row is shown and the row's control gets the focus.
 
 ## 5. Look
@@ -496,11 +546,12 @@ their warm-up, do not match against them.
 - Attention sources and status providers subscribe only while the window is open.
 - New measurement `--measure-settings`, run by `MeasureHarness` after the self-test runs, with these keys:
   `settings_open_ms` (from the call to the first frame presented), `settings_reopen_ms`,
-  `settings_screen_switch_ms_max` (slowest first visit to a screen), `settings_retained_private_ws_mb` and
+  `settings_slowest_first_visit_ms` (the slowest first visit to a screen), `settings_retained_private_ws_mb` and
   `settings_retained_private_bytes_mb` (memory 5 s after closing, minus memory before opening, in the same
-  process). Their budgets (`<key>_max`) are in `docs/budgets.json` at about 1.3 times the baseline measured at
-  the switch-over (the worst of ten runs, recorded in the file's description); `tools/gate.ps1` maps keys by name,
-  so the budget of `settings_screen_switch_ms_max` is `settings_screen_switch_ms_max_max`.
+  process). Their budgets (`<key>_max`) are in `docs/budgets.json` at about 1.3 times the baseline (the worst of
+  several runs, recorded in the file's description). `tools/gate.ps1` maps keys by name and fails on a budget whose
+  measurement is missing (a renamed key must not pass as N/A) unless the budget is listed under `optional`. Every
+  budgeted run, these included, uses the GDI capture backend (V1.md 3).
 - The same run then does five more rounds of open, visit every screen and close, and reports what each added
   over the first close (`settings_reopen_rounds`, with `settings_growth_after_reopen_*` for the first round
   and `settings_growth_after_last_reopen_*` for the last). These are not budget keys: native memory moves by
@@ -529,7 +580,13 @@ their warm-up, do not match against them.
 - **Simple / Full.** `Advanced` marks a descriptor. When built: a switch in the top bar, and a note on a page
   when a hidden setting differs from its default.
 - **Search.** `Keywords`, names and descriptions are the index.
-- **Import and export, reset all.** Both go through `SettingsService`, and so through the gates.
+- **Import and export, reset all.** Both go through `SettingsService`, and so through the gates. They change
+  several gated settings at once, so a later gate can refuse after an earlier one applied, and today's undo (the
+  earlier gate called again with before and after swapped) can fail too, leaving the outside state and the settings
+  apart with only a log line. Before they are built, a gate gets a "make the outside state X" contract (idempotent,
+  told only the wanted state, so undoing is just asking for the old state again), and when an undo fails the service
+  commits what the outside actually holds (a registration that stuck is recorded as the setting) and reports it, so
+  the two never disagree.
 
 ## 9. Tests
 
@@ -538,13 +595,24 @@ the desktop lock.
 
 **Unit tests**
 
-- Migrations: fixtures per step; a v1 file with and without `version`; backup written; a newer-version file is
-  not downgraded and turns saving off.
+- Migrations: fixtures per step; a v1 file with and without `version`; backup written and never overwritten; a
+  newer-version file is not downgraded and turns saving off, also with members whose type changed and with a
+  `version` that is not a whole number; the newer path reads every section; a migrated file that cannot be written
+  back is a save error.
 - Store: unknown members survive a load and save; an unknown enum word loads as the default with an issue
-  (this replaces the test that expects quarantine); per-section normalization.
+  (this replaces the test that expects quarantine); per-section normalization; a locked file is retried for about a
+  second and then never saved, a short sharing violation costs only the retries, a normal start never waits.
 - Service: a gate veto leaves `Current` and the file untouched; a gate that awaits re-applies the change on
-  current settings; reactors get before and after; a burst of updates writes the last state once; flush.
-- History: coalescing and stale entries with a fake clock; a refused undo leaves the history where it was.
+  current settings; an update made while a gated one is pending runs after it; reactors get before and after, and
+  one that throws stops neither the others nor the change; a burst of updates writes the last state once; flush
+  waits for a pending gate and its write, gives up in time, and reports a failed last write; a late gate answer after
+  Dispose is harmless; every enum reachable from `AppSettings` (lists and nested records included) has a lenient
+  converter and none is written as a number.
+- History: coalescing (and its 5 s cap) and stale entries with a fake clock; a refused undo leaves the history where
+  it was; a change, a coalescing record or a Clear during a pending undo or redo.
+- Launch at sign-in (`Shotgun.App.Tests`): the gate writes nothing when already in sync and refuses a write that does
+  not take or fails; the source refuses a change the registration does not show after the service applied it, syncs
+  with its own origin without starting another refresh, and refreshes twice per toggle, not three times.
 - Schema: unique keys; lens laws for every descriptor (get after set returns the value; set of the current
   value changes nothing); each default equals the value in `new AppSettings()`.
 - **Coverage**: reflect over the leaves of `AppSettings` (not `Version`, not the unknown-member holders); each
@@ -568,7 +636,11 @@ the desktop lock.
 - `--selftest-dpi` case 7 runs its frame and snap checks on the main window (opened on the high-DPI monitor, waited
   for until its first frame is on screen).
 - A self-test that seeds a corrupt or newer-version file gets a start-up toast; it waits for that toast to
-  clear before it expects any other toast.
+  clear before it expects any other toast. `--selftest-faults` starts three children (`--selftest-settings-startup`)
+  on a seeded settings.json: corrupt ("Settings were reset", the file renamed, the next change written), a version 3
+  file with a member whose type changed, and one held open without sharing while the child starts ("Settings will not
+  be saved", the Status screen's attention, the file byte for byte as it was). Each child clears its toast through
+  the toast's own dismiss before it makes a change, and no other toast follows.
 
 **By hand**: tray click, recording a physical shortcut, IME in the text fields, the folder picker, snap layouts
 on the maximise button.

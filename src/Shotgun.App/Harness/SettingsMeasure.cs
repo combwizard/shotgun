@@ -8,7 +8,7 @@ namespace Shotgun.App.Harness;
 /// <summary>
 /// --measure-settings (docs/SETTINGS.md 7), a child of --measure, in one process with an isolated profile: memory
 /// before the main window opens; <c>settings_open_ms</c> from the open call to the first frame on screen; the slowest
-/// first visit to a screen (<c>settings_screen_switch_ms_max</c>, navigation to the next rendered frame); close; 5 s
+/// first visit to a screen (<c>settings_slowest_first_visit_ms</c>, navigation to the next rendered frame); close; 5 s
 /// later the memory again (<c>settings_retained_*</c>: after minus before, same process); then
 /// <see cref="ReopenRounds"/> rounds of open (the first is <c>settings_reopen_ms</c>), every screen visited, close and
 /// 5 s, each with what memory gained since the first close (<c>settings_growth_after_reopen_*</c> after the first of
@@ -36,7 +36,7 @@ internal static class SettingsMeasure
             var (openMs, slowest, visits) = await FirstRoundAsync(host, windows);
             r["settings_open_ms"] = openMs;
             r["settings_screen_visits"] = visits;
-            r["settings_screen_switch_ms_max"] = slowest;
+            r["settings_slowest_first_visit_ms"] = slowest;
 
             await Task.Delay(TimeSpan.FromSeconds(5));
             var (pb1, pws1) = ProcessMemory.Query();

@@ -62,6 +62,7 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
     private readonly IStartupRegistration _registration;
     private readonly string _exePath;
     private Action? _changed;
+    private int _ownCommits;
 
     public LaunchAtSignInSource(SettingsService service, IStartupRegistration registration, string exePath)
     {
@@ -108,7 +109,16 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
         // The flag may be stale (the registration changed outside Shotgun): sync it first, or a change to a value the
         // flag already holds would run no gate and write nothing.
         await RefreshAsync();
-        var result = await _service.UpdateAsync(s => s with { General = s.General with { LaunchAtSignIn = value } }, $"launch at sign-in {(value ? "on" : "off")} ({origin})", origin);
+        CommitResult result;
+        Interlocked.Increment(ref _ownCommits);
+        try
+        {
+            result = await _service.UpdateAsync(s => s with { General = s.General with { LaunchAtSignIn = value } }, $"launch at sign-in {(value ? "on" : "off")} ({origin})", origin);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _ownCommits);
+        }
         await RefreshAsync();
         if (result.Applied && Current != value) return CommitResult.Refused("Windows did not keep the change.");
         return result;
@@ -132,10 +142,10 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
         Current = state.ForThisExe;
         if (_service.Current.General.LaunchAtSignIn != state.ForThisExe)
         {
-            await _service.UpdateAsync(s => s with { General = s.General with { LaunchAtSignIn = state.ForThisExe } }, "launch at sign-in: synced to the registration", ChangeOrigin.Load);
+            await _service.UpdateAsync(s => s with { General = s.General with { LaunchAtSignIn = state.ForThisExe } }, "launch at sign-in: synced to the registration", ChangeOrigin.Sync);
         }
-        StateChanged?.Invoke();
-        if (changed) _changed?.Invoke();
+        SafeInvoke.Each(StateChanged, "launch at sign-in: StateChanged");
+        if (changed) SafeInvoke.Each(_changed, "launch at sign-in: Changed");
     }
 
     /// <summary>The caption under the row for a state.</summary>
@@ -149,8 +159,10 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
 
     private void OnServiceChanged(SettingsChange change)
     {
-        // Another writer changed the flag (not this source: the harness, another window's row): read the registration again.
-        if (change.Origin != ChangeOrigin.Load && change.Before.General.LaunchAtSignIn != change.After.General.LaunchAtSignIn)
-            Refreshed = RefreshAsync();
+        // Another writer changed the flag (the harness, another source over the same setting): read the registration
+        // again. Not for this source's own commits (CommitAsync refreshes after them, and a change by another writer
+        // that lands meanwhile is read by that refresh too) and not for a sync (it comes from a refresh: no loop).
+        if (change.Origin is ChangeOrigin.Load or ChangeOrigin.Sync || Volatile.Read(ref _ownCommits) > 0) return;
+        if (change.Before.General.LaunchAtSignIn != change.After.General.LaunchAtSignIn) Refreshed = RefreshAsync();
     }
 }

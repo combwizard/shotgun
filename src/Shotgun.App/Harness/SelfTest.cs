@@ -111,6 +111,13 @@ internal static class SelfTest
         r["capture_backend"] = session.Frame.Backend;
         r["capture_ms"] = session.Frame.DurationMs;
         r["capture_outputs"] = session.Frame.Outputs.Select(o => $"{o.Method}{(o.Method != o.Planned ? $" (planned {o.Planned}: {o.FallbackReason})" : "")} {o.Ms:F1} ms{(o.Hdr ? " HDR" : "")}").ToList();
+        // The measured capture fell back when any output was not read the way it was planned (DXGI on a still desktop:
+        // README, Known gaps); --measure's report-only auto pass counts these.
+        var fellBack = session.Frame.Outputs.Where(o => o.Method != o.Planned).ToList();
+        r["capture_fell_back"] = fellBack.Count > 0;
+        // The reason without its per-capture timings ("...within its 100 ms budget: 110.9 ms elapsed, ..."), so a report
+        // can count the distinct ones.
+        r["capture_fallback_reasons"] = fellBack.Select(o => $"{o.Planned} -> {o.Method}: {o.FallbackReason?.Split(": ")[0]}").ToList();
         var primary = MonitorLayout.Primary(session.Monitors);
 
         // ---- the frozen frame holds the desktop, not our (cloaked, black) overlay windows: real content has many colours

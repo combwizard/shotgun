@@ -166,8 +166,21 @@ public sealed record OutputSettings
             issues.Add("empty file name pattern, using the default");
             s = s with { FileNamePattern = DefaultFileNamePattern };
         }
+        else if (global::Shotgun.Core.Output.FileNamePattern.Validate(s.FileNamePattern) is { IsValid: false } pattern)
+        {
+            // Not repaired: a pattern is made safe when it is used (unknown tokens are written as text, and a name with
+            // nothing left falls back to the default), so no stored pattern can produce a bad file name. Replacing a
+            // hand-written one with the default would only throw the user's text away.
+            issues.Add($"file name pattern '{s.FileNamePattern}': {pattern.Error}; it is used as it is");
+        }
         if (s.SaveFolder != null && string.IsNullOrWhiteSpace(s.SaveFolder))
         {
+            s = s with { SaveFolder = null };
+        }
+        else if (s.SaveFolder != null && !global::Shotgun.Core.Output.SaveFolderPath.IsUsable(s.SaveFolder))
+        {
+            // The folder row refuses these; a relative path would resolve against whatever the working directory is.
+            issues.Add($"save folder '{s.SaveFolder}' is not a full folder path, using the default folder");
             s = s with { SaveFolder = null };
         }
         if (s.NextCounter < 1)

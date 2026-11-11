@@ -1,5 +1,3 @@
-using System.Reflection;
-using Avalonia.Controls;
 using Avalonia.Media;
 using Shotgun.App.Settings;
 using Shotgun.Core.Output;
@@ -21,17 +19,34 @@ internal sealed class AppServices
     public AppServices(AppHost host)
     {
         _host = host ?? throw new ArgumentNullException(nameof(host));
-        Version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0";
-        StackVersions = $"Avalonia {typeof(Window).Assembly.GetName().Version?.ToString(3) ?? "?"} · .NET {Environment.Version.ToString(3)}";
     }
 
-    /// <summary>"0.1.0".</summary>
-    public string Version { get; }
+    /// <summary>"0.1.0" (<see cref="AppInfo.Version"/>).</summary>
+#pragma warning disable CA1822 // a member of the façade, like the rest: screens read the app through it
+    public string Version => AppInfo.Version;
 
-    /// <summary>"Avalonia 12.1.6 · .NET 10.0.0".</summary>
-    public string StackVersions { get; }
+    /// <summary>"Avalonia 12.1.6 · .NET 10.0.0" (<see cref="AppInfo.StackVersions"/>).</summary>
+    public string StackVersions => AppInfo.StackVersions;
+#pragma warning restore CA1822
 
     public AttentionHub Attention => _host.Attention;
+
+    // ---- settings file
+
+    /// <summary>Why settings are not saved this session (a newer or unreadable file), or null.</summary>
+    public string? SettingsSavingDisabledReason => _host.SettingsService.SavingDisabledReason;
+
+    /// <summary>Why the last write of settings.json failed, or null.</summary>
+    public string? SettingsSaveError => _host.SettingsService.LastSaveError;
+
+    public string SettingsFile => _host.SettingsStore.Path;
+
+    /// <summary>The settings file's save state changed (raised on the UI thread).</summary>
+    public event Action? SettingsSaveStatusChanged
+    {
+        add => _host.SettingsSaveStatusChanged += value;
+        remove => _host.SettingsSaveStatusChanged -= value;
+    }
 
     /// <summary>The fixed accent (the overlay frame's and the "accent" annotation colour, docs/SETTINGS.md 5.1).</summary>
     public static Color FixedAccent => AppHost.Accent;
@@ -95,6 +110,4 @@ internal sealed class AppServices
 
     /// <summary>The HKCU Run key, or the profile-file fake in any isolated profile (CLAUDE.md rule 5).</summary>
     public IStartupRegistration StartupRegistration => _host.StartupRegistration;
-
-    public string StartupLocation => _host.StartupRegistration.Location;
 }

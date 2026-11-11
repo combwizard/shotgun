@@ -1,5 +1,6 @@
 {
-  "description": "Performance budgets enforced by tools/gate.ps1. Medians over 5 runs of --measure on the self-contained publish, under the desktop lock. Baseline: Avalonia spike (overlay 84 ms, editor 35 ms, tray 274 ms, idle 40.5 MB WS / 112.7 MB private). The settings_* budgets are single values from the --measure-settings child (docs/SETTINGS.md 7), set at about 1.3 times the worst of ten runs at the switch-over (2026-11-11, FRICTION P12-10: four gate runs and six stand-alone runs, with the auto and the GDI capture backend): open 80.8 ms, reopen 42.0 ms, slowest first visit to a screen 44.3 ms (Output), retained 26.9 MB private working set / 28.8 MB private bytes (the private-bytes figure is 10 MB lower when the start-up capture went through DXGI, whose memory is released while the window is open). A key ending in _max_max is the budget of a measurement that is itself called ..._max.",
+  "description": "Performance budgets enforced by tools/gate.ps1. Medians over 5 runs of --measure on the self-contained publish, under the desktop lock, every budgeted run with --capture-backend gdi (with an HDR output, auto captures it through DXGI, which on a still desktop waits 100 ms for a frame and falls back: README Known gaps, FRICTION P12-9 and P13-14; auto runs are reported by the gate, never budgeted). Baseline: Avalonia spike (overlay 84 ms, editor 35 ms, tray 274 ms, idle 40.5 MB WS / 112.7 MB private). The settings_* budgets are single values from the --measure-settings child (docs/SETTINGS.md 7), set at about 1.3 times the worst of ten runs at the switch-over (2026-11-11, FRICTION P12-10, both backends): open 80.8 ms, reopen 42.0 ms, slowest first visit to a screen 44.3 ms (Output), retained 26.9 MB private working set / 28.8 MB private bytes (the private-bytes figure came from the GDI runs, the backend now pinned). Re-checked with GDI pinned in two gate runs (2026-11-11, FRICTION P13-14): open 72.6 / 76.3 ms, reopen 42.2 / 41.0 ms, first visit 43.5 / 42.2 ms, retained 26.9 / 25.0 MB working set and 27.6 / 26.0 MB private bytes, so the budgets stand. A budget whose measurement is missing fails the gate unless its key is listed in optional.",
+  "optional": [],
   "hotkey_to_overlay_ms_median_max": 100,
   "confirm_to_editor_ms_median_max": 50,
   "cold_start_to_tray_ms_median_max": 350,
@@ -10,7 +11,7 @@
   "ui_thread_max_block_ms_during_output_max": 50,
   "settings_open_ms_max": 105,
   "settings_reopen_ms_max": 55,
-  "settings_screen_switch_ms_max_max": 60,
+  "settings_slowest_first_visit_ms_max": 60,
   "settings_retained_private_ws_mb_max": 35,
   "settings_retained_private_bytes_mb_max": 40
 }

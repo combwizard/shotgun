@@ -34,14 +34,9 @@ internal static class SaveFolderEntry
     /// <summary>A stored value is valid when it is null (the default) or a usable full path.</summary>
     public static string? Problem(string? stored) => stored == null || IsUsablePath(stored) ? null : FullPathError;
 
-    /// <summary>A full path without wildcards, invalid characters or a colon past the drive (no alternate data streams).</summary>
-    public static bool IsUsablePath(string p)
-    {
-        ArgumentNullException.ThrowIfNull(p);
-        if (p.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || p.Contains('*', StringComparison.Ordinal) || p.Contains('?', StringComparison.Ordinal)) return false;
-        if (!Path.IsPathFullyQualified(p)) return false;
-        return p.LastIndexOf(':') <= 1;
-    }
+    /// <summary>A full path without wildcards, invalid characters or a colon past the drive (no alternate data streams):
+    /// the same rule loading settings.json applies (<see cref="Core.Output.SaveFolderPath"/>).</summary>
+    public static bool IsUsablePath(string p) => Core.Output.SaveFolderPath.IsUsable(p);
 
     /// <summary>A share (<c>\\server\share</c>): saved on this PC first and moved there in the background.</summary>
     public static bool IsNetworkPath(string folder) =>
