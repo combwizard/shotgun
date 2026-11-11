@@ -9,8 +9,8 @@ internal readonly record struct SaveFolderParse(string? Folder, string? Error)
 
 /// <summary>
 /// The save folder as typed, picked or stored: parsing and checks that touch no disk (the reachability check is
-/// <c>AppHost.CheckFolderAsync</c>, on a worker), and the folder picker's safe start location. Shared by the folder
-/// field of the main window and the old Settings window.
+/// <c>AppHost.CheckFolderAsync</c>, on a worker), and the folder picker's safe start location. Used by the folder
+/// row's validation and the folder field.
 /// </summary>
 internal static class SaveFolderEntry
 {

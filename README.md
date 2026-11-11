@@ -9,7 +9,7 @@ multi-monitor capture, overlay with window snap, magnifier and keyboard precisio
 tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, in its
 own window after the selection or (optionally) right on the frozen screen like ShareX, the
 output pipeline (clipboard, then the folder through a local spool with background moves, timeouts and retries, then a
-toast), file name patterns, the full Settings window, launch at sign-in, logging, the permanent test harness, and
+toast), file name patterns, Settings (a main window with a rail of screens, undo and redo), launch at sign-in, logging, the permanent test harness, and
 two capture backends: GDI and DXGI Desktop Duplication, chosen per output, with HDR outputs tone-mapped to sRGB.
 
 ## Build
@@ -100,15 +100,23 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   an **Open spool folder** button; images that reach the folder later get a "Saved" toast of their own.
 - **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (while images are waiting; the
   tooltip shows how many), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
-- **Settings** (Mica; dark by default for a new profile, Light or following the Windows theme live can be chosen,
-  and a saved choice is kept: `docs/SETTINGS.md` section 5; every change applies at once and is saved atomically):
-  *Capture*: the shortcut recorder (click, press the new chord; a modifier is needed except for
-  PrtScn and F1-F24; it registers at once, and a conflict is shown inline while the old shortcut stays), annotate (in
-  the editor window, on the screen, off; a `settings.json` from before this setting keeps its choice: the old "open
-  the editor after capture" on becomes the editor window, off becomes off). *Output*: copy to the clipboard, save to a folder, the folder (typed, or **Browse**, which
-  never starts in a network folder), the file name pattern with a live preview and token chips, the waiting images
-  with **Retry now** and **Open spool folder**. *Editor*: default colour and stroke. *General*: launch at sign-in
-  (the HKCU Run key), the app theme, the version and **Open logs folder**.
+- **Settings** (`docs/SETTINGS.md`): Shotgun's main window, opened by the tray's **Settings**, a second launch, a
+  toast's **Open Settings** or `--open-settings`, and built only then; asked for again while open, it comes forward.
+  A rail on the left (Alt+1 to Alt+5) holds *Capture*, *Output*, *Editor*, *General* and, at the bottom, *Status*;
+  each settings page has an "On this page" list of its sections. Every change applies at once and is saved
+  atomically; **Undo** and **Redo** in the top bar (Ctrl+Z, Ctrl+Y) take back the changes made while the window is
+  open, and a row that differs from its default has a reset button. Dark by default for a new profile; Light or
+  following the Windows theme live can be chosen, and a saved choice is kept.
+  *Capture*: the shortcut field (click **Record** and press the new chord; a modifier is needed except for PrtScn
+  and F1-F24; it registers before it is saved, so a conflict is shown under the row while the old shortcut stays;
+  **Clear** goes back to Ctrl+PrtScn), where the tools are (in the editor window, on the screen, off; a
+  `settings.json` from before this setting keeps its choice). *Output*: copy to the clipboard, save to a folder, the
+  folder (typed, or **Browse**, which never starts in a network folder, with its reachability under it), the file
+  name pattern with a live preview and token chips, how long a move may take, the waiting images with **Retry now**
+  and **Open spool folder**. *Editor*: default colour and stroke. *General*: the app theme, launch at sign-in (the
+  HKCU Run key), the version and **Open logs folder**. *Status*: the shortcut's registration, the save folder, the
+  spool and the app, live. A rail dot marks a screen that needs attention (shortcut not registered, folder
+  unreachable, images waiting).
 
 File name tokens: `{yyyy}` `{yy}` `{MM}` `{dd}` `{HH}` `{hh}` `{tt}` `{mm}` `{ss}` `{fff}`, `{counter}` (increases with
 every saved image that uses it) and `{monitor}` (1 = primary). Default `{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}`.
@@ -134,11 +142,9 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--bench-editor FILE` | Opens the editor on synthetic 800x500 and 3840x2160 captures and times preview / commit / undo updates and a full render; writes JSON. Visible: run it under the lock. |
 | `--measure FILE` | Runs `--selftest` in N fresh processes (`--runs N`, default 5) plus one idle process (`--idle-seconds S`, default 60), each with its own isolated profile under `--profile-dir`, and writes statistics to `FILE`. A `--capture-backend` given to it is passed on to the children. With `--compare-backends gdi,dxgi` it is an interleaved A/B instead: N rounds of one child per backend (order alternating), then one idle child per backend, statistics per backend. |
 | `--force-theme light\|dark` | In-app theme override; no system setting is touched. |
-| `--open-settings` | Open Settings at startup; `--on-monitor DISPLAYn\|index` picks the monitor. |
-| `--open-settings-next [screen[#key]]` | Temporary, until the switch-over (`docs/SETTINGS.md` 10): open the new main window at startup, optionally on a screen and scrolled to a row or section with its card flashed and its control focused (`general`, `general#general.launchAtSignIn`, `editor#defaults`); an unknown screen or key opens the first screen and logs a warning. `--on-monitor` as for `--open-settings`. The tray, a second launch and toast actions still open the current Settings window. |
+| `--open-settings [screen[#key]]` | Open Settings at startup, on the last screen or on the one named, scrolled to a row or section with its card flashed and its control focused (`general`, `capture#capture.hotkey`, `editor#defaults`); an unknown screen or key opens the first screen and logs a warning. `--on-monitor DISPLAYn\|index` picks the monitor. |
 | `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
-| `--selftest-settings` | Opens Settings and drives every control through its own handlers (see Testing); `--shots-dir DIR` saves light / dark screenshots (Mica shows the desktop: keep them local). |
-| `--selftest-settings-next` | The new main window (`docs/SETTINGS.md` 2, 4, 6) driven through its own handlers: no screen factory before it opens, hidden until its first frame, the top bar's `WM_NCHITTEST` answers (normal and maximised, sent only to its own window), every value of every generic row set through its control and checked live and in settings.json then undone and redone, slider drags and typing as one undo entry, a pending and a refusing gate, Ctrl+Z / Ctrl+Y / Alt+digit, deep links, the "On this page" anchors, one Tab stop per list, launch at sign-in through the profile fake, the Status screen, the attention dots, state.json. `--shots-dir DIR` writes every screen in both themes, rendered from the window itself (synthetic content). |
+| `--selftest-settings` | Settings (`docs/SETTINGS.md` 2, 4, 6) driven through its own handlers (see Testing). `--shots-dir DIR` writes every screen in both themes, rendered from the window itself (synthetic content and the test profile). |
 | `--selftest-theme` | The look of `docs/SETTINGS.md` section 5, in-process: Fluent switches, sliders, accent buttons and the focus ring use the Shotgun accent (not the Windows one) in both themes, the toolbar and toast are solid on the `Overlay` and `Line2` tokens, every text token reaches 4.5:1 for every accent candidate, toasts honour reduced motion. `--shots-dir DIR` writes the accent sample sheets (`accent_<name>_<theme>.png`, `contact_<theme>.png`): rendered off screen from generated content, no desktop. |
 | `--accent orange\|violet\|pink\|blue` | Another accent candidate, in-app, for automated runs only (sample runs; nothing is saved). |
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
@@ -172,7 +178,7 @@ pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.ex
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-wysiwyg --synthetic-frame --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 170 --selftest-onscreen --synthetic-frame --exit-after 140
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 200 --selftest-output --synthetic-frame --exit-after 170
-pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120
+pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-settings --exit-after 120 --shots-dir screenshots\settings
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-capture --exit-after 120
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 120 --selftest --capture-backend dxgi --exit-after 90
 pwsh -NoProfile -File tools\with-lock.ps1 -Exe publish\self-contained\Shotgun.exe -TimeoutSec 150 --selftest-faults --exit-after 120
@@ -213,11 +219,19 @@ real failure (a file where the folder should be), fixed, then **Retry now**; wit
 image, stale sidecar, temp file) must be delivered and cleaned at startup. It fails if the UI thread is ever blocked
 50 ms or the toast becomes the foreground window.
 
-`--selftest-settings` drives every Settings control: Dark / Light / System theme, the shortcut recorder through its
-own key handler (live modifiers, a key without a modifier rejected inline, a probe chord registered live, a conflict
-shown inline with the old shortcut kept, Esc, PrtScn on key-up), the toggles, the folder field (relative path
-rejected, a picked folder applied, the picker's start never a share), the pattern preview (unknown token, `CON`, 300
-characters, token chips), launch at sign-in, the spool card with Retry now, and the editor defaults; then
+`--selftest-settings` (the main window, never activated; key events are raised on its own controls and
+`WM_NCHITTEST` is sent only to its own window): no screen factory runs before it opens; it is hidden until its first
+frame and has no backdrop; the top bar's hit test, normal and maximised; every value of every row set through its
+control and checked live and in settings.json, then undone and redone (the shortcut through the hotkey gate, on probe
+chords only); slider drags and typing as one undo entry, the number box's snapping and clamping, reset; a pending and
+a refusing gate; the shortcut field (live modifiers, refusals, a conflict with the old shortcut kept, Esc, focus loss,
+PrtScn on key-up, Clear, Alt+digit and Ctrl+Z taken while recording); the folder field (reachable, will be created,
+unreachable, invalid entries kept, the picker's result and start location); the file name field (preview, unknown
+token, `CON`, 300 characters, chips); the spool row and Retry now; Ctrl+Z / Ctrl+Y / Alt+digit; deep links; the "On
+this page" anchors; one Tab stop per list; launch at sign-in through the profile fake; the Status screen; the
+attention dots; state.json and reopening; then every way of opening Settings: the tray menu's Settings item (through
+the native menu's own click path), a second launch (this profile's single-instance signal) and the "Shortcut
+unavailable" toast's **Open Settings** (to `capture#capture.hotkey`), each with the window closed and open.
 settings.json must equal the live settings.
 
 `--selftest-capture` (V1.md 2.4; nothing is switched, HDR included): every monitor must have a DXGI output with the
@@ -280,7 +294,7 @@ Shift+3, ] and [ pick colours, the Done tooltip follows the output settings; a W
 watcher window re-reads the monitor layout and re-warms the overlays; a changed move timeout reaches the spool at once;
 and a child process with slow settings writes changes a setting and quits at once: it is on disk afterwards.
 
-Unit tests (383): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
+Unit tests (578): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
 collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
 timeout, a late finish, the backoff schedule, retry now, a delivery waking the others, startup retry, both crash
 windows, corrupt and invalid sidecars, orphans, a spool image deleted by hand, an image spooled during recovery, a
@@ -328,6 +342,21 @@ annotation tour of `--selftest`.
 
 The hotkey-to-overlay budget was raised from 95 to 100 ms in phase 4: single runs on a live desktop swing by about
 as much as the old margin. Phase 4 runs the default `--capture-backend auto`, which is GDI on an all-SDR desktop.
+
+**Settings** (the main window, `--measure-settings` in the same gate run, never activated; budgets at about 1.3 times
+the worst of ten runs at the switch-over, 2026-11-11, `docs/FRICTION.md` P12-10):
+
+| Measure | Budget | Switch-over (worst of 10) |
+| --- | --- | --- |
+| Open: the call to the first frame on screen | 105 ms | 80.8 ms |
+| Reopen (the second open in the same process) | 55 ms | 42.0 ms |
+| Slowest first visit to a screen (Output) | 60 ms | 44.3 ms |
+| Memory kept 5 s after closing, private working set / private bytes | 35 / 40 MB | 26.9 / 28.8 MB |
+
+No closed window survives a full collection, and nothing of it is built before it opens (0 screen factory calls in
+the idle run). With an HDR output on a desktop where nothing moves, a capture waits 100 ms for a DXGI image and then
+falls back (Known gaps): the gate's hotkey-to-overlay median was 181-186 ms that night for this build and for the one
+before it alike, and 67-70 ms with `--capture-backend gdi`.
 
 The clipboard costs the UI thread under 1 ms for a 4K image (`--selftest-output`); the work itself, 25-55 ms for a
 4K image whose PNG does not compress, runs on the clipboard thread.

@@ -3,6 +3,7 @@ using Shotgun.App.Settings.Pages;
 using Shotgun.App.Shell;
 using Shotgun.Core.Settings;
 using Shotgun.Core.Settings.Schema;
+using Shotgun.Platform.Windows;
 
 namespace Shotgun.App.Capture;
 
@@ -44,6 +45,23 @@ internal static class CaptureSettingsPage
 
     public static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [Hotkey, Annotate];
 
+    /// <summary>The deep link to the shortcut row (<c>capture#capture.hotkey</c>): where "Shortcut unavailable" sends you.</summary>
+    public static string ShortcutLink => SettingsLink.To(Id, Hotkey.Key.Path);
+
+    /// <summary>
+    /// The start-up toast when the shortcut could not be registered (V1.md 1.2). Its action opens Settings at the
+    /// shortcut row, through <paramref name="openSettings"/> (the host's one way of opening Settings, with a deep link).
+    /// </summary>
+    public static ToastContent ShortcutUnavailableToast(HotkeyRegistration registration, Action<string> openSettings)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(openSettings);
+        return new ToastContent(ToastKind.Warning, "Shortcut unavailable",
+            $"{registration.Describe()}, so Shotgun could not register it.",
+            "Use Capture region in the tray menu, or pick another shortcut in Settings.", null,
+            [new ToastAction("Open Settings", () => openSettings(ShortcutLink))], TimeSpan.FromSeconds(8), IsOutput: false);
+    }
+
     public static SettingsPage Build() => new(Id, "Capture", "Shortcut and annotation",
         "How a capture starts and where you mark it up. Every change applies at once; Undo takes it back while this window is open.",
         "", // Camera
@@ -63,7 +81,7 @@ internal static class CaptureSettingsPage
 
 /// <summary>
 /// The capture shortcut row's value source: the setting through the settings service (so through the hotkey gate), and
-/// the same chord recorded again retries a registration that failed or is paused, as the old window's recorder did.
+/// the same chord recorded again (no settings change) retries a registration that failed or is paused.
 /// </summary>
 internal sealed class CaptureHotkeySource : IValueSource<HotkeyChord>
 {

@@ -138,7 +138,7 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
         if (changed) _changed?.Invoke();
     }
 
-    /// <summary>The caption under the row for a state (the same words as the old Settings window).</summary>
+    /// <summary>The caption under the row for a state.</summary>
     public static string Describe(StartupState? st) => st switch
     {
         { ForThisExe: true, DisabledInTaskManager: true } => "Turned off in Task Manager (Startup apps), so Windows will not start it",
@@ -149,7 +149,7 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
 
     private void OnServiceChanged(SettingsChange change)
     {
-        // Another writer changed the flag (the old window): read the registration again.
+        // Another writer changed the flag (not this source: the harness, another window's row): read the registration again.
         if (change.Origin != ChangeOrigin.Load && change.Before.General.LaunchAtSignIn != change.After.General.LaunchAtSignIn)
             Refreshed = RefreshAsync();
     }

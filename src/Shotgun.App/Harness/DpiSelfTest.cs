@@ -1,4 +1,3 @@
-using Avalonia.Controls;
 using Avalonia.Input;
 using Shotgun.App.Editor;
 using Shotgun.App.Output;
@@ -67,7 +66,7 @@ internal static class DpiSelfTest
             hi ??= mons.Where(m => !m.IsPrimary && m.Bounds.Bottom == primary.Bounds.Y).OrderByDescending(m => m.Bounds.Width).FirstOrDefault()
                    ?? throw new HarnessException("no monitor above 100 % and no monitor directly above the primary");
             if (!mixedDpi) Log.Warn($"dpi-test: PRECONDITION NOT MET: every monitor is at 96 DPI; running the checks on {hi.ShortName} at 100 %");
-            uint accent = (uint)(host.Accent.R << 16 | host.Accent.G << 8 | host.Accent.B);
+            uint accent = (uint)(AppHost.Accent.R << 16 | AppHost.Accent.G << 8 | AppHost.Accent.B);
 
             // ---- case 2 (+1 placement, +5 editor, +6 chrome): selection fully on the high-DPI monitor
             var r2 = new PxRect(hi.Bounds.X + 463, hi.Bounds.Y + 280, 600, 400); // (2200,-800) on the reference layout
@@ -297,14 +296,14 @@ internal static class DpiSelfTest
 
     private static async Task CheckSettingsSnap(AppHost host, Report rep, MonitorInfo hi, uint accent, string? shots)
     {
-        var w = host.ShowSettings(activate: false, onMonitor: hi);
-        await Task.Delay(1800); // let Mica settle
+        // The main window, as the tray opens it: cloaked until its first frame, then shown.
+        var w = await OpenSettingsAsync(host, onMonitor: hi);
+        await Task.Delay(300); // DWM has composed the uncloaked frame
         var hwnd = w.Hwnd;
         var fb = Dwm.GetFrameBounds(hwnd);
         var mon = MonitorLayout.Dominant(Monitors.Enumerate(), fb);
         rep.Check("7", "settings opened on the high-DPI monitor at its scale", mon?.DeviceName == hi.DeviceName && Math.Abs(w.RenderScaling - hi.Scale) < 1e-6,
-            $"frame {fb} on {mon?.ShortName}, RenderScaling {w.RenderScaling}, {w.Bounds.Width:F0}x{w.Bounds.Height:F0} DIP, ActualTransparencyLevel {w.ActualTransparencyLevel}");
-        rep.Check("7", "settings backdrop (Mica) at high DPI", w.ActualTransparencyLevel == WindowTransparencyLevel.Mica, $"ActualTransparencyLevel {w.ActualTransparencyLevel}");
+            $"frame {fb} on {mon?.ShortName}, RenderScaling {w.RenderScaling}, {w.Bounds.Width:F0}x{w.Bounds.Height:F0} DIP");
         if (shots != null) Grab(fb.Inflate(24), Path.Combine(shots, "dpi_settings_display1.png"));
 
         var cap = await BeginCaptureAsync(host, "selftest-dpi case 7", includeOwnWindows: true);
@@ -325,7 +324,7 @@ internal static class DpiSelfTest
         session.Cancel();
         var result = await WithTimeout(cap.Run, 5000, "cancel");
         Require(result.Status == PipelineStatus.Cancelled, $"case 7: pipeline ended {result.Status}");
-        w.Close();
+        await CloseSettingsAsync(w);
     }
 
     private static void ComparePng(Report rep, string id, string path, PxRect rect, PixelBuffer expected)

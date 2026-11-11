@@ -7,7 +7,7 @@ using Shotgun.Core.Settings.Schema;
 namespace Shotgun.App.Harness;
 
 /// <summary>
-/// A page registered only by <c>--selftest-settings-next</c>, for what no real page exercises: the generic text editor
+/// A page registered only by <c>--selftest-settings</c>, for what no real page exercises: the generic text editor
 /// (the file name row is the bespoke <c>PatternField</c>) and a page tall enough to scroll, with enough sections for the
 /// "On this page" checks. Its text row reads and writes a value in memory (<see cref="LabTextSource"/>), never
 /// settings.json: every member of the settings has its row on a real page, so the lab declares no settings key and is

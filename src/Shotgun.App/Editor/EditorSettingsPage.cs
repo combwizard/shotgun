@@ -1,5 +1,6 @@
 using Shotgun.App.Settings.Controls;
 using Shotgun.App.Settings.Pages;
+using Shotgun.App.Shell;
 using Shotgun.Core.Editor;
 using Shotgun.Core.Settings;
 using Shotgun.Core.Settings.Schema;
@@ -45,7 +46,7 @@ internal static class EditorSettingsPage
         [
             new SettingsSection("defaults", "Defaults", "New annotations",
             [
-                new SettingRow(DefaultColor, CustomEditor: ctx => new PaletteField(ctx.Binding<string>(), ctx.Services.FixedAccent)),
+                new SettingRow(DefaultColor, CustomEditor: ctx => new PaletteField(ctx.Binding<string>(), AppServices.FixedAccent)),
                 new SettingRow(DefaultStroke) { Layout = ChoiceLayout.Segments },
             ]),
         ]);

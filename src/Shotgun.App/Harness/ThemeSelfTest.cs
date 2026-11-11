@@ -22,7 +22,7 @@ namespace Shotgun.App.Harness;
 /// - the Fluent resources (ToggleSwitchFillOn, SliderTrackValueFill, AccentButtonBackground,
 ///   SystemControlFocusVisualPrimaryBrush, ...) resolve to the Shotgun accent or its documented shade, not to the
 ///   Windows accent, and the rendered switch, slider, accent button and focus ring show it;
-/// - the editor toolbar and the toast are solid, on the Overlay token, with the Line2 border; host.Accent is the dark
+/// - the editor toolbar and the toast are solid, on the Overlay token, with the Line2 border; AppHost.Accent is the dark
 ///   accent in both themes;
 /// - every text token reaches 4.5:1 on the backgrounds it is used on, and TextOnAccent on the accent;
 /// - toasts honour reduced motion.
@@ -73,7 +73,7 @@ internal static class ThemeSelfTest
                     var palette = theme.For(variant);
                     string tag = $"{candidate.Name} {(variant == ThemeVariant.Dark ? "dark" : "light")}";
                     Require(palette.Accent == (variant == ThemeVariant.Dark ? candidate.Dark : candidate.Light), $"{tag}: palette accent {Palette.Hex(palette.Accent)}");
-                    Require(host.Accent == candidate.Dark, $"{tag}: host.Accent {Palette.Hex(host.Accent)}, expected the dark accent {Palette.Hex(candidate.Dark)}");
+                    Require(AppHost.Accent == candidate.Dark, $"{tag}: AppHost.Accent {Palette.Hex(AppHost.Accent)}, expected the dark accent {Palette.Hex(candidate.Dark)}");
 
                     CheckFluentResources(app, theme, variant, palette, os, tag, checks);
                     CheckChromeTokens(host, variant, palette, tag, checks);
@@ -276,7 +276,7 @@ internal static class ThemeSelfTest
                 dwm += $" {name} DWMWA_BORDER_COLOR not reported;";
             }
         }
-        checks.Add($"chrome {tag}: toolbar and toast background Overlay {Palette.Hex(palette.Overlay)}, border Line2 over Overlay {Palette.Hex(palette.OverlayBorder)};{dwm} host.Accent {Palette.Hex(host.Accent)}");
+        checks.Add($"chrome {tag}: toolbar and toast background Overlay {Palette.Hex(palette.Overlay)}, border Line2 over Overlay {Palette.Hex(palette.OverlayBorder)};{dwm} AppHost.Accent {Palette.Hex(AppHost.Accent)}");
     }
 
     /// <summary>The real toolbar's content with a tool, a stroke and the accent colour selected, rendered off screen.</summary>

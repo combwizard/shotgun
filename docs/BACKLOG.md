@@ -124,13 +124,16 @@ Open question: remember the parked offset across captures (a setting), or keep e
 top-centre until the user drags again. Top-centre every time is simpler and matches ShareX's
 default; remembering helps people who always park it on a second monitor.
 
-## Settings window redesign
+## Main window: what the redesign left for later
 
-Now specified in `docs/SETTINGS.md`: a main window with a navigation rail, settings declared once,
-undo / redo on top of live-apply, and Shotgun's own look for the whole app.
+The Settings redesign is built (`docs/SETTINGS.md`): the main window with a navigation rail, settings
+declared once, undo / redo on top of live-apply, and Shotgun's own look for the whole app. It is what
+every way of opening Settings opens.
 
 Left for later there (its section 8): a Simple / Full switch that hides advanced settings, search,
-lists with sub-pages (destinations, capture actions), import and export.
+lists with sub-pages (destinations, capture actions), import and export. Also open: the accent colour
+(orange is a stand-in until one is picked from the sample sheets), and whether "Saved locally, will
+retry" should get a second action that opens Settings at `output#spool` (today it opens the spool folder).
 
 ## Installer and built-in updater
 

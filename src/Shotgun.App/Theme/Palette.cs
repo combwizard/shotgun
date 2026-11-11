@@ -199,8 +199,8 @@ internal sealed record Palette
         variant == ThemeVariant.Light ? Light(accent.Light) : Dark(accent.Dark);
 
     /// <summary>
-    /// Every token as a brush resource: the names of docs/SETTINGS.md 5.1, the derived accent states, and the names
-    /// the XAML and code used before this palette (mapped onto it rather than renamed at every use).
+    /// Every token as a brush resource: the names of docs/SETTINGS.md 5.1, the derived accent states, and the three
+    /// names from before this palette that are still in use (mapped onto it rather than renamed at every use).
     /// </summary>
     public IEnumerable<KeyValuePair<string, Color>> Tokens()
     {
@@ -244,23 +244,10 @@ internal sealed record Palette
         yield return T("ScrollThumb", ScrollThumb);
         yield return T("SwatchStroke", SwatchStroke);
 
-        // Names from before this palette
-        yield return T("CardBackground", Bg3);
+        // Names from before this palette that the editor window still uses
         yield return T("CardStroke", Line);
-        yield return T("Divider", Line);
-        yield return T("SubtleHover", HoverWash);
-        yield return T("SubtlePressed", HoverWash);
-        yield return T("SubtleSelected", AccentSelectedFill);
-        yield return T("SubtleSelectedHover", AccentChoiceFill);
-        yield return T("SolidWindowBackground", Bg1);
-        yield return T("ToolbarBackground", Overlay);
-        yield return T("ToolbarTint", Overlay);
         yield return T("BannerBackground", Overlay);
         yield return T("EditorBackdrop", Bg0);
-        yield return T("AccentFill", Accent);
-        yield return T("AccentFillHover", AccentHover);
-        yield return T("AccentText", Accent);
-        yield return T("SuccessText", Success);
     }
 
     // ------------------------------------------------------------------ colour arithmetic

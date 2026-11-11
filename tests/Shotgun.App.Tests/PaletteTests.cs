@@ -57,13 +57,11 @@ public sealed class PaletteTests
     }
 
     [Fact]
-    public void Tokens_keep_the_names_used_before_and_add_the_spec_names()
+    public void Tokens_keep_the_names_still_used_and_add_the_spec_names()
     {
         var keys = Palette.Dark(AccentCandidates.Default.Dark).Tokens().Select(t => t.Key).ToList();
         Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
-        string[] before = ["CardBackground", "CardStroke", "SubtleHover", "SubtlePressed", "Divider", "TextPrimary", "TextSecondary", "SolidWindowBackground",
-            "ToolbarBackground", "ToolbarTint", "AccentFill", "AccentFillHover", "TextOnAccent", "ErrorText", "WarningText", "SuccessText", "SubtleSelected",
-            "SubtleSelectedHover", "AccentText", "SwatchStroke", "EditorBackdrop", "BannerBackground"];
+        string[] before = ["CardStroke", "TextPrimary", "TextSecondary", "TextOnAccent", "ErrorText", "WarningText", "SwatchStroke", "EditorBackdrop", "BannerBackground"];
         string[] spec = ["Bg0", "Bg1", "Bg2", "Bg3", "Line", "Line2", "TextSoft", "TextFaint", "Ink", "Accent", "Info", "Success", "Warning", "Error", "ErrorFill",
             "SwitchTrackOff", "SwitchKnobOff", "Overlay"];
         foreach (var k in before.Concat(spec)) Assert.Contains(k, keys);

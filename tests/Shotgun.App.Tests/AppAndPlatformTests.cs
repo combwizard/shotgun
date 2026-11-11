@@ -168,13 +168,23 @@ public sealed class SettingsPlacementTests
     [Fact]
     public void Settings_fits_a_small_work_area_and_keeps_its_size_on_a_big_one()
     {
-        // 1366 x 768 at 125 % with a 40 px taskbar: 1093 x 582 DIP of work area.
-        var small = AppHost.SettingsPlacement.Fit(new PxRect(0, 0, 1366, 728), 1.25, 700, 640, 520, 420);
-        Assert.True(small.Height * 1.25 <= 728 && small.Height < 640, $"height {small.Height} DIP does not fit");
-        Assert.Equal(700, small.Width);
-        Assert.True(small.Y >= 0 && small.Y + small.Height * 1.25 <= 728);
-        var big = AppHost.SettingsPlacement.Fit(new PxRect(1920, 0, 2560, 1400), 1.0, 700, 640, 520, 420);
-        Assert.Equal((700.0, 640.0), (big.Width, big.Height));
-        Assert.Equal(1920 + (2560 - 700) / 2, big.X);
+        const double w = Shell.MainWindow.DefaultWidth, h = Shell.MainWindow.DefaultHeight, minW = Shell.MainWindow.MinimumWidth, minH = Shell.MainWindow.MinimumHeight;
+        // 1366 x 768 at 125 % with a 40 px taskbar: 1093 x 582 DIP of work area, 16 DIP kept free on each side.
+        var small = AppHost.SettingsPlacement.Fit(new PxRect(0, 0, 1366, 728), 1.25, w, h, minW, minH);
+        Assert.Equal((1366 / 1.25 - 32, 728 / 1.25 - 32), (small.Width, small.Height));
+        Assert.True(small.X >= 0 && small.X + small.Width * 1.25 <= 1366 && small.Y >= 0 && small.Y + small.Height * 1.25 <= 728);
+        var big = AppHost.SettingsPlacement.Fit(new PxRect(1920, 0, 2560, 1400), 1.0, w, h, minW, minH);
+        Assert.Equal((w, h), (big.Width, big.Height));
+        Assert.Equal(1920 + (2560 - (int)w) / 2, big.X);
+    }
+
+    [Fact]
+    public void A_work_area_below_the_minimum_size_still_gets_the_whole_window()
+    {
+        // 1024 x 600 at 150 %: 683 x 400 DIP, less than the 760 x 520 minimum. The window shrinks to fit rather than
+        // run off the screen (the host lowers its minimum to match).
+        var tiny = AppHost.SettingsPlacement.Fit(new PxRect(0, 0, 1024, 600), 1.5, 1100, 760, 760, 520);
+        Assert.True(tiny.Width < 760 && tiny.Height < 520);
+        Assert.True(tiny.X >= 0 && tiny.X + tiny.Width * 1.5 <= 1024 + 1 && tiny.Y >= 0 && tiny.Y + tiny.Height * 1.5 <= 600 + 1);
     }
 }

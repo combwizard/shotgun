@@ -446,13 +446,15 @@ internal static class SelfTest
     }
 
     /// <summary>
-    /// V1.md 1.1: a second launch (same profile scope) signals this instance to open Settings and exits. The second
-    /// process is started by us, with the same isolated profile, and is only waited on (never killed unless it hangs).
+    /// V1.md 1.1: a second launch (same profile scope) signals this instance to open Settings and exits; Settings is
+    /// the main window, on screen once its first frame is drawn. The second process is started by us, with the same
+    /// isolated profile, and is only waited on (never killed unless it hangs).
     /// </summary>
     private static async Task SecondInstanceOpensSettingsAsync(AppHost host, HarnessResult r)
     {
-        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnSettings() => opened.TrySetResult();
+        Require(host.OpenMainWindow == null, "Settings was open before the second launch");
+        var opened = new TaskCompletionSource<Shell.MainWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnSettings(Shell.MainWindow w) => opened.TrySetResult(w);
         host.SettingsShown += OnSettings;
         try
         {
@@ -465,8 +467,11 @@ internal static class SelfTest
                 throw new HarnessException("second instance did not exit within 10 s");
             }
             Require(second.ExitCode == Program.ExitOk, $"second instance exited with {second.ExitCode}");
-            await WithTimeout(opened.Task, 5000, "Settings opened by the second launch");
-            r["second_instance"] = $"ok: PID {second.Id} exited 0, Settings opened here";
+            var w = await WithTimeout(opened.Task, 5000, "Settings opened by the second launch");
+            await FirstFrameAsync(w);
+            Require(ReferenceEquals(host.OpenMainWindow, w) && w.CurrentScreen != null, $"the second launch's window: open {host.OpenMainWindow != null}, screen '{w.CurrentScreen?.Id}'");
+            r["second_instance"] = $"ok: PID {second.Id} exited 0, Settings (the main window) opened here on '{w.CurrentScreen?.Id}'";
+            await CloseSettingsAsync(w);
         }
         finally
         {

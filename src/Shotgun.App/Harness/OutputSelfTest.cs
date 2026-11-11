@@ -240,7 +240,7 @@ internal static class OutputSelfTest
 
     private const string SpoolSidecarExtension = Spooler.SidecarExtension;
 
-    /// <summary>Evidence: the toast and a margin around it (acrylic blurs the desktop behind it: keep local).</summary>
+    /// <summary>Evidence: the toast and a margin around it (the margin shows the real desktop: keep local).</summary>
     private static void ToastShot(AppHost host, string name)
     {
         if (host.Options.ShotsDir is not { } dir || !host.Toasts.IsCreated) return;

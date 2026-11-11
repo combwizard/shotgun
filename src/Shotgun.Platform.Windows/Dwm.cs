@@ -82,13 +82,6 @@ public static unsafe class Dwm
         return PInvoke.DwmGetWindowAttribute(new HWND(hwnd), DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, &v, sizeof(uint)).Succeeded ? v : null;
     }
 
-    public static int GetSystemBackdrop(nint hwnd)
-    {
-        int v = -1;
-        PInvoke.DwmGetWindowAttribute(new HWND(hwnd), DWMWINDOWATTRIBUTE.DWMWA_SYSTEMBACKDROP_TYPE, &v, sizeof(int));
-        return v;
-    }
-
     public static int GetCloaked(nint hwnd)
     {
         int v = 0;

@@ -1,8 +1,8 @@
 # Shotgun main window and settings: specification
 
-This replaces the Settings window of `docs/V1.md` 1.6. It specifies a main window with a navigation rail whose
-screens are settings pages and other screens, a way to declare each setting once, a sturdier settings file, and
-Shotgun's own look for the whole app. `/CLAUDE.md` overrides anything here. V1.md 2.2 (pipeline seams) and
+This is the Settings of `docs/V1.md` 1.6; it replaced the first Settings window. It specifies a main window with a
+navigation rail whose screens are settings pages and other screens, a way to declare each setting once, a sturdier
+settings file, and Shotgun's own look for the whole app. `/CLAUDE.md` overrides anything here. V1.md 2.2 (pipeline seams) and
 section 3 (quality gates) still apply.
 
 It is written for growth in four directions: more destinations (uploaders, several folders), several hotkeys or
@@ -119,7 +119,11 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
   wheel, key or pointer.
 - **Deep links**: `--open-settings [screen[#key]]` (for example `--open-settings capture#capture.hotkey`) and
   toast actions open the screen, scroll to the row, flash its card and focus its control. An unknown screen or
-  key opens the first screen and logs a warning.
+  key opens the first screen and logs a warning. "Shortcut unavailable" opens `capture#capture.hotkey`; it is the
+  only toast whose action opens Settings ("Saved locally, will retry" opens the spool folder in Explorer).
+- **Opening**: the tray's Settings, a second launch, a toast action and `--open-settings` all call one method
+  (`AppHost.ShowSettings`). The window is built then; asked for again while it is open, it comes forward (restored
+  if minimised) and follows the link, if any. A left click on the tray icon still starts a capture.
 - The last screen and the window size are remembered in `state.json` (section 3.5).
 
 ### 2.5 Attention
@@ -354,8 +358,9 @@ windows no longer need a transparency level.
 
 ### 5.1 Colours
 
-Tokens live in `src/Shotgun.App/Theme/` as theme resources. The existing token names in `App.axaml` are kept
-where they exist and get these values.
+Tokens live in `src/Shotgun.App/Theme/` as theme resources. Of the token names from before this palette, the three
+the editor window still uses (`CardStroke`, `BannerBackground`, `EditorBackdrop`) map onto it; the others went
+with the first Settings window.
 
 | Token | Use | Dark | Light |
 |---|---|---|---|
@@ -471,8 +476,8 @@ their warm-up, do not match against them.
   while the chord is the default). Recording the current chord again retries a failed registration. Click,
   Enter or Space starts recording: accent border and ring, "Press a key combination", held modifiers shown
   live, the button reads "Listening...". Esc or a click elsewhere cancels. Refusals and conflicts are shown
-  under the row. While recording, the global hotkey is released, as today (`SuspendHotkey`). The logic is the
-  existing `HotkeyRecorder` and `KeyMap`. It implements `IKeyRecorder` (`Shell/ShellKeys.cs`), so it takes
+  under the row. While recording, the global hotkey is released (`AppServices.SuspendCaptureHotkey`, a counted
+  pause in `CaptureHotkey`). The logic is `HotkeyRecorder` and `KeyMap`. It implements `IKeyRecorder` (`Shell/ShellKeys.cs`), so it takes
   keys before Alt+digit and Ctrl+Z while it records.
 - **Folder field.** Text box, **Browse**, open-folder button, and the reachability line under it. The check
   runs off the UI thread (`CheckFolderAsync`); the picker start folder uses `SafePickerStartAsync`.
@@ -493,8 +498,9 @@ their warm-up, do not match against them.
   `settings_open_ms` (from the call to the first frame presented), `settings_reopen_ms`,
   `settings_screen_switch_ms_max` (slowest first visit to a screen), `settings_retained_private_ws_mb` and
   `settings_retained_private_bytes_mb` (memory 5 s after closing, minus memory before opening, in the same
-  process). Budgets go into `docs/budgets.json` at about 1.3 times the first baseline; `tools/gate.ps1` maps
-  keys by name and needs no change.
+  process). Their budgets (`<key>_max`) are in `docs/budgets.json` at about 1.3 times the baseline measured at
+  the switch-over (the worst of ten runs, recorded in the file's description); `tools/gate.ps1` maps keys by name,
+  so the budget of `settings_screen_switch_ms_max` is `settings_screen_switch_ms_max_max`.
 - The same run then does five more rounds of open, visit every screen and close, and reports what each added
   over the first close (`settings_reopen_rounds`, with `settings_growth_after_reopen_*` for the first round
   and `settings_growth_after_last_reopen_*` for the last). These are not budget keys: native memory moves by
@@ -547,18 +553,20 @@ the desktop lock.
 
 **Self-tests**
 
-- `--selftest-settings` walks the schema (until the switch-over it is `--selftest-settings-next`, which is
-  renamed then, and the old window's self-test is deleted): for every generic row, set each value through the
-  row's control, check the live value and the saved file, undo, redo. It keeps every scenario of the old
-  self-test (recording, modifiers, refusals, conflict, cancel, folder check, picker result, pattern and chips,
-  retry, colour, stroke, launch at sign-in through the profile fake with the real Run key unchanged) and adds:
-  undo through a gate, a deep link to a row, anchors, one Tab stop per list, the title-bar hit test, screen
-  factories counted as 0 before the window opens. It becomes a quality gate in V1.md section 3.
+- `--selftest-settings` walks the schema: for every generic row, set each value through the row's control, check
+  the live value and the saved file, undo, redo. It covers every scenario of the first Settings window's self-test
+  (recording, modifiers, refusals, conflict, cancel, folder check, picker result, pattern and chips, retry, colour,
+  stroke, launch at sign-in through the profile fake with the real Run key unchanged) and adds: undo through a
+  gate, a deep link to a row, anchors, one Tab stop per list, the title-bar hit test, screen factories counted as 0
+  before the window opens, and every way of opening the window (the tray menu item through the native menu's click
+  path, a second launch through this profile's single-instance signal, the "Shortcut unavailable" toast's button),
+  each with the window closed and open. It is a quality gate in V1.md section 3.
 - `--selftest-theme`: Fluent resources (`ToggleSwitchFillOn`, `SliderTrackValueFill`, `SliderThumbBackground`,
   `AccentButtonBackground`, the overridden focus brush) resolve to the Shotgun accent in both variants; text
   tokens reach 4.5:1 on the surfaces they are used on; the toolbar and toast use the tokens; sample sheets are
   written to `--shots-dir` (synthetic content, kept local).
-- `--selftest-dpi` case 7 keeps its frame and snap checks on the new window and drops the Mica check.
+- `--selftest-dpi` case 7 runs its frame and snap checks on the main window (opened on the high-DPI monitor, waited
+  for until its first frame is on screen).
 - A self-test that seeds a corrupt or newer-version file gets a start-up toast; it waits for that toast to
   clear before it expects any other toast.
 
@@ -567,16 +575,17 @@ on the maximise button.
 
 ## 10. Build order
 
-Each phase leaves the app shippable with every gate passing.
+Each phase leaves the app shippable with every gate passing. Phases 1 to 5 are done (`docs/FRICTION.md` phases 8
+to 12).
 
-1. **Model and service.** Sections 3 and 4.1, `SettingsHistory`, no visible change. The current window keeps
-   working through an adapter over the new services.
+1. **Model and service.** Sections 3 and 4.1, `SettingsHistory`, no visible change. The first Settings window
+   kept working through an adapter over the new services.
 2. **Look.** Section 5 for the toolbar, toasts and overlay; `--selftest-theme` and the accent sample sheets.
-   The current Settings window is left as it is.
+   The first Settings window was left as it was.
 3. **Shell.** Sections 2, 4.2, 4.4 and 6 for the generic editors; the General and Editor pages; the Status
-   screen. Opened only by `--open-settings-next`; the tray still opens the current window.
+   screen. Opened only by a temporary flag; the tray still opened the first Settings window.
 4. **Capture and Output pages.** The bespoke controls and the gate for the hotkey (the Run key's gate came
    with the General page).
-5. **Switch over.** Every way of opening Settings opens the new window; the old window, `ISettingsHost` and
-   the old harness are deleted; budgets added; V1.md 1.6, the README and `docs/FRICTION.md` updated.
+5. **Switch over.** Every way of opening Settings opens the main window; the first window, its host interface
+   and its self-test are deleted; budgets added; V1.md 1.6, the README and `docs/FRICTION.md` updated.
 6. **Review** by a fresh pair of eyes, then fixes.

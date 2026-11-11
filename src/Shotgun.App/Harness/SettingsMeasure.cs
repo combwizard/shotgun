@@ -130,22 +130,12 @@ internal static class SettingsMeasure
         return ms;
     }
 
+    /// <summary>Opens the window on General; the time is from the open call to the first frame on screen.</summary>
     private static async Task<(MainWindow Window, double Ms)> OpenAsync(AppHost host)
     {
-        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        long t0 = Timing.Now;
-        var w = host.ShowSettingsNext(link: GeneralSettingsPage.Id, activate: false, onMonitor: host.ResolveMonitorOption());
-        if (w.FirstFramePresentedAt != 0) shown.TrySetResult();
-        w.FirstFramePresented += () => shown.TrySetResult();
-        await WithTimeout(shown.Task, 10000, "the main window's first frame");
-        return (w, Timing.Ms(t0, w.FirstFramePresentedAt));
+        var w = await OpenSettingsAsync(host, GeneralSettingsPage.Id);
+        return (w, Timing.Ms(w.OpenRequestedAt, w.FirstFramePresentedAt));
     }
 
-    private static async Task CloseAsync(MainWindow w)
-    {
-        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        w.Closed += (_, _) => closed.TrySetResult();
-        w.Close();
-        await WithTimeout(closed.Task, 5000, "the main window to close");
-    }
+    private static Task CloseAsync(MainWindow w) => CloseSettingsAsync(w);
 }

@@ -38,7 +38,7 @@ namespace Shotgun.App;
 /// toasts and the windows, applies settings changes live, and dispatches the harness modes. Everything here runs on
 /// the UI thread, except the spool's worker and settings writes, whose results are marshalled back.
 /// </summary>
-internal sealed class AppHost : IDisposable, ISettingsHost
+internal sealed class AppHost : IDisposable
 {
     public const int CaptureHotkeyId = 0x5301;
     public const int EscapeHotkeyId = 0x5302;
@@ -53,13 +53,12 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     private DisplayChangeWatcher? _displayWatcher;
     private TrayIcon? _tray;
     private NativeMenuItem? _openSpoolItem;
-    private SettingsWindow? _settingsWindow;
+    private NativeMenuItem? _settingsItem;
     private MainWindow? _mainWindow;
     private AppServices? _appServices;
     private bool _quitting;
     private bool _warm;
     private CaptureHotkey? _captureHotkey;
-    private IDisposable? _oldWindowPause;
     private readonly List<string> _warmupFailures = [];
     private int _uiUnhandled, _unobserved;
     private long _lastCrashToast;
@@ -112,7 +111,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
     /// fixed colour, the dark theme's accent, whatever the app theme and the Windows accent (docs/SETTINGS.md 5.1).
     /// Window chrome uses the per-theme <c>Accent</c> token instead.
     /// </summary>
-    public Color Accent => App.Theme.FixedAccent;
+    public static Color Accent => App.Theme.FixedAccent;
 
     /// <summary>Windows has animations turned off (SPI_GETCLIENTAREAANIMATION, re-read on WM_SETTINGCHANGE), or the
     /// harness said so (<see cref="ReducedMotionOverride"/>): decorative motion is off (docs/SETTINGS.md 5.3).</summary>
@@ -168,7 +167,8 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
     public bool TrayOpenSpoolVisible => _openSpoolItem?.IsVisible == true;
 
-    public event Action? SettingsChanged;
+    /// <summary>The tray menu's Settings item (harness: clicked through the menu's own click path).</summary>
+    public NativeMenuItem TraySettingsItem => _settingsItem ?? throw new InvalidOperationException("not started");
 
     public event Action? HotkeyStatusChanged;
 
@@ -232,8 +232,6 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         }
 
         Compose();
-        // After the reactors (theme, spool timeout), as before: windows hear of a change once it has taken effect.
-        SettingsService.Changed += _ => SettingsChanged?.Invoke();
         // Pending images from an earlier run are retried now, on the spool's worker (V1.md 1.5).
         Spool.Start(() => Folder.TargetFolder);
 
@@ -306,7 +304,6 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else if (Options.SelfTestOnScreen) _ = OnScreenSelfTest.RunAsync(this);
         else if (Options.SelfTestOutput) _ = OutputSelfTest.RunAsync(this);
         else if (Options.SelfTestSettings) _ = SettingsSelfTest.RunAsync(this);
-        else if (Options.SelfTestSettingsNext) _ = SettingsNextSelfTest.RunAsync(this);
         else if (Options.MeasureSettings) _ = SettingsMeasure.RunAsync(this);
         else if (Options.SelfTestTheme) _ = ThemeSelfTest.RunAsync(this);
         else if (Options.SelfTestCapture) _ = CaptureSelfTest.RunAsync(this);
@@ -316,8 +313,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
         else
         {
-            if (Options.OpenSettings) ShowSettings();
-            if (Options.OpenSettingsNext) ShowSettingsNext(Options.OpenSettingsNextLink);
+            if (Options.OpenSettings) ShowSettings(Options.OpenSettingsLink);
             if (Options.Capture) _ = StartCaptureAsync("--capture", automated: false);
         }
     }
@@ -431,7 +427,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
 
         // The folder's spool: local disk for the spool itself; the target goes through a switchable fake in test runs.
         IFileSystem targetFs = PhysicalFileSystem.Instance;
-        if (Options.FakeTarget != null || Options.SelfTestOutput || Options.SelfTestSettings || Options.SelfTestSettingsNext)
+        if (Options.FakeTarget != null || Options.SelfTestOutput || Options.SelfTestSettings)
         {
             FakeTarget = new FakeTargetFileSystem(PhysicalFileSystem.Instance, Options.FakeTarget ?? FakeTargetMode.Ok);
             targetFs = FakeTarget;
@@ -464,7 +460,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
 
         // Gates (docs/SETTINGS.md 3.3): launch at sign-in and the capture hotkey are written outside the app, so they are
-        // vetoed before a commit. Every writer of either (both windows, undo, redo) goes through them.
+        // vetoed before a commit. Every writer of either (the main window's rows, undo, redo, the harness) goes through them.
         SettingsService.AddGate(new StartupGate(StartupRegistration, () => Environment.ProcessPath));
         SettingsService.AddGate(new HotkeyGate(CaptureHotkey, OnUiThread));
         // After a hotkey change is committed, listeners that read the settings see the new chord (the gate already
@@ -581,10 +577,6 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         _ => ThemeVariant.Default, // follows the system live
     };
 
-    /// <summary>Settings' theme choice: applies at once (the theme reactor; in-app only, no system setting) and persists.</summary>
-    public void ApplyTheme(ThemePreference theme) =>
-        UpdateSettings(s => s with { General = s.General with { Theme = theme } }, $"theme {theme}");
-
     public ThemeVariant RequestedTheme => _app.RequestedThemeVariant ?? ThemeVariant.Default;
 
     // ------------------------------------------------------------------ tray / hotkey
@@ -598,7 +590,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         openFolder.Click += (_, _) => OpenSaveFolder();
         _openSpoolItem = new NativeMenuItem("Open spool folder") { IsVisible = false, ToolTip = "Images that are waiting to be moved to the save folder" };
         _openSpoolItem.Click += (_, _) => OpenSpoolFolder();
-        var settings = new NativeMenuItem("Settings");
+        var settings = _settingsItem = new NativeMenuItem("Settings");
         settings.Click += (_, _) => ShowSettings();
         var quit = new NativeMenuItem("Quit");
         quit.Click += (_, _) => Quit(Program.ExitOk);
@@ -646,40 +638,16 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             return;
         }
         Log.Warn($"RegisterHotKey FAILED: {reg.Describe()} (error {reg.Win32Error})");
-        ShowStartupToast(new ToastContent(ToastKind.Warning, "Shortcut unavailable",
-            $"{reg.Describe()}, so Shotgun could not register it.",
-            "Use Capture region in the tray menu, or pick another shortcut in Settings.", null,
-            [new ToastAction("Open Settings", () => ShowSettings())], TimeSpan.FromSeconds(8), IsOutput: false));
+        ShowShortcutUnavailable(reg);
     }
 
     /// <summary>
-    /// The old Settings window's recorder: <paramref name="chord"/> becomes the capture hotkey through the settings
-    /// service, so through the <see cref="HotkeyGate"/> like every other writer (it registers first; on failure the
-    /// previous chord stays registered and the settings stay). The same chord again retries a registration that failed.
-    /// Returns the registration attempted (a successful one when an automated run accepted a chord it does not register).
+    /// The "Shortcut unavailable" toast for a registration that failed (V1.md 1.2): queued until the warm-up is done.
+    /// Its Open Settings action opens Settings at the shortcut row (<see cref="CaptureSettingsPage.ShortcutLink"/>).
+    /// Also the harness's entry point (an automated run never registers the real shortcut).
     /// </summary>
-    public async Task<HotkeyRegistration> ApplyHotkeyAsync(HotkeyChord chord)
-    {
-        var hotkey = CaptureHotkey;
-        if (chord == Settings.Capture.Hotkey)
-        {
-            var retry = hotkey.Retry(chord);
-            return hotkey.Status is { Chord: var c } st && c == chord ? st : new HotkeyRegistration(chord, retry.Applied, 0);
-        }
-        var result = await SettingsService.UpdateAsync(s => s with { Capture = s.Capture with { Hotkey = chord } }, $"hotkey {chord}", ChangeOrigin.Ui);
-        return hotkey.LastAttempt is { } attempt && attempt.Chord == chord ? attempt : new HotkeyRegistration(chord, result.Applied, result.Applied ? 0 : -1);
-    }
-
-    /// <summary>The old window's recorder starts: the capture hotkey is paused so its keys reach the recorder.</summary>
-    public void SuspendHotkey() => _oldWindowPause ??= CaptureHotkey.Suspend(() => Settings.Capture.Hotkey);
-
-    /// <summary>The old window's recorder ended: its pause ends (the hotkey is registered again unless a change did).</summary>
-    public void ResumeHotkey()
-    {
-        var pause = _oldWindowPause;
-        _oldWindowPause = null;
-        pause?.Dispose();
-    }
+    public void ShowShortcutUnavailable(HotkeyRegistration registration) =>
+        ShowStartupToast(CaptureSettingsPage.ShortcutUnavailableToast(registration, link => ShowSettings(link)));
 
     /// <summary>Releases the capture hotkey (harness clean-up after it registered probe chords).</summary>
     public void UnregisterCaptureHotkey() => CaptureHotkey.Release();
@@ -913,7 +881,7 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         else _startupToasts.Add(t);
     }
 
-    // ------------------------------------------------------------------ ISettingsHost: output
+    // ------------------------------------------------------------------ what the Output page and Status screen read (through AppServices)
 
     public string SaveFolder => Folder.TargetFolder;
 
@@ -957,77 +925,25 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         return status;
     }
 
-    // ------------------------------------------------------------------ ISettingsHost: launch at sign-in
-
-    public string StartupLocation => StartupRegistration.Location;
-
-    public Task<StartupState> QueryStartupAsync()
-    {
-        var exe = Environment.ProcessPath ?? "Shotgun.exe";
-        return Task.Run(() => StartupRegistration.Query(exe));
-    }
-
-    /// <summary>
-    /// The old window's switch. The write is the <see cref="StartupGate"/>'s, behind the settings service
-    /// (docs/SETTINGS.md 3.3), through the same value source as the main window's row: it syncs the stored flag to the
-    /// registration first, so a stale flag cannot turn the change into a no-op.
-    /// </summary>
-    public async Task<StartupState> SetLaunchAtSignInAsync(bool enabled)
-    {
-        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("no process path");
-        var source = new LaunchAtSignInSource(SettingsService, StartupRegistration, exe);
-        var result = await source.CommitAsync(enabled, ChangeOrigin.Ui);
-        if (!result.Applied) throw new InvalidOperationException(result.Error ?? "refused");
-        return source.State ?? await Task.Run(() => StartupRegistration.Query(exe));
-    }
-
     // ------------------------------------------------------------------ windows and folders
 
-    public SettingsWindow ShowSettings(bool activate = true, MonitorInfo? onMonitor = null)
-    {
-        onMonitor ??= ResolveMonitorOption();
-        if (_settingsWindow != null)
-        {
-            if (activate && !Options.IsAutomated) _settingsWindow.Activate();
-            return _settingsWindow;
-        }
-        // Harness processes never activate windows; topmost keeps their Settings above the user's foreground window.
-        var w = new SettingsWindow(this) { ShowActivated = activate && !Options.IsAutomated, Topmost = Options.IsAutomated };
-        // Sized to the work area of its monitor (a 1366 x 768 laptop at 125 % has ~575 DIP of height: less than the
-        // designed 640), centred in it; the page scrolls. Position is physical; Width / Height are DIPs of that monitor.
-        var m = onMonitor ?? (Options.IsAutomated ? null : MonitorLayout.FromPoint(CurrentMonitors, NativeCursor.GetPosition())) ?? MonitorLayout.Primary(CurrentMonitors);
-        var place = SettingsPlacement.Fit(m.WorkArea, m.Scale, w.Width, w.Height, w.MinWidth, w.MinHeight);
-        w.Width = place.Width;
-        w.Height = place.Height;
-        w.MinWidth = Math.Min(w.MinWidth, place.Width);
-        w.MinHeight = Math.Min(w.MinHeight, place.Height);
-        w.MaxHeight = place.MaxHeight;
-        w.WindowStartupLocation = WindowStartupLocation.Manual;
-        w.Position = new PixelPoint(place.X, place.Y);
-        w.Closed += (_, _) => _settingsWindow = null;
-        _settingsWindow = w;
-        w.Show();
-        SettingsShown?.Invoke();
-        return w;
-    }
-
-    /// <summary>Raised when the Settings window opens (harness).</summary>
-    public event Action? SettingsShown;
-
     /// <summary>
-    /// The new main window (docs/SETTINGS.md 2), opened only by <c>--open-settings-next</c> and its harness until the
-    /// switch-over; the tray, a second launch and toast actions still open <see cref="ShowSettings"/>. Created hidden,
-    /// shown after its first frame, placed by <see cref="SettingsPlacement.Fit"/> on the monitor under the pointer
-    /// (or <c>--on-monitor</c>), at the size it had when it was last closed. <paramref name="link"/> is a deep link
-    /// (<c>screen</c> or <c>screen#key</c>); without one the last screen opens.
+    /// Settings: the main window (docs/SETTINGS.md 2), from every way of opening it (the tray's Settings, a second
+    /// launch, a toast's Open Settings, <c>--open-settings</c>, the harness). Built only now, when it is asked for:
+    /// created hidden, shown after its first frame, placed by <see cref="SettingsPlacement.Fit"/> on the monitor under
+    /// the pointer (or <c>--on-monitor</c>), at the size it had when it was last closed. <paramref name="link"/> is a
+    /// deep link (<c>screen</c> or <c>screen#key</c>, <see cref="SettingsLink"/>); without one the last screen opens.
+    /// While the window is open it is brought forward instead (restored if minimised) and follows the link.
     /// </summary>
-    public MainWindow ShowSettingsNext(string? link = null, bool activate = true, MonitorInfo? onMonitor = null)
+    public MainWindow ShowSettings(string? link = null, bool activate = true, MonitorInfo? onMonitor = null)
     {
         long requested = Timing.Now;
         if (_mainWindow != null)
         {
             if (link != null) _mainWindow.OpenLink(link);
-            if (activate && !Options.IsAutomated) _mainWindow.Activate();
+            if (activate && !Options.IsAutomated) _mainWindow.BringForward();
+            Log.Info($"settings: the open window brought forward{(link != null ? $" at '{link}'" : "")}");
+            SettingsShown?.Invoke(_mainWindow);
             return _mainWindow;
         }
         onMonitor ??= ResolveMonitorOption();
@@ -1060,10 +976,18 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         w.Show();
         // Before the first frame: the opening screen (and a deep link's scroll position) is what that frame shows.
         w.OpenLink(link, state.LastScreen);
+        Log.Info($"settings: opened{(link != null ? $" at '{link}'" : "")}");
+        SettingsShown?.Invoke(w);
         return w;
     }
 
+    /// <summary>Raised on every <see cref="ShowSettings"/>, with the window opened or brought forward (harness).</summary>
+    public event Action<MainWindow>? SettingsShown;
+
+    /// <summary>The open Settings window (the main window), or null.</summary>
     public MainWindow? OpenMainWindow => _mainWindow;
+
+    public void CloseSettings() => _mainWindow?.Close();
 
     /// <summary>Where Settings goes on a work area (pure, unit-tested).</summary>
     internal static class SettingsPlacement
@@ -1071,20 +995,16 @@ internal sealed class AppHost : IDisposable, ISettingsHost
         /// <summary>Space kept free around the window inside the work area (DIP): its shadow and a little air.</summary>
         public const double Margin = 16;
 
-        /// <returns>Size in DIPs, the largest height that still fits, and the top-left in physical pixels.</returns>
-        public static (double Width, double Height, double MaxHeight, int X, int Y) Fit(PxRect workArea, double scale, double width, double height, double minWidth, double minHeight)
+        /// <returns>Size in DIPs and the top-left in physical pixels.</returns>
+        public static (double Width, double Height, int X, int Y) Fit(PxRect workArea, double scale, double width, double height, double minWidth, double minHeight)
         {
             double availW = workArea.Width / scale - 2 * Margin, availH = workArea.Height / scale - 2 * Margin;
             double w = Math.Max(Math.Min(minWidth, availW), Math.Min(width, availW));
             double h = Math.Max(Math.Min(minHeight, availH), Math.Min(height, availH));
             int pw = (int)Math.Round(w * scale), ph = (int)Math.Round(h * scale);
-            return (w, h, Math.Max(h, availH), workArea.X + (workArea.Width - pw) / 2, workArea.Y + Math.Max(0, (workArea.Height - ph) / 2));
+            return (w, h, workArea.X + (workArea.Width - pw) / 2, workArea.Y + Math.Max(0, (workArea.Height - ph) / 2));
         }
     }
-
-    public SettingsWindow? OpenSettingsWindow => _settingsWindow;
-
-    public void CloseSettings() => _settingsWindow?.Close();
 
     /// <summary>--on-monitor DISPLAYn | index.</summary>
     public MonitorInfo? ResolveMonitorOption()
@@ -1136,7 +1056,6 @@ internal sealed class AppHost : IDisposable, ISettingsHost
             Overlays.Active?.Cancel();
             Pipeline?.CancelCurrent();
             Editor?.CloseForReal();
-            _settingsWindow?.Close();
             _mainWindow?.Close();
             Toasts.CloseForReal();
             Overlays.CloseAll();

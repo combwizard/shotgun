@@ -34,20 +34,12 @@ internal sealed class AppOptions
     /// <summary>--selftest-output: the output pipeline checks of V1.md 3.5 (local target, unreachable target, retry, collisions, sanitizing, toast).</summary>
     public bool SelfTestOutput { get; private set; }
 
-    /// <summary>--selftest-settings: opens Settings and drives every control through its own handlers.</summary>
+    /// <summary>--selftest-settings: the main window (docs/SETTINGS.md 9) driven through its own handlers, and every way
+    /// of opening it.</summary>
     public bool SelfTestSettings { get; private set; }
 
-    /// <summary>--selftest-settings-next: the new main window (docs/SETTINGS.md phase 3) driven through its own handlers.</summary>
-    public bool SelfTestSettingsNext { get; private set; }
-
-    /// <summary>--measure-settings: child of --measure; opens and closes the new main window and reports its timing and memory.</summary>
+    /// <summary>--measure-settings: child of --measure; opens and closes the main window and reports its timing and memory.</summary>
     public bool MeasureSettings { get; private set; }
-
-    /// <summary>--open-settings-next [screen[#key]]: open the new main window at startup (temporary, until the switch-over).</summary>
-    public bool OpenSettingsNext { get; private set; }
-
-    /// <summary>The deep link given to --open-settings-next ("general", "editor#editor.defaultStroke"), or null.</summary>
-    public string? OpenSettingsNextLink { get; private set; }
 
     /// <summary>--selftest-theme: the look (docs/SETTINGS.md 5): Fluent re-coloured with the Shotgun accent in both themes,
     /// toolbar and toast on the tokens, text contrast for every accent candidate; with --shots-dir the accent sample
@@ -95,8 +87,11 @@ internal sealed class AppOptions
     /// <summary>--force-theme light|dark: in-app theme override; no system setting is touched.</summary>
     public string? ForceTheme { get; private set; }
 
-    /// <summary>--open-settings: open Settings at startup.</summary>
+    /// <summary>--open-settings [screen[#key]]: open Settings at startup, optionally at a deep link (docs/SETTINGS.md 2.4).</summary>
     public bool OpenSettings { get; private set; }
+
+    /// <summary>The deep link given to --open-settings ("general", "capture#capture.hotkey"), or null for the last screen.</summary>
+    public string? OpenSettingsLink { get; private set; }
 
     /// <summary>--on-monitor DISPLAYn|index: monitor for --open-settings.</summary>
     public string? OnMonitor { get; private set; }
@@ -127,7 +122,7 @@ internal sealed class AppOptions
     public string? MeasureNote { get; private set; }
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
-    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || SelfTestSettingsNext || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
+    public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
         || SelfTestFaults || SelfTestQuitFlush || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
@@ -139,7 +134,6 @@ internal sealed class AppOptions
         SelfTestOnScreen ? "onscreen-test" :
         SelfTestOutput ? "output-test" :
         SelfTestSettings ? "settings-test" :
-        SelfTestSettingsNext ? "settings-next-test" :
         MeasureSettings ? "settings-measure" :
         SelfTestTheme ? "theme-test" :
         SelfTestCapture ? "capture-test" :
@@ -181,7 +175,6 @@ internal sealed class AppOptions
                 case "--selftest-onscreen": o.SelfTestOnScreen = true; break;
                 case "--selftest-output": o.SelfTestOutput = true; break;
                 case "--selftest-settings": o.SelfTestSettings = true; break;
-                case "--selftest-settings-next": o.SelfTestSettingsNext = true; break;
                 case "--measure-settings": o.MeasureSettings = true; break;
                 case "--selftest-theme": o.SelfTestTheme = true; break;
                 case "--accent": o.Accent = Next(); break;
@@ -213,11 +206,10 @@ internal sealed class AppOptions
                         var v => throw new FormatException($"--force-theme expects light or dark, got '{v}'"),
                     };
                     break;
-                case "--open-settings": o.OpenSettings = true; break;
-                case "--open-settings-next":
-                    o.OpenSettingsNext = true;
+                case "--open-settings":
+                    o.OpenSettings = true;
                     // The deep link is optional: the next argument is one unless it is another flag.
-                    if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) o.OpenSettingsNextLink = args[++i];
+                    if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) o.OpenSettingsLink = args[++i];
                     break;
                 case "--on-monitor": o.OnMonitor = Next(); break;
                 case "--capture-backend":

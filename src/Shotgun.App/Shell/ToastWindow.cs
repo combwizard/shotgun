@@ -197,6 +197,9 @@ internal sealed class ToastWindow : Window
     /// <summary>The colour DWM draws the 1 px border in (Line2 over Overlay of the current theme; harness).</summary>
     internal Color FrameBorderColor { get; private set; }
 
+    /// <summary>The buttons of the toast on screen, one per <see cref="ToastAction"/> (harness: clicked through their own handler).</summary>
+    internal IReadOnlyList<Button> ActionButtons => _actions.Children.OfType<Button>().ToList();
+
     /// <summary>Raised when a toast is on screen (after its placement), and when it is hidden (with the reason).</summary>
     public event Action<ToastContent>? Presented;
 

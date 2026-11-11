@@ -135,6 +135,37 @@ internal static class Harness
         }
     }
 
+    /// <summary>
+    /// Opens Settings as the app does (<see cref="AppHost.ShowSettings"/>, never activated in a harness run) and waits
+    /// until its first frame is on screen (the window is cloaked until then).
+    /// </summary>
+    public static async Task<Shell.MainWindow> OpenSettingsAsync(AppHost host, string? link = null, MonitorInfo? onMonitor = null)
+    {
+        var w = host.ShowSettings(link, activate: false, onMonitor: onMonitor ?? host.ResolveMonitorOption());
+        await FirstFrameAsync(w);
+        return w;
+    }
+
+    /// <summary>Completes once the window's first frame is on screen (at once if it already is).</summary>
+    public static Task FirstFrameAsync(Shell.MainWindow w)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        w.FirstFramePresented += () => shown.TrySetResult();
+        if (w.FirstFramePresentedAt != 0) shown.TrySetResult();
+        return WithTimeout(shown.Task, 10000, "the Settings window's first frame");
+    }
+
+    /// <summary>Closes the window and waits until it has closed.</summary>
+    public static Task CloseSettingsAsync(Shell.MainWindow w)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        w.Closed += (_, _) => closed.TrySetResult();
+        w.Close();
+        return WithTimeout(closed.Task, 5000, "the Settings window to close");
+    }
+
     /// <summary>The overlay window on a given monitor.</summary>
     public static OverlayWindow OverlayOn(AppHost host, MonitorInfo monitor) =>
         host.Overlays.Windows.First(w => w.Monitor.DeviceName == monitor.DeviceName);

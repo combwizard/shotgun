@@ -62,6 +62,7 @@ internal sealed class MainWindow : Window
     private bool _syncingRail;
     private bool _firstFrameSeen;
     private Size _normalSize;
+    private WindowState _restoreState = WindowState.Normal;
 
     public MainWindow(ScreenRegistry registry, SettingsService settings, AppServices services, MainWindowState state)
     {
@@ -298,16 +299,14 @@ internal sealed class MainWindow : Window
             if (fallbackScreen == null || !Navigate(fallbackScreen)) Navigate(0);
             return true;
         }
-        int hash = link.IndexOf('#', StringComparison.Ordinal);
-        string screenId = hash < 0 ? link : link[..hash];
-        string? key = hash < 0 ? null : link[(hash + 1)..];
+        var (screenId, key) = SettingsLink.Parse(link);
         if (!Navigate(screenId))
         {
             Log.Warn($"main window: no screen '{screenId}' (deep link '{link}'); opening the first screen");
             Navigate(0);
             return false;
         }
-        if (string.IsNullOrEmpty(key)) return true;
+        if (key == null) return true;
         if (_current?.Screen is ISettingsScreen s && s.Contains(key) && s.Reveal(key, focus: true, flash: true)) return true;
         Log.Warn($"main window: the screen '{screenId}' has no row or section '{key}'; opening the first screen");
         Navigate(0);
@@ -393,8 +392,20 @@ internal sealed class MainWindow : Window
     /// <summary>The size of the normal (not maximised) window, for state.json.</summary>
     public Size NormalSize => _normalSize;
 
+    /// <summary>
+    /// Settings asked for while the window is open (the tray, a second launch, a toast action): a minimised window comes
+    /// back as it was before (normal or maximised), then it is activated. The host calls it only for a person, never
+    /// in an automated run (harness processes never activate a window).
+    /// </summary>
+    public void BringForward()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = _restoreState;
+        Activate();
+    }
+
     private void OnWindowStateChanged()
     {
+        if (WindowState != WindowState.Minimized) _restoreState = WindowState;
         bool max = WindowState == WindowState.Maximized;
         _maximizeGlyph.Text = max ? "" : "";
         ToolTip.SetTip(_maximize, max ? "Restore down" : "Maximize");

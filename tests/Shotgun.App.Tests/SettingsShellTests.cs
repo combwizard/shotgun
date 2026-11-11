@@ -334,7 +334,7 @@ public sealed class HotkeyGateTests
         Assert.Equal($"{C} is already used by another application. Pick another shortcut; {A} still works.", r.Error);
         Assert.Equal(A, reg.Registered);
         Assert.Equal(new HotkeyRegistration(A, true, 0), hk.Status);
-        Assert.Equal(new HotkeyRegistration(C, false, HotkeyRegistration.ErrorHotkeyAlreadyRegistered), hk.LastAttempt);
+        Assert.Equal(new[] { "register " + A, "register " + C, "register " + A }, reg.Calls); // the taken chord tried, the old one back
     }
 
     [Fact]
@@ -529,30 +529,78 @@ public sealed class ShellKeysTests
     public void Shortcut_labels() => Assert.Equal(["Alt+1", "Alt+9", null], new[] { ShellKeys.ShortcutFor(0), ShellKeys.ShortcutFor(8), ShellKeys.ShortcutFor(9) });
 }
 
-/// <summary>The temporary flags of this phase.</summary>
-public sealed class SettingsNextOptionsTests
+/// <summary>Opening Settings: the command line, deep links and the toast that sends you to a row (docs/SETTINGS.md 2.4).</summary>
+public sealed class OpenSettingsTests
 {
     [Fact]
-    public void Open_settings_next_takes_an_optional_deep_link()
+    public void Open_settings_takes_an_optional_deep_link()
     {
-        var withLink = AppOptions.Parse(["--open-settings-next", "general#general.launchAtSignIn", "--on-monitor", "1"]);
-        Assert.True(withLink.OpenSettingsNext);
-        Assert.Equal("general#general.launchAtSignIn", withLink.OpenSettingsNextLink);
+        var withLink = AppOptions.Parse(["--open-settings", "capture#capture.hotkey", "--on-monitor", "1"]);
+        Assert.True(withLink.OpenSettings);
+        Assert.Equal("capture#capture.hotkey", withLink.OpenSettingsLink);
         Assert.Equal("1", withLink.OnMonitor);
-        var bare = AppOptions.Parse(["--open-settings-next", "--exit-after", "5"]);
-        Assert.True(bare.OpenSettingsNext);
-        Assert.Null(bare.OpenSettingsNextLink);
+        var screenOnly = AppOptions.Parse(["--open-settings", "general"]);
+        Assert.Equal("general", screenOnly.OpenSettingsLink);
+        var bare = AppOptions.Parse(["--open-settings", "--exit-after", "5"]);
+        Assert.True(bare.OpenSettings);
+        Assert.Null(bare.OpenSettingsLink);
         Assert.Equal(5, bare.ExitAfterSeconds);
-        Assert.False(bare.IsAutomated); // like --open-settings: a window for a person
+        Assert.False(bare.IsAutomated); // a window for a person
+        var last = AppOptions.Parse(["--open-settings"]);
+        Assert.True(last.OpenSettings);
+        Assert.Null(last.OpenSettingsLink);
     }
 
     [Theory]
-    [InlineData("--selftest-settings-next")]
+    [InlineData("--selftest-settings")]
     [InlineData("--measure-settings")]
     public void The_harness_flags_are_automated_and_need_an_isolated_profile(string flag)
     {
         Assert.Throws<FormatException>(() => AppOptions.Parse([flag]));
-        Assert.True(AppOptions.Parse([flag, "--profile-dir", @"C:\t"]).IsAutomated);
+        var o = AppOptions.Parse([flag, "--profile-dir", @"C:\t"]);
+        Assert.True(o.IsAutomated);
+        Assert.False(o.OpenSettings);
+    }
+
+    [Theory]
+    [InlineData("capture", "capture", null)]
+    [InlineData("capture#capture.hotkey", "capture", "capture.hotkey")]
+    [InlineData("output#spool", "output", "spool")]
+    [InlineData("general#", "general", null)]           // nothing after the '#': the screen only
+    [InlineData(" editor#defaults ", "editor", "defaults")]
+    [InlineData("#about", "", "about")]                 // no screen: the window opens the first one and logs a warning
+    public void A_link_is_a_screen_and_an_optional_key(string link, string screen, string? key) =>
+        Assert.Equal((screen, key), SettingsLink.Parse(link));
+
+    [Fact]
+    public void Links_round_trip()
+    {
+        Assert.Equal("output#output.saveFolder", SettingsLink.To("output", "output.saveFolder"));
+        Assert.Equal("status", SettingsLink.To("status"));
+        Assert.Equal("status", SettingsLink.To("status", ""));
+        Assert.Equal(("output", "output.saveFolder"), SettingsLink.Parse(SettingsLink.To("output", "output.saveFolder")));
+        Assert.Throws<ArgumentException>(() => SettingsLink.To(""));
+    }
+
+    [Fact]
+    public void Shortcut_unavailable_opens_Settings_at_the_shortcut_row()
+    {
+        var failed = new HotkeyRegistration(HotkeyChord.Default, false, HotkeyRegistration.ErrorHotkeyAlreadyRegistered);
+        var opened = new List<string>();
+        var toast = CaptureSettingsPage.ShortcutUnavailableToast(failed, opened.Add);
+        Assert.Equal("Shortcut unavailable", toast.Title);
+        Assert.False(toast.IsOutput);
+        var action = Assert.Single(toast.Actions);
+        Assert.Equal("Open Settings", action.Label);
+        Assert.Empty(opened); // nothing opens until the button is clicked
+        action.Invoke();
+        Assert.Equal("capture#capture.hotkey", Assert.Single(opened));
+
+        // The link names a real row of a real page: the Capture page, its shortcut row.
+        var (screen, key) = SettingsLink.Parse(opened[0]);
+        var page = CaptureSettingsPage.Build();
+        Assert.Equal(page.Id, screen);
+        Assert.Contains(page.Sections.SelectMany(s => s.Rows).OfType<SettingRow>(), r => r.Descriptor.Key.Path == key);
     }
 }
 

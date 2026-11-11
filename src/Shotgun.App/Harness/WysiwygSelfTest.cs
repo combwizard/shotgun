@@ -115,7 +115,7 @@ internal static class WysiwygSelfTest
 
     /// <summary>
     /// UI evidence for a human reviewer (--shots-dir): the toolbar, a selected annotation with its handles, the crop
-    /// frame. The toolbar is acrylic (a blur of whatever is behind it), so these images stay local.
+    /// frame. They are grabs of the real screen around the toolbar, so these images stay local.
     /// </summary>
     private static async Task GrabChromeAsync(EditorWindow ed, EditorDriver d, MonitorInfo mon, string shots)
     {

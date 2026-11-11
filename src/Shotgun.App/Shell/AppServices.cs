@@ -34,7 +34,7 @@ internal sealed class AppServices
     public AttentionHub Attention => _host.Attention;
 
     /// <summary>The fixed accent (the overlay frame's and the "accent" annotation colour, docs/SETTINGS.md 5.1).</summary>
-    public Color FixedAccent => _host.Accent;
+    public static Color FixedAccent => AppHost.Accent;
 
     public bool ReducedMotion => _host.ReducedMotion;
 

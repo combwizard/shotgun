@@ -105,7 +105,8 @@ internal static class Program
             .UseHarfBuzz()
             .With(new Win32PlatformOptions
             {
-                // Default composition (WinUI composition) is what enables Mica / Acrylic.
+                // ANGLE first, software as the fallback; the composition mode stays the default (WinUI composition),
+                // which every window's timing and the WYSIWYG pixel checks were measured with.
                 RenderingMode = [Win32RenderingMode.AngleEgl, Win32RenderingMode.Software],
             });
 }

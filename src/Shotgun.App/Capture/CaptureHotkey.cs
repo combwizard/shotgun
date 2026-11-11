@@ -48,9 +48,6 @@ internal sealed class CaptureHotkey
     /// <summary>The last registration of the capture hotkey; null when nothing was registered (automated runs).</summary>
     public HotkeyRegistration? Status { get; private set; }
 
-    /// <summary>The last registration a change or a retry attempted (the old Settings window words its error from it).</summary>
-    public HotkeyRegistration? LastAttempt { get; private set; }
-
     /// <summary>Released for a recording: unregistered now, registered again when the last pause ends.</summary>
     public bool IsSuspended => _released;
 
@@ -65,7 +62,6 @@ internal sealed class CaptureHotkey
     {
         _released = false;
         var reg = _registrar.Register(chord);
-        LastAttempt = reg;
         Status = reg;
         StatusChanged?.Invoke();
         return reg;
@@ -84,15 +80,13 @@ internal sealed class CaptureHotkey
         {
             if (Status is { Success: true }) _registrar.Unregister();
             Status = null;
-            LastAttempt = null;
             Log.Info($"hotkey {chord}: not registered (automated run: only probe chords are)");
             StatusChanged?.Invoke();
             return CommitResult.Ok;
         }
         bool hadPrevious = Status is { Success: true };
         var reg = _registrar.Register(chord);
-        LastAttempt = reg;
-        Log.Info($"hotkey {chord}: {reg.Describe()}{(reg.Success ? "" : $" (error {reg.Win32Error})")}");
+        Log.Info($"hotkey {chord}:{reg.Describe()}{(reg.Success ? "" : $" (error {reg.Win32Error})")}");
         if (reg.Success)
         {
             Status = reg;
@@ -122,7 +116,6 @@ internal sealed class CaptureHotkey
         }
         if (!wasReleased && Status is { Success: true } s && s.Chord == chord) return CommitResult.Ok;
         var reg = _registrar.Register(chord);
-        LastAttempt = reg;
         Status = reg;
         Log.Info($"hotkey {chord} again: {reg.Describe()}");
         StatusChanged?.Invoke();
@@ -198,7 +191,7 @@ internal sealed class CaptureHotkey
 
 /// <summary>
 /// The capture hotkey's gate (docs/SETTINGS.md 3.3): a change of <c>capture.hotkey</c>, from any writer (the main
-/// window, undo and redo, the old Settings window), registers the new chord before the change is committed; on failure
+/// window's row, undo and redo, the harness), registers the new chord before the change is committed; on failure
 /// the old chord stays registered and the change is refused with the reason, which the row shows.
 /// </summary>
 internal sealed class HotkeyGate : ISettingGate
