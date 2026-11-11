@@ -189,14 +189,7 @@ internal sealed class SliderWithBox<T> : IRowEditor<T>
 
     private void ShowText(T value) => Box.Text = Format(ToDecimal(value));
 
-    private static decimal? Parse(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        var t = text.Trim();
-        if (decimal.TryParse(t, NumberStyles.Number, CultureInfo.CurrentCulture, out var v)) return v;
-        if (decimal.TryParse(t, NumberStyles.Number, CultureInfo.InvariantCulture, out v)) return v;
-        return null;
-    }
+    private static decimal? Parse(string? text) => NumberEntry.Parse(text, CultureInfo.CurrentCulture);
 
     private decimal Snap(decimal v, out bool clamped)
     {
@@ -221,5 +214,22 @@ internal sealed class SliderWithBox<T> : IRowEditor<T>
         if (typeof(T) == typeof(int)) return (T)(object)(int)Math.Round(d);
         if (typeof(T) == typeof(double)) return (T)(object)(double)d;
         return (T)(object)d;
+    }
+}
+
+/// <summary>What the number box accepts (docs/SETTINGS.md 6).</summary>
+internal static class NumberEntry
+{
+    /// <summary>
+    /// A number as typed in <paramref name="culture"/>: a sign and that culture's decimal separator, no thousands
+    /// separators (in de-DE "12.4" is not 124: a group separator would turn a mistyped decimal into a much larger number).
+    /// Null for anything else, which restores the current value.
+    /// </summary>
+    public static decimal? Parse(string? text, CultureInfo culture)
+    {
+        ArgumentNullException.ThrowIfNull(culture);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        const NumberStyles style = NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite | NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
+        return decimal.TryParse(text.Trim(), style, culture, out var v) ? v : null;
     }
 }

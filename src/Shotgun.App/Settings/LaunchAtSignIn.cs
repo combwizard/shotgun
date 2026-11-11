@@ -61,15 +61,19 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
     private readonly SettingsService _service;
     private readonly IStartupRegistration _registration;
     private readonly string _exePath;
+    private readonly Action<StartupState>? _stateRead;
     private Action? _changed;
     private int _ownCommits;
 
-    public LaunchAtSignInSource(SettingsService service, IStartupRegistration registration, string exePath)
+    /// <param name="stateRead">Told every state read from the registration (the host keeps the attention hub's entry
+    /// for launch at sign-in current with it).</param>
+    public LaunchAtSignInSource(SettingsService service, IStartupRegistration registration, string exePath, Action<StartupState>? stateRead = null)
     {
         _service = service ?? throw new ArgumentNullException(nameof(service));
         _registration = registration ?? throw new ArgumentNullException(nameof(registration));
         ArgumentException.ThrowIfNullOrEmpty(exePath);
         _exePath = exePath;
+        _stateRead = stateRead;
         Current = service.Current.General.LaunchAtSignIn;
     }
 
@@ -140,6 +144,7 @@ internal sealed class LaunchAtSignInSource : IValueSource<bool>
         State = state;
         bool changed = Current != state.ForThisExe;
         Current = state.ForThisExe;
+        SafeInvoke.Each(_stateRead, state, "launch at sign-in: state read");
         if (_service.Current.General.LaunchAtSignIn != state.ForThisExe)
         {
             await _service.UpdateAsync(s => s with { General = s.General with { LaunchAtSignIn = state.ForThisExe } }, "launch at sign-in: synced to the registration", ChangeOrigin.Sync);

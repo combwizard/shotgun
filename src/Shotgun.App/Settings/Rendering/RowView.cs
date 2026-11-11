@@ -1,9 +1,12 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Shotgun.App.Settings.Editors;
 using Shotgun.App.Settings.Pages;
 using Shotgun.App.Shell;
@@ -74,7 +77,7 @@ internal abstract class RowView : IDisposable
 
     public Severity? MessageSeverity { get; private set; }
 
-    /// <summary>The row's status provider's attention (it feeds the section's "On this page" dot), or none.</summary>
+    /// <summary>The row's status provider's attention (it feeds the section's "On this page" dot and the rail), or none.</summary>
     public virtual Attention StatusAttention => Attention.None;
 
     /// <summary>Raised on the UI thread when <see cref="StatusAttention"/> may have changed.</summary>
@@ -146,8 +149,8 @@ internal abstract class RowView : IDisposable
 
 /// <summary>
 /// A row that is not a setting (About, the spool), in the same style. A control that is also an
-/// <see cref="IStatusProvider"/> (the spool's) puts its message under the row and its attention on the section's dot,
-/// and is disposed with the row.
+/// <see cref="IStatusProvider"/> (the spool's) puts its message under the row and its attention on the section's dot
+/// and the rail. The control is disposed with the row when it is <see cref="IDisposable"/>.
 /// </summary>
 internal sealed class InfoRowView : RowView
 {
@@ -170,7 +173,21 @@ internal sealed class InfoRowView : RowView
 
     public Control Control => _control;
 
-    public override Control? FocusTarget => _control.Focusable ? _control : null;
+    /// <summary>
+    /// What a deep link focuses: the control itself when it takes the focus; else its enabled accent button (the row's
+    /// main action, Retry now), else its first enabled button; null when none is shown (the spool with nothing waiting).
+    /// </summary>
+    public override Control? FocusTarget
+    {
+        get
+        {
+            if (_control.Focusable) return _control;
+            var buttons = _control.GetLogicalDescendants().OfType<Button>()
+                .Where(b => b.IsVisible && b.IsEffectivelyEnabled && b.Focusable && b.GetLogicalAncestors().OfType<Control>().All(a => a.IsVisible))
+                .ToList();
+            return buttons.FirstOrDefault(b => b.Classes.Contains("accent")) ?? buttons.FirstOrDefault();
+        }
+    }
 
     public override Attention StatusAttention => _status?.Attention ?? Attention.None;
 
@@ -181,6 +198,7 @@ internal sealed class InfoRowView : RowView
             _status.Changed -= OnStatusChanged;
             _status.Dispose();
         }
+        if (!ReferenceEquals(_control, _status) && _control is IDisposable d) d.Dispose();
         base.Dispose();
     }
 
@@ -198,9 +216,12 @@ internal sealed class InfoRowView : RowView
 
 /// <summary>
 /// A setting's row: reads and writes through the row's value source, validates (an invalid value keeps the last valid
-/// one), records each committed change into the window's history (docs/SETTINGS.md 4.4), disables itself while its
-/// own gated change is pending and while <c>EnabledWhen</c> is false (45 % opacity, no input), and offers reset to
-/// default when the value differs from it.
+/// one), records each committed change into the window's history (docs/SETTINGS.md 4.4) and offers reset to default
+/// when the value differs from it. It takes no input while <c>EnabledWhen</c> is false (45 % opacity), while its own
+/// commit has not completed at once (a gate answering, a read of the Run key), and while an undo or redo that did not
+/// complete at once runs. Commits of one row run one after another. A row that stops taking input keeps the keyboard
+/// focus it had: the focused element is remembered and gets the focus back when the row takes input again, and a
+/// control that hides itself (reset) hands the focus to the row's control first.
 /// </summary>
 internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
 {
@@ -213,8 +234,10 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
     private readonly IStatusProvider? _status;
     private Validation? _entryMessage;
     private Validation? _commitMessage;
-    private bool _busy;
+    private int _awaiting;
     private bool _enabled = true;
+    private IInputElement? _focusToRestore;
+    private bool _focusWasVisible;
     private Task _pending = Task.CompletedTask;
 
     public SettingRowView(SettingRow row, SettingDescriptor<T> descriptor, ScreenContext context, bool first) : base(row, first)
@@ -237,7 +260,7 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         _reset = new Button
         {
             Classes = { "icon", "reset" },
-            Content = Ui.Glyph("", 12, "TextSecondary"),
+            Content = Ui.Glyph("", 12, "TextSecondary"), // Refresh
             Margin = new Thickness(8, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -253,7 +276,7 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
             _status.Changed += OnStatusChanged;
         }
         _source.Changed += OnSourceChanged;
-        context.Settings.GatePendingChanged += OnGatePendingChanged;
+        context.HistoryStepPending.Changed += OnHistoryStepChanged;
         UpdateReset();
         OnSettingsChanged(context.Settings.Current);
         UpdateMessage();
@@ -267,7 +290,7 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
 
     public IRowEditor Editor => _editor;
 
-    /// <summary>The typed editor, when it can be driven (every generic editor and <c>PaletteField</c>).</summary>
+    /// <summary>The typed editor, when it can be driven (every generic editor and the bespoke fields).</summary>
     public IRowEditor<T>? TypedEditor => _typedEditor;
 
     public Button ResetButton => _reset;
@@ -278,7 +301,8 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
     /// <summary>Visible and usable: the value differs from the default (hidden without changing the layout otherwise).</summary>
     public bool ResetShown => _reset.IsHitTestVisible;
 
-    public bool IsRowEnabled => _enabled && !(_busy && _context.Settings.IsGatePending);
+    /// <summary>The row takes input: <c>EnabledWhen</c> holds, no commit of its own is waiting, no undo or redo is waiting.</summary>
+    public bool IsRowEnabled => _enabled && _awaiting == 0 && !_context.HistoryStepPending.IsSet;
 
     /// <summary>Completes when this row's last commit has finished (harness).</summary>
     public Task Pending => _pending;
@@ -289,10 +313,14 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
 
     public async Task<CommitResult> CommitAsync(T value, object? group = null)
     {
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending = tcs.Task;
+        var previous = _pending;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending = done.Task;
         try
         {
+            // One commit at a time: a second one (Enter, then the focus leaving a box) waits for the one before and
+            // decides on what that one left. The row takes no input meanwhile, so a person cannot start one.
+            if (!previous.IsCompleted) await previous;
             var validation = Descriptor.Validate?.Invoke(value);
             if (validation is { Severity: Severity.Error })
             {
@@ -302,23 +330,34 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
             }
             _entryMessage = null;
             var before = _source.Current;
-            _busy = true;
-            var commit = _source.CommitAsync(value, ChangeOrigin.Ui);
-            if (!commit.IsCompleted) UpdateEnabled();
             CommitResult result;
             try
             {
-                result = await commit;
+                var commit = _source.CommitAsync(value, ChangeOrigin.Ui);
+                if (commit.IsCompleted)
+                {
+                    // Completed at once (no gate, or a gate that answered synchronously): the row never stopped taking
+                    // input, so the focus stays where it is.
+                    result = commit.Result;
+                }
+                else
+                {
+                    _awaiting++;
+                    UpdateEnabled();
+                    try
+                    {
+                        result = await commit;
+                    }
+                    finally
+                    {
+                        _awaiting--;
+                    }
+                }
             }
             catch (Exception ex)
             {
                 Log.Warn($"settings: {Descriptor.Key} could not be changed", ex);
                 result = CommitResult.Refused(ex.Message);
-            }
-            finally
-            {
-                _busy = false;
-                UpdateEnabled();
             }
             if (result.Applied)
             {
@@ -332,11 +371,12 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
             }
             UpdateMessage();
             UpdateReset();
+            UpdateEnabled();
             return result;
         }
         finally
         {
-            tcs.TrySetResult();
+            done.TrySetResult();
         }
     }
 
@@ -359,6 +399,8 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         if (enabled == _enabled) return;
         _enabled = enabled;
         UpdateEnabled();
+        // A row that is off raises no attention (an unreachable folder while saving to a folder is off).
+        if (_status != null) RaiseStatusChanged();
     }
 
     public override void OnScreenHidden() => (_editor as IRowEditorLifetime)?.OnScreenHidden();
@@ -367,7 +409,7 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
     {
         (_editor as IDisposable)?.Dispose();
         _source.Changed -= OnSourceChanged;
-        _context.Settings.GatePendingChanged -= OnGatePendingChanged;
+        _context.HistoryStepPending.Changed -= OnHistoryStepChanged;
         if (_status != null)
         {
             _status.Changed -= OnStatusChanged;
@@ -430,15 +472,7 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         ValueChanged?.Invoke();
     }
 
-    private void OnGatePendingChanged()
-    {
-        if (!Dispatcher.UIThread.CheckAccess())
-        {
-            Dispatcher.UIThread.Post(OnGatePendingChanged);
-            return;
-        }
-        UpdateEnabled();
-    }
+    private void OnHistoryStepChanged() => UpdateEnabled();
 
     private void OnStatusChanged()
     {
@@ -451,20 +485,54 @@ internal sealed class SettingRowView<T> : RowView, IRowBinding<T>, IRefusable
         RaiseStatusChanged();
     }
 
-    public override Attention StatusAttention => _status?.Attention ?? Attention.None;
+    public override Attention StatusAttention => _enabled ? _status?.Attention ?? Attention.None : Attention.None;
 
     private void UpdateEnabled()
     {
         bool on = IsRowEnabled;
-        bool hadFocus = View.IsKeyboardFocusWithin;
-        View.IsEnabled = on;
         View.Opacity = _enabled ? 1 : 0.45;
-        if (on && hadFocus) Ui.FocusControl(_editor.FocusTarget);
+        // A row that takes no input only for a moment (its commit, an undo) looks the same; one that is off is dimmed.
+        View.Classes.Set("inert", !on);
+        if (on == View.IsEnabled) return;
+        if (!on && Ui.FocusedIn(View) is { } focused)
+        {
+            // Disabling the row takes the keyboard focus away from its control (Avalonia 12, FRICTION P13-15); it comes
+            // back when the row takes input again, unless the person has moved it meanwhile.
+            _focusToRestore = focused;
+            _focusWasVisible = Ui.IsFocusVisible(focused);
+        }
+        View.IsEnabled = on;
+        if (on && _focusToRestore is { } restore)
+        {
+            _focusToRestore = null;
+            RestoreFocus(restore, _focusWasVisible);
+        }
+    }
+
+    private void RestoreFocus(IInputElement element, bool visible)
+    {
+        var top = TopLevel.GetTopLevel(View);
+        var now = top?.FocusManager?.GetFocusedElement();
+        // Moved elsewhere meanwhile (a click on another row, Tab from the window): leave it there.
+        if (now != null && !ReferenceEquals(now, element) && !ReferenceEquals(now, top)) return;
+        var method = visible ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+        if (element is Control c && c.IsEffectivelyVisible && c.IsEffectivelyEnabled && c.Focusable && c.IsAttachedToVisualTree() && c.GetVisualAncestors().Contains(View))
+        {
+            c.Focus(method);
+            return;
+        }
+        if (FocusTarget is { } target) Ui.FocusControl(target, method);
     }
 
     private void UpdateReset()
     {
         bool show = !EqualityComparer<T>.Default.Equals(_source.Current, Descriptor.Default);
+        if (!show)
+        {
+            // Reset pressed with the keyboard: the focus goes to the row's control before the button hides itself.
+            if (_editor.FocusTarget is { } target) Ui.HandOverFocus(_reset, target);
+            if (ReferenceEquals(_focusToRestore, _reset)) _focusToRestore = _editor.FocusTarget;
+        }
         // Hidden without changing the layout: the column keeps its width.
         _reset.Opacity = show ? 1 : 0;
         _reset.IsHitTestVisible = show;

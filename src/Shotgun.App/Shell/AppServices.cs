@@ -53,11 +53,29 @@ internal sealed class AppServices
 
     public bool ReducedMotion => _host.ReducedMotion;
 
-    public bool IsAutomated => _host.Options.IsAutomated;
-
     // ---- capture
 
     public string CaptureBackendName => _host.CaptureBackend.Name;
+
+    /// <summary>
+    /// The backend asked for and, when they differ, the one that read the last frame (the start-up warm-up counts):
+    /// "GDI", "auto, the last capture used DXGI", "auto, nothing captured yet". A field read, no capture.
+    /// </summary>
+    public string CaptureBackendDescription => DescribeBackend(_host.CaptureBackend.Name, _host.CaptureBackend.LastUsed);
+
+    /// <summary><see cref="CaptureBackendDescription"/> for a requested backend and the one last used (pure, tested).</summary>
+    public static string DescribeBackend(string requested, string? lastUsed)
+    {
+        static string Word(string b) => b switch
+        {
+            "gdi" => "GDI",
+            "dxgi" => "DXGI",
+            "mixed" => "DXGI and GDI",
+            _ => b,
+        };
+        if (lastUsed == null) return $"{requested}, nothing captured yet";
+        return string.Equals(requested, lastUsed, StringComparison.OrdinalIgnoreCase) ? Word(lastUsed) : $"{requested}, the last capture used {Word(lastUsed)}";
+    }
 
     /// <summary>The capture hotkey's registration; null when not registered (automated runs).</summary>
     public HotkeyRegistration? HotkeyStatus => _host.HotkeyStatus;
@@ -110,4 +128,10 @@ internal sealed class AppServices
 
     /// <summary>The HKCU Run key, or the profile-file fake in any isolated profile (CLAUDE.md rule 5).</summary>
     public IStartupRegistration StartupRegistration => _host.StartupRegistration;
+
+    /// <summary>The executable launch at sign-in registers.</summary>
+    public static string ExePath => Environment.ProcessPath ?? "Shotgun.exe";
+
+    /// <summary>A state just read from the registration: the host keeps the hub's launch-at-sign-in entry current.</summary>
+    public void ReportStartupState(StartupState state) => _host.ReportStartupState(state);
 }

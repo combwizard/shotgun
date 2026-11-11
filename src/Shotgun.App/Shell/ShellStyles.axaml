@@ -73,6 +73,12 @@
     <Setter Property="HorizontalAlignment" Value="Center" />
     <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
   </Style>
+  <!-- More screens than fit: chevrons where the rail's top group has items out of view -->
+  <Style Selector="TextBlock.railChevron">
+    <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+    <Setter Property="FontSize" Value="9" />
+    <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+  </Style>
   <Style Selector="ListBox.rail ListBoxItem:selected TextBlock.railGlyph, ListBox.rail ListBoxItem:selected TextBlock.railLabel">
     <Setter Property="Foreground" Value="{DynamicResource Accent}" />
   </Style>
@@ -139,10 +145,25 @@
     <Setter Property="Background" Value="{DynamicResource AccentHoverFill}" />
     <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBorder}" />
   </Style>
+  <!-- Selected: not by colour alone (5.1, 6). Like the rail's and "On this page"'s 2 px bar, the border goes to 2 px
+       (the padding gives back the pixel, so nothing moves), and a check mark shows beside the title. -->
+  <Style Selector="ListBox.choices ListBoxItem:selected">
+    <Setter Property="Padding" Value="11,9" />
+  </Style>
   <Style Selector="ListBox.choices ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
                    ListBox.choices ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentChoiceFill}" />
     <Setter Property="BorderBrush" Value="{DynamicResource AccentChoiceBorder}" />
+    <Setter Property="BorderThickness" Value="2" />
+  </Style>
+  <Style Selector="ListBox.choices TextBlock.choiceCheck">
+    <Setter Property="FontFamily" Value="{StaticResource SymbolFont}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+    <Setter Property="Opacity" Value="0" />
+  </Style>
+  <Style Selector="ListBox.choices ListBoxItem:selected TextBlock.choiceCheck">
+    <Setter Property="Opacity" Value="1" />
   </Style>
 
   <!-- ===================================================== segments -->
@@ -203,7 +224,6 @@
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="Padding" Value="18,16,18,6" />
   </Style>
-
   <!-- ===================================================== buttons -->
   <!-- Icon buttons: undo / redo (30 px), reset (26 px); transparent until hovered, radius 5 -->
   <Style Selector="Button.icon">
@@ -373,5 +393,21 @@
     <Setter Property="FontSize" Value="12" />
     <Setter Property="MinWidth" Value="0" />
     <Setter Property="Padding" Value="8,0" />
+  </Style>
+  <!-- A row that takes no input (off: 45 % opacity; busy for a moment: not dimmed) keeps its buttons' own look: the
+       window's disabled-button look (no fill, faint text) is for a button disabled in a row that takes input. -->
+  <Style Selector="Border.row.inert Button.text:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                   Border.row.inert Button.chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Bg3}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}" />
+  </Style>
+  <Style Selector="Border.row.inert Button.text.accent:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource TextOnAccent}" />
+  </Style>
+  <Style Selector="Border.row.inert Button.icon:disabled">
+    <Setter Property="Opacity" Value="1" />
   </Style>
 </Styles>

@@ -41,6 +41,8 @@ internal sealed class PageView : Grid, IDisposable
     private readonly StackPanel _cards;
     private readonly LeftColumn _cardsColumn;
     private bool _syncingAnchors;
+    private bool _userScrolling;
+    private bool _clearPosted;
     private bool _pinned;
     private bool _revealing;
     private double _windowWidth = double.NaN;
@@ -100,16 +102,27 @@ internal sealed class PageView : Grid, IDisposable
 
         foreach (var section in page.Sections) _sections.Add(BuildSection(section));
 
-        // Tracking, pinning and the user's own scrolling (wheel, keys, the scroll bar).
-        Scroller.ScrollChanged += (_, _) => Track();
-        Scroller.AddHandler(PointerWheelChangedEvent, (_, _) => Unpin(), RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Tracking, pinning and the user's own scrolling (wheel, keys, the scroll bar). A pinned highlight lets go only
+        // when the offset really moves because of the person: a key that goes to a control (Space on a switch, arrows in
+        // a list) and moves nothing, or a page too short to scroll, keeps it.
+        Scroller.ScrollChanged += (_, e) =>
+        {
+            if (_userScrolling && Math.Abs(e.OffsetDelta.Y) > 0.01) Unpin();
+            Track();
+        };
+        Scroller.AddHandler(PointerWheelChangedEvent, (_, _) => MarkUserScrolling(), RoutingStrategies.Tunnel, handledEventsToo: true);
         Scroller.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key is Key.PageDown or Key.PageUp or Key.Down or Key.Up or Key.Home or Key.End or Key.Space) Unpin();
+            if (e.Key is Key.PageDown or Key.PageUp or Key.Down or Key.Up or Key.Home or Key.End or Key.Space) MarkUserScrolling();
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         Scroller.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            if (e.Source is Visual v && v.FindAncestorOfType<ScrollBar>(includeSelf: true) != null) Unpin();
+            if (e.Source is Visual v && v.FindAncestorOfType<ScrollBar>(includeSelf: true) != null) MarkUserScrolling();
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Scroller.AddHandler(PointerMovedEvent, (_, e) =>
+        {
+            // Dragging the scroll bar's thumb: every move is the person's.
+            if (e.Source is Visual v && v.FindAncestorOfType<ScrollBar>(includeSelf: true) != null && e.GetCurrentPoint(v).Properties.IsLeftButtonPressed) MarkUserScrolling();
         }, RoutingStrategies.Tunnel, handledEventsToo: true);
         _anchors.SelectionChanged += (_, _) =>
         {
@@ -148,6 +161,12 @@ internal sealed class PageView : Grid, IDisposable
 
     public bool DotShown(string sectionId) => Find(sectionId).Dot.IsVisible;
 
+    /// <summary>The "On this page" entry's automation help text: its dot's reason, or null (harness).</summary>
+    public string? EntryHelpText(string sectionId) => Avalonia.Automation.AutomationProperties.GetHelpText(Find(sectionId).Entry);
+
+    /// <summary>The "On this page" entry of a section (harness).</summary>
+    public ListBoxItem EntryOf(string sectionId) => Find(sectionId).Entry;
+
     public string? SectionMessage(string sectionId) => Find(sectionId).Message.IsVisible ? Find(sectionId).Message.Text : null;
 
     /// <summary>Each section's top in the scrolled content.</summary>
@@ -181,6 +200,30 @@ internal sealed class PageView : Grid, IDisposable
         _pinned = false;
         Dispatcher.UIThread.Post(Track, DispatcherPriority.Background);
     }
+
+    /// <summary>
+    /// Input that may scroll (a wheel turn, a scrolling key, the scroll bar): a change of the offset until this input has
+    /// been handled, its layout pass included, is the person's and unpins the highlight. Cleared at background priority,
+    /// after the layout that a key's bring-into-view runs in.
+    /// </summary>
+    private void MarkUserScrolling()
+    {
+        _userScrolling = true;
+        if (_clearPosted) return;
+        _clearPosted = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _userScrolling = false;
+            _clearPosted = false;
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>The worst attention of the page's rows' status providers (a row that is off raises none): the screen
+    /// folds it into the rail's dot, so a section's dot never shows without the rail's.</summary>
+    public Attention RowsAttention => _rows.Values.Aggregate(Attention.None, (a, r) => Attention.Worst(a, r.StatusAttention));
+
+    /// <summary>Raised when <see cref="RowsAttention"/> may have changed.</summary>
+    public event Action? RowsAttentionChanged;
 
     /// <summary>The window's width decides the "On this page" column and the side padding (docs/SETTINGS.md 2.1).</summary>
     public void ApplyWindowWidth(double width)
@@ -238,7 +281,7 @@ internal sealed class PageView : Grid, IDisposable
                 _ => throw new InvalidOperationException($"unknown row type {row.GetType().Name}"),
             };
             if (!_rows.TryAdd(row.Id, view)) throw new InvalidOperationException($"the row '{row.Id}' is on the page '{_page.Id}' twice");
-            view.StatusChanged += RefreshDots;
+            view.StatusChanged += OnRowStatusChanged;
             body.Children.Add(view.View);
             first = false;
         }
@@ -376,6 +419,12 @@ internal sealed class PageView : Grid, IDisposable
         if (AttentionHub.ScreenOf(key) == _page.Id) RefreshDots();
     }
 
+    private void OnRowStatusChanged()
+    {
+        RefreshDots();
+        RowsAttentionChanged?.Invoke();
+    }
+
     private void RefreshDots()
     {
         foreach (var s in _sections)
@@ -391,6 +440,8 @@ internal sealed class PageView : Grid, IDisposable
             s.Dot.IsVisible = !a.IsNone;
             Ui.Bind(s.Dot, Shape.FillProperty, a.Level == AttentionLevel.Error ? "Error" : "Warning");
             ToolTip.SetTip(s.Entry, a.IsNone ? null : $"{s.Section.Heading}: {a.Reason}");
+            // Not by colour or a tooltip alone: a screen reader reads the reason with the entry.
+            Avalonia.Automation.AutomationProperties.SetHelpText(s.Entry, a.Describe());
         }
     }
 

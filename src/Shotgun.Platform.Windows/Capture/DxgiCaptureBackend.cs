@@ -54,6 +54,11 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
 
     public string Name => CaptureBackendSelection.ToFlag(Request);
 
+    private volatile string? _lastUsed;
+
+    /// <summary>What read the last frame (the warm-up's included): "gdi", "dxgi" or "mixed"; null before the first.</summary>
+    public string? LastUsed => _lastUsed;
+
     /// <summary>DXGI_ERROR_ACCESS_LOST seen so far (real or simulated), each answered by a GDI fallback and a recreate.</summary>
     public int AccessLostCount => Volatile.Read(ref _accessLostCount);
 
@@ -88,6 +93,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
         {
             var g = _gdi.CaptureVirtualScreen(monitors, tileReady);
             Log.Info($"capture {Name}: every output planned GDI (plan {tPlan:F2} ms)");
+            _lastUsed = "gdi";
             return new CapturedFrame(g.Pixels, g.Bounds, g.Monitors, "gdi") { Outputs = g.Outputs, DurationMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds };
         }
 
@@ -193,6 +199,7 @@ public sealed class DxgiCaptureBackend : ICaptureBackend, IDisposable
         double total = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         Log.Info($"capture {Name}: {bounds} in {total:F2} ms ({work.Count} threads, plan {tPlan:F2} ms, keep {Keep}); " +
                  string.Join("; ", ordered.Select(r => $"{ShortName(r.DeviceName)} {r.Method}{(r.Method != r.Planned ? $" (planned {r.Planned}: {r.FallbackReason})" : "")} {r.Ms:F1} ms [{r.Detail}]")));
+        _lastUsed = backend;
         return new CapturedFrame(frame.Pixels, bounds, monitors, backend) { Outputs = ordered, DurationMs = total };
     }
 

@@ -55,7 +55,7 @@ internal static class ThemeSelfTest
             r["windows_accent"] = os is { } o ? Palette.Hex(o) : "unknown";
             r["candidates"] = AccentCandidates.All.Select(c => c.ToString()).ToList();
 
-            CheckContrast(checks);
+            CheckContrast(checks, r);
             CheckChromeIsSolid(host, checks);
 
             window = new SampleSheetWindow();
@@ -165,21 +165,35 @@ internal static class ThemeSelfTest
 
     // ------------------------------------------------------------------ contrast (from the token values)
 
-    private static void CheckContrast(List<string> checks)
+    /// <summary>
+    /// Every accent candidate, both themes, on the surfaces the window really uses (ContrastRules). The accent in use
+    /// must pass; the other candidates are reported with what fails, for the day the accent is chosen again.
+    /// </summary>
+    private static void CheckContrast(List<string> checks, HarnessResult r)
     {
+        var failing = new List<string>();
         foreach (var candidate in AccentCandidates.All)
         {
+            var problems = new List<string>();
             foreach (var p in new[] { Palette.Dark(candidate.Dark), Palette.Light(candidate.Light) })
             {
                 string tag = $"{candidate.Name} {(p.Variant == ThemeVariant.Dark ? "dark" : "light")}";
                 var pairs = ContrastRules.Pairs(p).ToList();
-                var failures = pairs.Where(x => x.Ratio < ContrastRules.Minimum).ToList();
-                Require(failures.Count == 0, $"{tag}: below {ContrastRules.Minimum}:1: {string.Join("; ", failures)}");
-                var worst = pairs.MinBy(x => x.Ratio)!;
+                var failures = pairs.Where(x => !x.Passes).ToList();
+                problems.AddRange(failures.Select(f => $"{tag}: {f}"));
+                var worst = pairs.Where(x => x.Minimum == ContrastRules.Minimum).MinBy(x => x.Ratio)!;
                 var onAccent = pairs.First(x => x.Text == "TextOnAccent" && x.Background == "Accent");
-                checks.Add($"contrast {tag}: {pairs.Count} pairs at {ContrastRules.Minimum}:1 or more; lowest {worst}; {onAccent}");
+                var disabled = pairs.First(x => x.Minimum == ContrastRules.DisabledMinimum);
+                checks.Add($"contrast {tag}: {pairs.Count - failures.Count} of {pairs.Count} pairs pass; lowest text {worst}; {onAccent}; disabled button {disabled}");
             }
+            if (problems.Count == 0) continue;
+            failing.Add($"{candidate.Name} ({string.Join("; ", problems)})");
+            Require(candidate != AccentCandidates.Default, $"the accent in use fails contrast: {string.Join("; ", problems)}");
         }
+        r["contrast_failing_candidates"] = failing;
+        checks.Add(failing.Count == 0
+            ? $"contrast: every accent candidate ({string.Join(", ", AccentCandidates.All.Select(c => c.Name))}) passes on every surface it is used on"
+            : $"contrast: the accent in use ({AccentCandidates.Default.Name}) passes; candidates that fail: {string.Join(" | ", failing)}");
     }
 
     // ------------------------------------------------------------------ Fluent re-coloured with the Shotgun accent

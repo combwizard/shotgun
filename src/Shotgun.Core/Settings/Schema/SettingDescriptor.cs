@@ -88,6 +88,14 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
     /// null: the choice's label, the number with its unit, or the value's own text.</summary>
     public Func<T, string>? Format { get; init; }
 
+    /// <summary>
+    /// Values of the setting's own domain that <see cref="Choices"/> and <see cref="Range"/> do not describe (a file
+    /// name pattern, the palette's colours). The lens laws are checked on them, and the schema self-test sets each one
+    /// through the row's control. Values that depend on where the app runs (a folder in the test profile, the probe
+    /// chords of a test run) are not here: the self-test takes those from the row's editor type.
+    /// </summary>
+    public IReadOnlyList<T>? Samples { get; init; }
+
     public override TResult Accept<TResult>(ISettingVisitor<TResult> visitor)
     {
         ArgumentNullException.ThrowIfNull(visitor);
@@ -121,6 +129,10 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
         if (Choices != null)
         {
             foreach (var c in Choices) yield return c.Value;
+        }
+        if (Samples != null)
+        {
+            foreach (var s in Samples) yield return s;
         }
         if (current is bool b) yield return (T)(object)!b;
         if (Range is { } r)

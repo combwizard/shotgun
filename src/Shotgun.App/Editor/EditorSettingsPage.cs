@@ -24,6 +24,7 @@ internal static class EditorSettingsPage
         EditorSettings.AccentColor)
     {
         Validate = v => EditorPalette.Normalize(v) == v ? null : new Validation(Severity.Error, "Pick one of the palette's colours."),
+        Samples = EditorPalette.Keys,
         Keywords = ["color", "colour", "palette", "annotation"],
     };
 
@@ -37,8 +38,6 @@ internal static class EditorSettingsPage
         Choices = [new(StrokeSize.Small, "Thin", null), new(StrokeSize.Medium, "Medium", null), new(StrokeSize.Large, "Thick", null)],
         Keywords = ["width", "size", "thickness", "line"],
     };
-
-    public static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [DefaultColor, DefaultStroke];
 
     public static SettingsPage Build() => new(Id, "Editor", "Annotation defaults",
         "What a new annotation starts with. The editor also remembers the last colour and stroke you pick, so these change as you work.",

@@ -474,12 +474,20 @@ internal sealed class AppHost : IDisposable
         };
 
         // The main window's screens (docs/SETTINGS.md 2.3): factories only, nothing is built before the window opens.
-        // Rail order: Capture, Output, Editor, General, and Status at the bottom.
-        Screens.Add(new ScreenRegistration(CaptureSettingsPage.Id, 10, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(CaptureSettingsPage.Build(), Attention)));
-        Screens.Add(new ScreenRegistration(OutputSettingsPage.Id, 20, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(OutputSettingsPage.Build(), Attention)));
-        Screens.Add(new ScreenRegistration(EditorSettingsPage.Id, 30, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(EditorSettingsPage.Build(), Attention)));
-        Screens.Add(new ScreenRegistration(GeneralSettingsPage.Id, 40, AtBottom: false, () => new Settings.Rendering.SettingsPageScreen(GeneralSettingsPage.Build(), Attention)));
-        Screens.Add(new ScreenRegistration(StatusScreen.Id, 100, AtBottom: true, () => new StatusScreen(Attention)));
+        // Rail order: Capture, Output, Editor, General, and Status at the bottom (AppScreens).
+        AppScreens.RegisterAll(Screens, Attention);
+
+        // Reactor: the save folder's attention follows Save to a folder and the folder while the window is open (none
+        // while saving is off); with the window closed nothing checks, and the next open checks again.
+        SettingsService.Changed += c =>
+        {
+            if (c.Before.Output.SaveToFolder == c.After.Output.SaveToFolder && c.Before.Output.SaveFolder == c.After.Output.SaveFolder) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!Settings.Output.SaveToFolder) Attention.Set(FolderAttentionKey, Shell.Attention.None);
+                else if (_mainWindow != null) _ = CheckSaveFolderAttentionAsync();
+            });
+        };
     }
 
     /// <summary>Remembers the editor's colour and stroke size across sessions (V1.md 1.4).</summary>
@@ -899,7 +907,7 @@ internal sealed class AppHost : IDisposable
             {
                 var target = Spool.Snapshot().FirstOrDefault(i => string.Equals(i.ImagePath, final.Location, StringComparison.OrdinalIgnoreCase))?.TargetFolder ?? Folder.TargetFolder;
                 toast = Make(ToastKind.Pending, "Saved locally, will retry", "Could not reach " + target,
-                    (final.Error ?? "The folder is not reachable") + ". Shotgun keeps trying." + (clipNote != null ? " " + clipNote + "." : ""),
+                    (final.Error ?? "The folder cannot be reached") + ". Shotgun keeps trying." + (clipNote != null ? " " + clipNote + "." : ""),
                     final.Location, [new ToastAction("Open spool folder", () => OpenSpoolFolder(final.Location))]);
             }
             else
@@ -987,11 +995,67 @@ internal sealed class AppHost : IDisposable
         {
             status = FolderStatus.Unreachable;
         }
-        // The current save folder's reachability is attention for Output (docs/SETTINGS.md 2.5).
+        // The current save folder's reachability is attention for Output (docs/SETTINGS.md 2.5), but not while saving to a
+        // folder is off: nothing waits for it then.
         if (string.Equals(folder, SaveFolder, StringComparison.OrdinalIgnoreCase))
-            Attention.Set("output#folder", status == FolderStatus.Unreachable ? Shell.Attention.Warning("The save folder is not reachable right now") : Shell.Attention.None);
+        {
+            Attention.Set(FolderAttentionKey, Settings.Output.SaveToFolder && status == FolderStatus.Unreachable
+                ? Shell.Attention.Warning(FolderReachability.UnreachableReason) : Shell.Attention.None);
+        }
         return status;
     }
+
+    /// <summary>The hub's key for the save folder's reachability.</summary>
+    public const string FolderAttentionKey = "output#folder";
+
+    /// <summary>The save folder's attention, checked again (bounded, on a worker); none while saving to a folder is off.</summary>
+    private async Task CheckSaveFolderAttentionAsync()
+    {
+        if (!Settings.Output.SaveToFolder)
+        {
+            Attention.Set(FolderAttentionKey, Shell.Attention.None);
+            return;
+        }
+        await CheckFolderAsync(SaveFolder); // pushes FolderAttentionKey
+    }
+
+    /// <summary>Launch at sign-in's attention from the registration (read on a worker; the hub is set on the UI thread).</summary>
+    private async Task CheckStartupAttentionAsync()
+    {
+        try
+        {
+            var state = await Task.Run(() => StartupRegistration.Query(AppServices.ExePath));
+            ReportStartupState(state);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Log.Warn("settings: could not read the launch-at-sign-in state for its attention", ex);
+        }
+    }
+
+    /// <summary>A state read from the registration (by the row's source, or when the window opens): one Windows will not
+    /// use (another copy, turned off in Task Manager) needs attention on General.</summary>
+    public void ReportStartupState(StartupState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ReportStartupState(state));
+            return;
+        }
+        Attention.Set(GeneralSettingsPage.StartupAttentionKey, GeneralSettingsPage.StartupAttention(state));
+    }
+
+    /// <summary>
+    /// What lives outside the window and shows on its rail, checked once when the window opens (never before, never on
+    /// the UI thread, bounded): the save folder's reachability and launch at sign-in. While the window is open the
+    /// existing mechanisms keep them current (the folder row and the Status screen, the reactor above, the row's
+    /// registration reads).
+    /// </summary>
+    private Task CheckWindowAttentionAsync() => Task.WhenAll(CheckSaveFolderAttentionAsync(), CheckStartupAttentionAsync());
+
+    /// <summary>Completes when the checks started by the last opening of the window have finished (harness).</summary>
+    public Task WindowOpenChecks { get; private set; } = Task.CompletedTask;
 
     // ------------------------------------------------------------------ windows and folders
 
@@ -1041,13 +1105,28 @@ internal sealed class AppHost : IDisposable
             MemoryTrim.Schedule();
         };
         _mainWindow = w;
+        BeforeMainWindowShown?.Invoke(w);
+        if (activate && !Options.IsAutomated)
+        {
+            // A window opened for a person (a second launch, a toast) may stay behind the foreground window (Windows'
+            // foreground lock): once it is on screen it asks for the foreground, and flashes its taskbar button if refused.
+            w.FirstFramePresented += () =>
+            {
+                if (Dwm.Foreground() != w.Hwnd) w.ComeToFront();
+            };
+        }
         w.Show();
         // Before the first frame: the opening screen (and a deep link's scroll position) is what that frame shows.
         w.OpenLink(link, state.LastScreen);
         Log.Info($"settings: opened{(link != null ? $" at '{link}'" : "")}");
+        // What lives outside the window and shows on its rail: checked now that it is open (docs/SETTINGS.md 2.5).
+        WindowOpenChecks = CheckWindowAttentionAsync();
         SettingsShown?.Invoke(w);
         return w;
     }
+
+    /// <summary>Harness: called with a new main window before it is shown (the first-frame fallback check).</summary>
+    public Action<MainWindow>? BeforeMainWindowShown { get; set; }
 
     /// <summary>Raised on every <see cref="ShowSettings"/>, with the window opened or brought forward (harness).</summary>
     public event Action<MainWindow>? SettingsShown;

@@ -30,7 +30,6 @@ namespace Shotgun.App.Shell;
 /// shown once its first frame is drawn. Screens are created with the window and their views on the first visit; all
 /// of it is disposed when the window closes.
 /// </summary>
-[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "The window-closed token source is cancelled and disposed when the window closes (OnClosed); a window is not IDisposable.")]
 internal sealed class MainWindow : Window
 {
     public const double DefaultWidth = 1100;
@@ -40,15 +39,19 @@ internal sealed class MainWindow : Window
     public const double TopBarHeight = 48;
     public const double RailWidth = 72;
     public const double FadeSeconds = 0.18;
+    private const double RailTopMargin = 6;
+    private const double RailBottomMargin = 10;
 
     private readonly ScreenRegistry _registry;
     private readonly SettingsService _settings;
     private readonly AppServices _services;
     private readonly SettingsHistory _history = new();
-    private readonly CancellationTokenSource _closed = new();
+    private readonly PendingFlag _historyStep = new();
     private readonly ScreenContext _context;
     private readonly List<ScreenEntry> _entries = [];
     private readonly ListBox _rail;
+    private readonly TextBlock _railUp;
+    private readonly TextBlock _railDown;
     private readonly Panel _content;
     private readonly Grid _root;
     private readonly Border _dragArea;
@@ -61,6 +64,7 @@ internal sealed class MainWindow : Window
     private ScreenEntry? _current;
     private bool _syncingRail;
     private bool _firstFrameSeen;
+    private IDisposable? _firstFrameFallback;
     private Size _normalSize;
     private WindowState _restoreState = WindowState.Normal;
 
@@ -70,7 +74,7 @@ internal sealed class MainWindow : Window
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         ArgumentNullException.ThrowIfNull(state);
-        _context = new ScreenContext(settings, _history, services, _closed.Token);
+        _context = new ScreenContext(settings, _history, services, _historyStep);
 
         Title = "Shotgun";
         Icon = TrayIconRenderer.AppIcon;
@@ -140,12 +144,20 @@ internal sealed class MainWindow : Window
         {
             Classes = { "rail" },
             SelectionMode = SelectionMode.Single,
-            ItemsPanel = new FuncTemplate<Panel?>(() => new RailPanel()),
+            ItemsPanel = new FuncTemplate<Panel?>(() =>
+            {
+                var panel = new RailPanel();
+                panel.OverflowChanged += () => UpdateRailChevrons(panel);
+                return panel;
+            }),
             VerticalAlignment = VerticalAlignment.Stretch,
-            Margin = new Thickness(0, 6, 0, 10),
+            Margin = new Thickness(0, RailTopMargin, 0, RailBottomMargin),
         };
         Avalonia.Automation.AutomationProperties.SetName(_rail, "Screens");
-        var railHost = new Border { Width = RailWidth, Child = _rail };
+        // More screens than fit: a chevron above and below the top group says that the rail scrolls (wheel, arrows).
+        _railUp = new TextBlock { Text = "", Classes = { "railChevron" }, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false, IsVisible = false, Margin = new Thickness(0, 0, 6, 0) };
+        _railDown = new TextBlock { Text = "", Classes = { "railChevron" }, VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false, IsVisible = false };
+        var railHost = new Border { Width = RailWidth, Child = new Panel { Children = { _rail, _railUp, _railDown } } };
         Ui.Bind(railHost, Border.BackgroundProperty, "Bg1");
         _content = new Panel { ClipToBounds = true };
         Ui.Bind(_content, Panel.BackgroundProperty, "Bg2");
@@ -315,9 +327,35 @@ internal sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ undo and redo (docs/SETTINGS.md 4.4)
 
-    public async Task<HistoryResult> UndoAsync() => AfterHistory(_settings.IsGatePending ? HistoryResult.Busy : await _history.UndoAsync());
+    public Task<HistoryResult> UndoAsync() => StepAsync(undo: true);
 
-    public async Task<HistoryResult> RedoAsync() => AfterHistory(_settings.IsGatePending ? HistoryResult.Busy : await _history.RedoAsync());
+    public Task<HistoryResult> RedoAsync() => StepAsync(undo: false);
+
+    /// <summary>Whether an undo or redo that did not complete at once is running (every row takes no input meanwhile).</summary>
+    public bool IsHistoryStepPending => _historyStep.IsSet;
+
+    private async Task<HistoryResult> StepAsync(bool undo)
+    {
+        if (_settings.IsGatePending || _historyStep.IsSet) return AfterHistory(HistoryResult.Busy);
+        var step = undo ? _history.UndoAsync() : _history.RedoAsync();
+        if (step.IsCompleted) return AfterHistory(step.Result);
+        // It waits for a gate: no row takes input until it lands (the history is right either way, but the window
+        // should not invite a change meanwhile). A step that completes at once never disables anything, so the focus
+        // stays where it is.
+        _historyStep.Set(true);
+        UpdateHistoryButtons();
+        HistoryResult r;
+        try
+        {
+            r = await step;
+        }
+        finally
+        {
+            _historyStep.Set(false);
+            UpdateHistoryButtons();
+        }
+        return AfterHistory(r);
+    }
 
     /// <summary>After an undo or redo the screen with that row is shown and the row's control gets the focus; a
     /// refusal is shown under the row.</summary>
@@ -335,9 +373,12 @@ internal sealed class MainWindow : Window
 
     private void UpdateHistoryButtons()
     {
-        bool pending = _settings.IsGatePending;
-        _undo.IsEnabled = _history.CanUndo && !pending;
-        _redo.IsEnabled = _history.CanRedo && !pending;
+        // The counts, not CanUndo / CanRedo: the history is busy for a moment during every step, also one that completes
+        // at once, and a focused Undo button that disables itself for that moment loses the focus. A step that waits sets
+        // _historyStep, which disables both.
+        bool pending = _settings.IsGatePending || _historyStep.IsSet;
+        _undo.IsEnabled = _history.UndoCount > 0 && !pending;
+        _redo.IsEnabled = _history.RedoCount > 0 && !pending;
     }
 
     private void OnGatePendingChanged()
@@ -394,13 +435,37 @@ internal sealed class MainWindow : Window
 
     /// <summary>
     /// Settings asked for while the window is open (the tray, a second launch, a toast action): a minimised window comes
-    /// back as it was before (normal or maximised), then it is activated. The host calls it only for a person, never
-    /// in an automated run (harness processes never activate a window).
+    /// back as it was before (normal or maximised), then it asks to be the foreground window; if Windows refuses (the
+    /// foreground lock), its taskbar button flashes until the person switches to it. Nothing is forced: no
+    /// AttachThreadInput, no synthetic input. The host calls it only for a person, never in an automated run (harness
+    /// processes never activate a window).
     /// </summary>
     public void BringForward()
     {
-        if (WindowState == WindowState.Minimized) WindowState = _restoreState;
-        Activate();
+        RestoreFromMinimized();
+        ComeToFront();
+    }
+
+    /// <summary>
+    /// A minimised window comes back as it was before it was minimised: normal or maximised. For a person through the
+    /// window state (Windows restores and activates it); with <paramref name="activate"/> false (the harness, on a
+    /// cloaked window) with a show command that activates nothing.
+    /// </summary>
+    public void RestoreFromMinimized(bool activate = true)
+    {
+        if (WindowState != WindowState.Minimized) return;
+        if (activate) WindowState = _restoreState;
+        else Dwm.RestoreWithoutActivating(Hwnd);
+    }
+
+    /// <summary>The window state a minimised window returns to (harness).</summary>
+    public WindowState RestoreState => _restoreState;
+
+    /// <summary>Asks for the foreground, or flashes the taskbar button when Windows refuses. Only for a person.</summary>
+    public void ComeToFront()
+    {
+        bool front = Dwm.BringToFrontOrFlash(Hwnd);
+        Log.Info(front ? "main window: brought to the front" : "main window: Windows kept another window in front; the taskbar button flashes until Settings is chosen");
     }
 
     private void OnWindowStateChanged()
@@ -419,34 +484,54 @@ internal sealed class MainWindow : Window
 
     // ------------------------------------------------------------------ first frame, close
 
+    /// <summary>How long the window waits for its first frame before it uncloaks anyway (and logs why).</summary>
+    public static readonly TimeSpan FirstFrameFallback = TimeSpan.FromSeconds(1);
+
+    /// <summary>Harness only: the rendered frame is ignored, as if it never arrived, so the fallback can be checked.</summary>
+    public bool IgnoreRenderedFrameForHarness { get; set; }
+
+    /// <summary>Why the window was uncloaked: "frame" (its first frame was drawn) or "fallback" (none came within
+    /// <see cref="FirstFrameFallback"/>); null while it is still cloaked.</summary>
+    public string? UncloakedBy { get; private set; }
+
     private void OnOpened()
     {
         WasCloakedWhenOpened = Hwnd != 0 && Dwm.GetCloaked(Hwnd) != 0;
         Dwm.SetImmersiveDarkMode(Hwnd, ActualThemeVariant == ThemeVariant.Dark);
         ActualThemeVariantChanged += (_, _) => Dwm.SetImmersiveDarkMode(Hwnd, ActualThemeVariant == ThemeVariant.Dark);
+        // A window whose first frame never arrives (a render failure, a lost device) must not stay invisible.
+        _firstFrameFallback = DispatcherTimer.RunOnce(() =>
+        {
+            if (_firstFrameSeen) return;
+            Log.Warn($"main window: no frame was drawn within {FirstFrameFallback.TotalSeconds:F0} s of opening; showing it anyway");
+            OnFirstFrame("fallback");
+        }, FirstFrameFallback);
         Dispatcher.UIThread.Post(WaitForFirstFrame, DispatcherPriority.Render);
     }
 
     private void WaitForFirstFrame()
     {
+        if (IgnoreRenderedFrameForHarness) return;
         var compositor = ElementComposition.GetElementVisual(this)?.Compositor;
         if (compositor == null)
         {
-            OnFirstFrame();
+            OnFirstFrame("frame");
             return;
         }
-        compositor.RequestCompositionBatchCommitAsync().Rendered.ContinueWith(_ => Dispatcher.UIThread.Post(OnFirstFrame, DispatcherPriority.Send),
+        compositor.RequestCompositionBatchCommitAsync().Rendered.ContinueWith(_ => Dispatcher.UIThread.Post(() => OnFirstFrame("frame"), DispatcherPriority.Send),
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
-    private void OnFirstFrame()
+    private void OnFirstFrame(string by)
     {
         if (_firstFrameSeen || Hwnd == 0) return;
         _firstFrameSeen = true;
+        _firstFrameFallback?.Dispose();
+        UncloakedBy = by;
         Dwm.Cloak(Hwnd, false);
         Dwm.Flush();
         FirstFramePresentedAt = Timing.Now;
-        if (OpenRequestedAt != 0) Log.Info($"main window: first frame on screen {Timing.Ms(OpenRequestedAt, FirstFramePresentedAt):F1} ms after the open request");
+        if (OpenRequestedAt != 0) Log.Info($"main window: {(by == "frame" ? "first frame" : "shown without a frame")} on screen {Timing.Ms(OpenRequestedAt, FirstFramePresentedAt):F1} ms after the open request");
         FirstFramePresented?.Invoke();
     }
 
@@ -462,7 +547,7 @@ internal sealed class MainWindow : Window
 
     private void OnClosed()
     {
-        _closed.Cancel();
+        _firstFrameFallback?.Dispose();
         _history.Changed -= UpdateHistoryButtons;
         _settings.GatePendingChanged -= OnGatePendingChanged;
         foreach (var e in _entries)
@@ -478,8 +563,11 @@ internal sealed class MainWindow : Window
         }
         _entries.Clear();
         _history.Clear();
-        _closed.Dispose();
+        IsClosed = true;
     }
+
+    /// <summary>The window has closed and disposed its screens (harness).</summary>
+    public bool IsClosed { get; private set; }
 
     // ------------------------------------------------------------------ building
 
@@ -532,8 +620,25 @@ internal sealed class MainWindow : Window
         var tip = shortcut == null ? e.Screen.Title : $"{e.Screen.Title} ({shortcut})";
         if (!a.IsNone) tip += Environment.NewLine + a.Reason;
         ToolTip.SetTip(e.RailItem, tip);
+        // Not by colour or a tooltip alone: a screen reader reads the reason with the item.
+        Avalonia.Automation.AutomationProperties.SetHelpText(e.RailItem, a.Describe());
     }
 
+    private void UpdateRailChevrons(RailPanel panel)
+    {
+        _railUp.IsVisible = panel.HiddenAbove > 0;
+        _railDown.IsVisible = panel.HiddenBelow > 0;
+        _railDown.Margin = new Thickness(0, 0, 6, RailBottomMargin + panel.BottomHeight - 2);
+    }
+
+    /// <summary>The rail item's automation help text (harness): the attention in words, or null.</summary>
+    public string? RailHelpText(string screenId) => Avalonia.Automation.AutomationProperties.GetHelpText(Entry(screenId).RailItem);
+
+    /// <summary>The rail's own items panel (harness: the overflow when more screens are registered than fit).</summary>
+    public RailPanel? RailItems => _rail.ItemsPanelRoot as RailPanel;
+
+    /// <summary>The rail item of a screen (harness).</summary>
+    public ListBoxItem RailItemOf(string screenId) => Entry(screenId).RailItem;
     private void SyncRail(int index)
     {
         _syncingRail = true;
@@ -588,8 +693,11 @@ internal sealed class MainWindow : Window
                 d[k] = B("SwitchTrackOff");
             foreach (var k in new[] { "ToggleSwitchKnobFillOff", "ToggleSwitchKnobFillOffPointerOver", "ToggleSwitchKnobFillOffPressed" })
                 d[k] = B("SwitchKnobOff");
+            // Inputs are a step below the card in dark (Bg1 on Bg3) and a step above it in light (Bg2, white, on Bg3):
+            // Bg1 on Bg3 in light is about 1.07:1, and the fields looked disabled.
+            string input = variant == ThemeVariant.Light ? "Bg2" : "Bg1";
             foreach (var k in new[] { "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused" })
-                d[k] = B("Bg1");
+                d[k] = B(input);
             d["TextControlBorderBrush"] = B("Line");
             d["TextControlBorderBrushPointerOver"] = B("Line2");
             d["TextControlBorderBrushFocused"] = B("Accent");
@@ -597,17 +705,31 @@ internal sealed class MainWindow : Window
             d["TextControlForegroundPointerOver"] = B("TextPrimary");
             d["TextControlForegroundFocused"] = B("TextPrimary");
             d["TextControlPlaceholderForeground"] = B("TextSecondary");
-            // A disabled row is at 45 % opacity (docs/SETTINGS.md 5.3): its inputs and buttons keep their own look
-            // inside it (Fluent's grey fills would dim them twice). A button disabled in an enabled row (Clear at the
-            // default, Retry now with nothing waiting) keeps its fill and border and reads one text step down.
-            d["TextControlBackgroundDisabled"] = B("Bg1");
+            // A row that is off is at 45 % opacity, and a row that takes no input for a moment (its commit, an undo) is
+            // not dimmed at all (docs/SETTINGS.md 5.3): inputs, switches and sliders keep their own look when disabled
+            // (Fluent's grey fills would dim them twice, or flash for the moment a commit takes).
+            d["TextControlBackgroundDisabled"] = B(input);
             d["TextControlBorderBrushDisabled"] = B("Line");
             d["TextControlForegroundDisabled"] = B("TextPrimary");
+            d["TextControlPlaceholderForegroundDisabled"] = B("TextSecondary");
+            d["ToggleSwitchFillOnDisabled"] = B("Accent");
+            d["ToggleSwitchStrokeOnDisabled"] = B("Accent");
+            d["ToggleSwitchKnobFillOnDisabled"] = B("TextOnAccent");
+            d["ToggleSwitchFillOffDisabled"] = B("SwitchTrackOff");
+            d["ToggleSwitchStrokeOffDisabled"] = B("SwitchTrackOff");
+            d["ToggleSwitchKnobFillOffDisabled"] = B("SwitchKnobOff");
+            d["SliderTrackFillDisabled"] = B("Line2");
+            d["SliderTrackValueFillDisabled"] = B("Accent");
+            d["SliderThumbBackgroundDisabled"] = B("Accent");
+            d["SliderContainerBackgroundDisabled"] = Brushes.Transparent;
+            // A button disabled in a row that takes input (Clear at the default chord, Retry now while it retries) reads
+            // as disabled: no fill, the Line border, the faint text token; an accent button the same, not a bold neutral
+            // one. Inside a row that takes no input, buttons keep their look (ShellStyles: Border.row.inert).
             foreach (var prefix in new[] { "Button", "AccentButton" })
             {
-                d[prefix + "BackgroundDisabled"] = B("Bg3");
+                d[prefix + "BackgroundDisabled"] = Brushes.Transparent;
                 d[prefix + "BorderBrushDisabled"] = B("Line");
-                d[prefix + "ForegroundDisabled"] = B("TextSecondary");
+                d[prefix + "ForegroundDisabled"] = B("TextFaint");
             }
             d["SliderTrackFill"] = B("Line2");
             d["SliderTrackFillPointerOver"] = B("Line2");
@@ -646,11 +768,36 @@ internal sealed class MainWindow : Window
 }
 
 /// <summary>
-/// The rail's items panel: the screens in rail order from the top, those registered <c>AtBottom</c> (Status) from the
-/// bottom, in one list (one Tab stop).
+/// The rail's items panel: the screens in rail order from the top, those registered <c>AtBottom</c> (Status) pinned to
+/// the bottom, in one list (one Tab stop). When more screens are registered than fit (about seven at the minimum window
+/// height), the top group scrolls by whole items above the pinned bottom group: the wheel over the rail, and the list's
+/// own bring-into-view (arrow keys, Alt+digit, a deep link) reveal the others, and a small chevron marks each side
+/// where items are hidden. Items out of view are arranged outside the panel, where the list clips them.
 /// </summary>
 internal sealed class RailPanel : Panel
 {
+    private int _first;
+    private RailLayout.Result _layout = RailLayout.Result.Empty;
+
+    public RailPanel()
+    {
+        AddHandler(RequestBringIntoViewEvent, OnRequestBringIntoView);
+        AddHandler(PointerWheelChangedEvent, OnWheel);
+    }
+
+    /// <summary>Top items scrolled out above (harness).</summary>
+    public int HiddenAbove => _layout.HiddenAbove;
+
+    /// <summary>Top items that do not fit below the visible ones (harness).</summary>
+    public int HiddenBelow => _layout.HiddenBelow;
+
+    /// <summary>Scrolls the top group by whole items (the wheel; harness).</summary>
+    public void ScrollBy(int items)
+    {
+        _first = Math.Max(0, _first + items);
+        InvalidateArrange();
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         double w = 0, h = 0;
@@ -660,24 +807,137 @@ internal sealed class RailPanel : Panel
             w = Math.Max(w, c.DesiredSize.Width);
             h += c.DesiredSize.Height;
         }
-        return new Size(w, double.IsInfinity(availableSize.Height) ? h : Math.Max(h, availableSize.Height));
+        // Never taller than the rail: the bottom group stays pinned and the top group scrolls instead.
+        return new Size(w, double.IsInfinity(availableSize.Height) ? h : availableSize.Height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        double top = 0;
-        foreach (var c in Children.Where(c => !c.Classes.Contains("bottom")))
+        var children = Children.ToList();
+        _layout = RailLayout.Place(children.Select(c => c.DesiredSize.Height).ToList(), children.Select(c => c.Classes.Contains("bottom")).ToList(), finalSize.Height, _first);
+        _first = _layout.First;
+        for (int i = 0; i < children.Count; i++)
         {
-            c.Arrange(new Rect(0, top, finalSize.Width, c.DesiredSize.Height));
-            top += c.DesiredSize.Height;
+            double h = children[i].DesiredSize.Height;
+            double y = _layout.Tops[i] ?? (i < _layout.First && !_layout.IsBottom[i] ? -h - 8 : finalSize.Height + 8);
+            children[i].Arrange(new Rect(0, y, finalSize.Width, h));
         }
-        double bottom = finalSize.Height;
-        foreach (var c in Children.Where(c => c.Classes.Contains("bottom")).Reverse())
-        {
-            bottom -= c.DesiredSize.Height;
-            c.Arrange(new Rect(0, Math.Max(top, bottom), finalSize.Width, c.DesiredSize.Height));
-        }
+        // Panel.Render is sealed in Avalonia 12: the window draws the chevrons over the rail.
+        OverflowChanged?.Invoke();
         return finalSize;
+    }
+
+    /// <summary>The height of the pinned bottom group (the window puts the lower chevron above it).</summary>
+    public double BottomHeight => Math.Max(0, Bounds.Height - _layout.TopRoom);
+
+    /// <summary>Raised when <see cref="HiddenAbove"/>, <see cref="HiddenBelow"/> or <see cref="BottomHeight"/> may have changed.</summary>
+    public event Action? OverflowChanged;
+
+    private void OnWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (_layout.HiddenAbove == 0 && _layout.HiddenBelow == 0) return;
+        ScrollBy(e.Delta.Y > 0 ? -1 : e.Delta.Y < 0 ? 1 : 0);
+        e.Handled = true;
+    }
+
+    private void OnRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e)
+    {
+        // The list scrolls its selected item into view this way (the rail's scroll viewer is off): show it.
+        if (e.TargetObject is not Visual target) return;
+        var children = Children.ToList();
+        int index = children.FindIndex(c => c == target || c.IsVisualAncestorOf(target));
+        if (index < 0) return;
+        int first = RailLayout.FirstToShow(children.Select(c => c.DesiredSize.Height).ToList(), children.Select(c => c.Classes.Contains("bottom")).ToList(), Bounds.Height, _first, index);
+        if (first != _first)
+        {
+            _first = first;
+            InvalidateArrange();
+        }
+        e.Handled = true;
+    }
+}
+
+/// <summary>The rail's arrangement (pure, unit-tested): the bottom group pinned, the top group from a first item, by
+/// whole items.</summary>
+internal static class RailLayout
+{
+    /// <param name="Tops">Each item's top, or null when it is out of view.</param>
+    /// <param name="TopRoom">The height left for the top group above the bottom group.</param>
+    internal sealed record Result(IReadOnlyList<double?> Tops, IReadOnlyList<bool> IsBottom, int First, int HiddenAbove, int HiddenBelow, double TopRoom)
+    {
+        public static Result Empty { get; } = new([], [], 0, 0, 0, 0);
+    }
+
+    public static Result Place(IReadOnlyList<double> heights, IReadOnlyList<bool> isBottom, double height, int first)
+    {
+        ArgumentNullException.ThrowIfNull(heights);
+        ArgumentNullException.ThrowIfNull(isBottom);
+        var tops = new double?[heights.Count];
+        var topItems = Enumerable.Range(0, heights.Count).Where(i => !isBottom[i]).ToList();
+        var bottomItems = Enumerable.Range(0, heights.Count).Where(i => isBottom[i]).ToList();
+        double bottomHeight = bottomItems.Sum(i => heights[i]);
+        double room = Math.Max(0, height - bottomHeight);
+
+        // The last first item that still fills the room: scrolling never leaves empty space under the top group.
+        int fitFromEnd = 0;
+        double used = 0;
+        for (int k = topItems.Count - 1; k >= 0; k--)
+        {
+            if (used + heights[topItems[k]] > room + 0.5) break;
+            used += heights[topItems[k]];
+            fitFromEnd++;
+        }
+        int maxFirst = Math.Max(0, topItems.Count - fitFromEnd);
+        first = Math.Clamp(first, 0, maxFirst);
+
+        double y = 0;
+        int below = 0;
+        for (int k = 0; k < topItems.Count; k++)
+        {
+            int i = topItems[k];
+            if (k < first) continue;
+            if (y + heights[i] <= room + 0.5)
+            {
+                tops[i] = y;
+                y += heights[i];
+            }
+            else
+            {
+                below++;
+            }
+        }
+        // The bottom group from the bottom up, never above the top of the rail.
+        double b = height;
+        for (int k = bottomItems.Count - 1; k >= 0; k--)
+        {
+            int i = bottomItems[k];
+            b -= heights[i];
+            tops[i] = Math.Max(0, b);
+        }
+        return new Result(tops, isBottom, first, first, below, room);
+    }
+
+    /// <summary>The first item to show so that <paramref name="index"/> is in view, moving as little as it can.</summary>
+    public static int FirstToShow(IReadOnlyList<double> heights, IReadOnlyList<bool> isBottom, double height, int first, int index)
+    {
+        ArgumentNullException.ThrowIfNull(heights);
+        ArgumentNullException.ThrowIfNull(isBottom);
+        if (index < 0 || index >= heights.Count || isBottom[index]) return first;
+        var topItems = Enumerable.Range(0, heights.Count).Where(i => !isBottom[i]).ToList();
+        int k = topItems.IndexOf(index);
+        var placed = Place(heights, isBottom, height, first);
+        if (placed.Tops[index] != null) return placed.First;
+        if (k < placed.First) return k;
+        // Below the view: the smallest first item that shows it at the bottom of the room.
+        double room = placed.TopRoom;
+        double used = 0;
+        int f = k;
+        while (f >= 0 && used + heights[topItems[f]] <= room + 0.5)
+        {
+            used += heights[topItems[f]];
+            f--;
+        }
+        return Math.Min(k, f + 1);
     }
 }
 

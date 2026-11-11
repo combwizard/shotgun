@@ -62,6 +62,9 @@ internal static class SettingsSelfTest
     private static readonly HotkeyChord Probe2 = new(ProbeMods, 0x84);  // F21
     private static readonly HotkeyChord Taken = new(ProbeMods, 0x85);   // F22
 
+    /// <summary>What the last in-process second launch reported (the foreground grant is logged, not required).</summary>
+    private static SignalResult? LastSignal;
+
     public static async Task RunAsync(AppHost host)
     {
         var r = new HarnessResult();
@@ -77,7 +80,7 @@ internal static class SettingsSelfTest
         {
             // ---- nothing built before the window opens
             Require(host.Screens.FactoryCalls == 0, $"{host.Screens.FactoryCalls} screen factories ran before the window opened");
-            host.Screens.Add(new ScreenRegistration(HarnessLabPage.Id, 90, AtBottom: false, () => new SettingsPageScreen(HarnessLabPage.Build(), host.Attention)));
+            AppScreens.RegisterPage(host.Screens, host.Attention, new PageRegistration(HarnessLabPage.Id, 90, HarnessLabPage.Build));
             host.SettingsService.AddGate(gate);
             Require(host.Screens.FactoryCalls == 0, "registering a screen ran its factory");
             checks.Add("screen factories: 0 calls before the window opens (registering one runs nothing)");
@@ -86,9 +89,12 @@ internal static class SettingsSelfTest
             int screens = w.ScreenList.Count;
             Require(host.Screens.FactoryCalls == screens, $"{host.Screens.FactoryCalls} factory calls for {screens} screens");
             Require(w.WasCloakedWhenOpened, "the window was not cloaked when it opened (it must be hidden until its first frame)");
-            Require(Dwm.GetCloaked(w.Hwnd) == 0, "the window is still cloaked after its first frame");
-            Require(w.CurrentScreen?.Id == CaptureSettingsPage.Id, $"a fresh profile opened '{w.CurrentScreen?.Id}', not the first screen");
-            Require(string.Join(",", w.ScreenList.Select(s => s.Id)) == "capture,output,editor,general,lab,status", $"rail order {string.Join(",", w.ScreenList.Select(s => s.Id))}");
+            Require(Dwm.GetCloaked(w.Hwnd) == 0 && w.UncloakedBy == "frame", $"the window is still cloaked after its first frame, or was shown by the fallback ({w.UncloakedBy})");
+            // Rail order from the registry (AppScreens' table plus the lab): a new page needs no edit here.
+            var registered = host.Screens.Registrations;
+            Require(w.CurrentScreen?.Id == registered[0].Id, $"a fresh profile opened '{w.CurrentScreen?.Id}', not the first screen ({registered[0].Id})");
+            Require(w.ScreenList.Select(s => s.Id).SequenceEqual(registered.Select(r => r.Id)) && registered[^1].AtBottom && registered.Count(r => r.AtBottom) == 1 && registered[^1].Id == StatusScreen.Id,
+                $"rail order {string.Join(",", w.ScreenList.Select(s => s.Id))}, registered {string.Join(",", registered.Select(r => r.Id + (r.AtBottom ? " (bottom)" : "")))}");
             r["open_ms"] = Timing.Ms(w.OpenRequestedAt, w.FirstFramePresentedAt);
             checks.Add($"opened on the first screen ({string.Join(", ", w.ScreenList.Select(s => s.Id))}); cloaked until the first frame, then shown {Timing.Ms(w.OpenRequestedAt, w.FirstFramePresentedAt):F0} ms after the request; {screens} factory calls");
             Require(Math.Abs(w.Width - MainWindow.DefaultWidth) < 1 || w.Width < MainWindow.DefaultWidth, $"width {w.Width}");
@@ -107,15 +113,18 @@ internal static class SettingsSelfTest
             await AnnotateJsonAsync(host, w, checks);
             await GatesAsync(host, w, gate, checks);
             await HotkeyAsync(host, w, checks);
+            await FocusAsync(host, w, gate, checks);
             await FolderAsync(host, w, checks);
             await PatternAsync(host, w, checks);
             await KeysAsync(w, checks);
             await DeepLinksAsync(w, checks);
             await AnchorsAsync(w, checks);
             await TabStopsAsync(w, checks);
+            await RailOverflowAsync(w, checks);
             await LaunchAtSignInAsync(host, w, checks);
             await StatusAsync(host, w, checks);
             await AttentionAsync(host, w, checks);
+            await AccessibilityAsync(w, checks);
             if (shots != null) await ScreenshotsAsync(host, w, shots, checks);
 
             await WithTimeout(host.SettingsSaved, 5000, "settings write");
@@ -125,7 +134,9 @@ internal static class SettingsSelfTest
 
             await StateAndReopenAsync(host, w, checks);
             w = null;
+            await WindowAttentionAsync(host, checks);
             await EntryPointsAsync(host, checks);
+            await FirstFrameFallbackAsync(host, checks);
             r["ok"] = true;
             exit = Program.ExitOk;
             Log.Info($"SETTINGS SELFTEST PASSED ({checks.Count} checks)");
@@ -139,6 +150,7 @@ internal static class SettingsSelfTest
         finally
         {
             gate.Release();
+            host.BeforeMainWindowShown = null;
             app.RequestedThemeVariant = initialVariant;
             w?.Close();
             host.CloseSettings();
@@ -257,15 +269,38 @@ internal static class SettingsSelfTest
             ExpectAll("maximised");
             Expect("maximised top edge", (mc.X + mc.Width / 3, mc.Y), HtCaption);
             checks.Add($"maximised: client {mc} = work area {wa}, off-screen margin {w.OffScreenMargin}, top bar at y {barTop.Y}");
+            var restored = new List<string> { await MinimizeAndRestoreAsync(w, WindowState.Maximized) };
             Click(w.MaximizeButton);
             await SettleAsync(w, 400);
             Require(w.WindowState == WindowState.Normal, $"restore left the window {w.WindowState}");
+            restored.Add(await MinimizeAndRestoreAsync(w, WindowState.Normal));
+            checks.Add($"bringing forward a minimised window (cloaked, minimised and restored without activating anything): {string.Join("; ", restored)}; the foreground window was never Settings");
         }
         finally
         {
             Dwm.Cloak(w.Hwnd, false);
         }
         checks.Add($"title bar: style 0x{style:X8} (caption, thick frame, min and max boxes); WM_NCHITTEST {string.Join(", ", results)} (1 client, 2 caption, 8 min, 9 max, 10 left, 12 top, 17 bottom-right, 20 close)");
+    }
+
+    /// <summary>
+    /// Minimises the (cloaked) window without activating anything, checks that it remembers what to come back to, and
+    /// restores it as <see cref="MainWindow.BringForward"/> does, but without asking for the foreground (an automated run
+    /// never activates a window; the foreground itself is checked by hand, docs/SETTINGS.md 9).
+    /// </summary>
+    private static async Task<string> MinimizeAndRestoreAsync(MainWindow w, WindowState from)
+    {
+        var foreground = Dwm.Foreground();
+        Require(w.WindowState == from, $"the window is {w.WindowState}, not {from}");
+        Dwm.MinimizeWithoutActivating(w.Hwnd);
+        await SettleAsync(w, 400);
+        Require(Dwm.IsMinimized(w.Hwnd) && w.WindowState == WindowState.Minimized, $"minimised from {from}: iconic {Dwm.IsMinimized(w.Hwnd)}, WindowState {w.WindowState}");
+        Require(w.RestoreState == from, $"minimised from {from}, the window would come back {w.RestoreState}");
+        w.RestoreFromMinimized(activate: false);
+        await SettleAsync(w, 400);
+        Require(!Dwm.IsMinimized(w.Hwnd) && w.WindowState == from, $"restored from minimised: iconic {Dwm.IsMinimized(w.Hwnd)}, WindowState {w.WindowState}, expected {from}");
+        Require(Dwm.Foreground() != w.Hwnd || foreground == w.Hwnd, "minimising or restoring made Settings the foreground window");
+        return $"{from} -> minimised -> {w.WindowState}";
     }
 
     // ------------------------------------------------------------------ Alt+digit
@@ -298,13 +333,16 @@ internal static class SettingsSelfTest
             w.Navigate(screen.Id);
             foreach (var row in view.Rows.Values.Where(r => r.Row is SettingRow))
             {
-                var walker = WalkerOf(row) ?? throw new HarnessException($"{screen.Id}/{row.Row.Id}: no walker for this row's type (add it to WalkerOf)");
+                var walker = ((SettingRow)row.Row).Descriptor.Accept(new WalkerFactory(row));
                 var n = await walker.WalkAsync(host, w);
-                Require(n > 0, $"{screen.Id}/{walker.Key}: no value walked");
+                Require(n > 0, $"{screen.Id}/{walker.Key}: no value to walk. Give its descriptor Choices, a Range or Samples (values of its own domain), " +
+                    $"or, for values that depend on the run (a path in the test profile, a probe chord), add its editor type {walker.EditorType} to EditorSamples in SettingsSelfTest");
                 walked.Add($"{screen.Id}/{walker.Key} ({n} values)");
             }
         }
-        Require(walked.Count >= 12, $"only {walked.Count} rows walked");
+        // Every setting row of every page was walked: the pages' own descriptors, counted from the registry's pages.
+        int expected = w.ScreenList.OfType<SettingsPageScreen>().Sum(s => s.Page.Descriptors.Count());
+        Require(walked.Count == expected, $"{walked.Count} rows walked, {expected} setting rows on the pages");
         Require(host.CaptureHotkey.Suspensions == 0 && !host.CaptureHotkey.IsSuspended && host.HotkeyStatus == null, $"after the walk the hotkey is paused ({host.CaptureHotkey.Suspensions}) or registered ({host.HotkeyStatus?.Describe()})");
         checks.Add($"schema walk: every value of every row set through its control (the shortcut through the hotkey gate, on probe chords), checked live and in settings.json, undone and redone: {string.Join(", ", walked)}");
     }
@@ -314,7 +352,37 @@ internal static class SettingsSelfTest
     {
         string Key { get; }
 
+        string EditorType { get; }
+
         Task<int> WalkAsync(AppHost host, MainWindow w);
+    }
+
+    /// <summary>The typed walker of a row, reached through its descriptor (no case per value type).</summary>
+    private sealed class WalkerFactory(RowView row) : ISettingVisitor<IWalkableRow>
+    {
+        public IWalkableRow Visit<T>(SettingDescriptor<T> descriptor) =>
+            row is SettingRowView<T> typed ? new WalkerFor<T>(typed) : throw new HarnessException($"{descriptor.Key}: the row is a {row.GetType().Name}, not a SettingRowView<{typeof(T).Name}>");
+    }
+
+    /// <summary>
+    /// Values that depend on the run, by the row's editor type (a second folder or shortcut row is walked with no edit
+    /// here): a folder in the test profile and the default folder; the probe chords, the only ones a test run registers.
+    /// </summary>
+    private static IEnumerable<object?> EditorSamples(IRowEditor editor, AppHost host)
+    {
+        switch (editor)
+        {
+            case FolderField:
+                var folder = Path.Combine(host.Profile.IsolatedRoot!, "targets", "walk");
+                Directory.CreateDirectory(folder);
+                yield return folder;
+                yield return null;
+                break;
+            case HotkeyField:
+                yield return Probe;
+                yield return Probe2;
+                break;
+        }
     }
 
     // ------------------------------------------------------------------ the app theme applies live
@@ -374,12 +442,14 @@ internal static class SettingsSelfTest
         slider.Box.Text = "";
         await slider.CommitBoxAsync();
         Require(slider.Box.Text == "120", $"empty box shows '{slider.Box.Text}'");
-        slider.Box.Text = "12.4";
+        // Typed as a person in this culture types it (12,4 in de-DE): the box reads the culture's decimal separator.
+        string decimalEntry = 12.4m.ToString(System.Globalization.CultureInfo.CurrentCulture);
+        slider.Box.Text = decimalEntry;
         await slider.CommitBoxAsync();
-        Require(timeout.Value == 12, $"12.4 -> {timeout.Value} (step 1)");
+        Require(timeout.Value == 12, $"{decimalEntry} -> {timeout.Value} (step 1)");
         await Task.Delay(SliderWithBox<int>.KeptWithinShownFor + TimeSpan.FromMilliseconds(300));
         Require(!slider.IsKeptWithinShown, "the 'Kept within' hint is still shown after 2 s");
-        checks.Add("number box: 500 -> 120 with 'Kept within 1 to 120' for 2 s, 'abc' and empty restore 120, 12.4 snaps to 12");
+        checks.Add($"number box: 500 -> 120 with 'Kept within 1 to 120' for 2 s, 'abc' and empty restore 120, '{decimalEntry}' ({System.Globalization.CultureInfo.CurrentCulture.Name}) snaps to 12");
 
         // Reset to default: shown only when the value differs, hidden without changing the layout.
         Require(timeout.ResetShown && ToolTip.GetTip(timeout.ResetButton) as string == "Reset to default (10 s)", $"reset shown {timeout.ResetShown}, tip '{ToolTip.GetTip(timeout.ResetButton)}'");
@@ -777,10 +847,22 @@ internal static class SettingsSelfTest
         await WithTimeout(field.Pending, 5000, "the unreachable commit");
         await WithTimeout(reach.Checked, 8000, "the unreachable check");
         await SettleAsync(w);
-        Require(reach.Status == FolderStatus.Unreachable && row.MessageSeverity == Severity.Warning && row.MessageText?.StartsWith("Not reachable right now", StringComparison.Ordinal) == true,
+        Require(reach.Status == FolderStatus.Unreachable && row.MessageSeverity == Severity.Warning && row.MessageText?.StartsWith("Cannot be reached right now", StringComparison.Ordinal) == true,
             $"unreachable: status {reach.Status}, message '{row.MessageText}'");
         Require(host.Attention.Get("output#folder").Level == AttentionLevel.Warning && w.IsRailDotShown(OutputSettingsPage.Id) && page.DotShown("folder"),
             $"no amber dot: hub {host.Attention.Get("output#folder").Level}, rail {w.IsRailDotShown(OutputSettingsPage.Id)}, section {page.DotShown("folder")}");
+        Require(w.RailHelpText(OutputSettingsPage.Id) == "Needs attention: " + FolderReachability.UnreachableReason && page.EntryHelpText("folder") == w.RailHelpText(OutputSettingsPage.Id),
+            $"the dots' reason for automation: rail '{w.RailHelpText(OutputSettingsPage.Id)}', entry '{page.EntryHelpText("folder")}'");
+        // Saving to a folder off: nothing waits for the folder, so no attention for it anywhere (the row is off too).
+        var saveRow = Row(w, OutputSettingsPage.Id, OutputSettingsPage.SaveToFolder);
+        saveRow.TypedEditor!.Drive(false);
+        await saveRow.Pending;
+        await SettleAsync(w);
+        Require(host.Attention.Get("output#folder").IsNone && !page.DotShown("folder") && !w.IsRailDotShown(OutputSettingsPage.Id),
+            $"saving off: hub {host.Attention.Get("output#folder").Level}, section {page.DotShown("folder")}, rail {w.IsRailDotShown(OutputSettingsPage.Id)}");
+        saveRow.TypedEditor!.Drive(true);
+        await saveRow.Pending;
+        await WithTimeout(WaitForAsync(() => w.IsRailDotShown(OutputSettingsPage.Id) && page.DotShown("folder")), 8000, "the folder's dots with saving on again");
 
         // The picker's start location: a local folder is used; a share is never touched (resolved without I/O).
         var local = await SaveFolderEntry.SafePickerStartAsync(folder);
@@ -798,7 +880,7 @@ internal static class SettingsSelfTest
         Require(host.Settings.Output.SaveFolder == null && host.SaveFolder == host.DefaultSaveFolder && row.MessageText?.StartsWith("Default folder.", StringComparison.Ordinal) == true && !page.DotShown("folder") && !w.IsRailDotShown(OutputSettingsPage.Id),
             $"default: setting '{host.Settings.Output.SaveFolder}', message '{row.MessageText}', dot {page.DotShown("folder")}");
         w.History.Clear();
-        checks.Add($"folder field: reachable ('Images are saved here.'), three unusable entries kept in the box with their message (setting unchanged), Esc restores; a picked missing folder 'will be created'; {letter}:\\Screenshots unreachable with an amber dot on the rail and on Folder; picker start local='{local}', UNC=null in {uncMs:F2} ms without I/O; empty -> the default folder, dots gone");
+        checks.Add($"folder field: reachable ('Images are saved here.'), three unusable entries kept in the box with their message (setting unchanged), Esc restores; a picked missing folder 'will be created'; {letter}:\\Screenshots unreachable with an amber dot on the rail and on Folder (the reason as their automation help text), none while Save to a folder is off, back when on; picker start local='{local}', UNC=null in {uncMs:F2} ms without I/O; empty -> the default folder, dots gone");
     }
 
     // ------------------------------------------------------------------ the file name field (spec 6)
@@ -859,6 +941,19 @@ internal static class SettingsSelfTest
         Require(u.Applied && host.Settings.Output.FileNamePattern == original && field.Box.Text == original && w.FocusManager?.GetFocusedElement() == field.Box,
             $"undo: '{host.Settings.Output.FileNamePattern}', box '{field.Box.Text}'");
         Require((await PersistedAsync(host)).Output.FileNamePattern == original, "the undone pattern was not saved");
+
+        // A stored pattern the row would refuse (hand-edited): it is the pattern in use, made safe when it is used, and
+        // the row says that (not that "the last valid pattern stays in use"); its preview is the real name, not dimmed.
+        host.UpdateSettings(s => s with { Output = s.Output with { FileNamePattern = "{window} shot" } }, "harness: a hand-edited pattern", ChangeOrigin.Harness);
+        await SettleAsync(w);
+        Require(field.Box.Text == "{window} shot" && row.MessageSeverity == Severity.Warning && row.MessageText?.StartsWith("This saved pattern is the one in use: Shotgun does not know {window}", StringComparison.Ordinal) == true
+            && !field.PreviewDimmed && field.PreviewText.Contains("window", StringComparison.Ordinal),
+            $"a stored pattern with an unknown token: box '{field.Box.Text}', message '{row.MessageText}', preview '{field.PreviewText}' dimmed {field.PreviewDimmed}");
+        string storedMessage = row.MessageText!;
+        host.UpdateSettings(s => s with { Output = s.Output with { FileNamePattern = original } }, "harness: the pattern back", ChangeOrigin.Harness);
+        await SettleAsync(w);
+        Require(row.MessageText == null && field.Box.Text == original, $"the pattern back: message '{row.MessageText}', box '{field.Box.Text}'");
+        checks.Add($"file name field, a stored pattern with an unknown token: '{storedMessage}', its preview real (not dimmed)");
         w.History.Clear();
         checks.Add($"file name field: live preview '{expect}', unknown token refused under the row (pattern kept, preview dimmed), CON -> _CON.png with a note, 300 chars capped, a:b?c -> a_b_c.png, chips {{counter}} and {{monitor}} inserted at the caret; one undo entry for the stay in the box, undone to '{original}'");
     }
@@ -878,7 +973,8 @@ internal static class SettingsSelfTest
         await stroke.Pending;
         Require(w.History.UndoCount == 1, $"two quick changes of one setting made {w.History.UndoCount} entries (they coalesce within 1 s)");
         w.Navigate(StatusScreen.Id);
-        w.Rail.Focus();
+        // From the rail: its selected item has the focus (focusing the ListBox itself focuses nothing, FRICTION P10-5).
+        Require(Ui.FocusControl(w.Rail) && w.FocusManager?.GetFocusedElement() == w.RailItemOf(StatusScreen.Id), $"the rail's Status item did not take the focus ({w.FocusManager?.GetFocusedElement()?.GetType().Name})");
         Require(w.HandleShortcut(Key.Z, PhysicalKey.Z, KeyModifiers.Control), "Ctrl+Z not handled");
         await WithTimeout(WaitForAsync(() => stroke.Value == start), 3000, "Ctrl+Z");
         Require(w.CurrentScreen?.Id == EditorSettingsPage.Id, $"after Ctrl+Z the screen is '{w.CurrentScreen?.Id}'");
@@ -894,7 +990,7 @@ internal static class SettingsSelfTest
         stroke.TypedEditor!.Drive(start);
         await stroke.Pending;
         w.History.Clear();
-        checks.Add("keys: two quick stroke changes coalesce into one entry; Ctrl+Z from another screen shows the Editor page and focuses the row's control; Ctrl+Y and Ctrl+Shift+Z redo; Esc does not close the window");
+        checks.Add("keys: two quick stroke changes coalesce into one entry; Ctrl+Z with the focus on the rail's Status item shows the Editor page and focuses the row's control; Ctrl+Y and Ctrl+Shift+Z redo; Esc does not close the window");
     }
 
     // ------------------------------------------------------------------ deep links (spec 2.4)
@@ -914,6 +1010,21 @@ internal static class SettingsSelfTest
         await Task.Delay(TimeSpan.FromSeconds(PageView.FlashSeconds + 0.3));
         Require(page.FlashOpacityOf("startup") < 0.05, $"the flash did not fade ({page.FlashOpacityOf("startup"):F2})");
 
+        // Space on the switch goes to the switch and scrolls nothing (this page does not scroll at this size): the pinned
+        // highlight stays on Start-up and does not jump to the first entry. (Raised on our own control, CLAUDE.md 1-3.)
+        bool scrolls = page.Scroller.Extent.Height > page.Scroller.Viewport.Height + 0.5;
+        var sw = ((ToggleEditor)row.Editor).Switch;
+        bool was = row.Value;
+        RaiseKey(sw, Key.Space, PhysicalKey.Space, KeyModifiers.None);
+        RaiseKey(sw, Key.Space, PhysicalKey.Space, KeyModifiers.None, down: false);
+        await WithTimeout(row.Pending, 5000, "Space on the switch");
+        await SettleAsync(w);
+        Require(row.Value != was && page.IsPinned && page.Anchors.SelectedIndex == page.SectionIds.ToList().IndexOf("startup") && w.FocusManager?.GetFocusedElement() == sw,
+            $"Space on the switch (page scrolls {scrolls}): value {row.Value} (was {was}), pinned {page.IsPinned}, highlight {page.Anchors.SelectedIndex}, focus {w.FocusManager?.GetFocusedElement()?.GetType().Name}");
+        row.TypedEditor!.Drive(was);
+        await WithTimeout(row.Pending, 5000, "the switch back");
+        w.History.Clear();
+
         // The capture shortcut: the field takes the focus (and does not start recording).
         w.Navigate(StatusScreen.Id);
         Require(w.OpenLink("capture#capture.hotkey"), "capture#capture.hotkey was not followed");
@@ -923,11 +1034,14 @@ internal static class SettingsSelfTest
         Require(w.CurrentScreen?.Id == CaptureSettingsPage.Id && w.FocusManager?.GetFocusedElement() == hotkey.Field && capture.FlashOpacityOf("shortcut") > 0.2 && !hotkey.IsRecordingKeys,
             $"capture#capture.hotkey: screen '{w.CurrentScreen?.Id}', focus {w.FocusManager?.GetFocusedElement()?.GetType().Name}, flash {capture.FlashOpacityOf("shortcut"):F2}, recording {hotkey.IsRecordingKeys}");
         Require(w.OpenLink("output#spool") && w.CurrentScreen?.Id == OutputSettingsPage.Id, "output#spool (a row that is not a setting) was not followed");
+        // Nothing waits: the spool row shows "Nothing waiting" and no buttons, so the link focuses nothing in it.
+        var spoolView = (InfoRowView)Page(w, OutputSettingsPage.Id).Rows[OutputSettingsPage.SpoolRowId];
+        Require(spoolView.FocusTarget == null && ((SpoolStatusRow)spoolView.Control).NothingWaitingShown, $"output#spool with nothing waiting: focus target {spoolView.FocusTarget?.GetType().Name}");
 
         Require(!w.OpenLink("nope#x") && w.CurrentScreen?.Id == w.ScreenList[0].Id, $"an unknown screen opened '{w.CurrentScreen?.Id}'");
         Require(!w.OpenLink("general#general.nope") && w.CurrentScreen?.Id == w.ScreenList[0].Id, $"an unknown key opened '{w.CurrentScreen?.Id}'");
         Require(w.OpenLink("general#about") && w.CurrentScreen?.Id == GeneralSettingsPage.Id, "a section link was not followed");
-        checks.Add($"deep links: general#general.launchAtSignIn shows General, flashes the Start-up card (opacity {flash:F2}, faded after {PageView.FlashSeconds} s), focuses the switch and pins its anchor; capture#capture.hotkey focuses the shortcut field (not recording) and flashes Shortcut; output#spool reaches the spool row; unknown screen or key opens the first screen (warning logged); general#about follows a section");
+        checks.Add($"deep links: general#general.launchAtSignIn shows General, flashes the Start-up card (opacity {flash:F2}, faded after {PageView.FlashSeconds} s), focuses the switch and pins its anchor, and Space on the switch (it toggles; nothing scrolls) keeps the highlight on Start-up; capture#capture.hotkey focuses the shortcut field (not recording) and flashes Shortcut; output#spool reaches the spool row; unknown screen or key opens the first screen (warning logged); general#about follows a section");
     }
 
     // ------------------------------------------------------------------ "On this page" (spec 2.4)
@@ -955,8 +1069,15 @@ internal static class SettingsSelfTest
         await SettleAsync(w);
         Require(page.Anchors.SelectedIndex == 2, $"a programmatic scroll moved the pinned highlight to {page.Anchors.SelectedIndex}");
 
-        // The user scrolls (wheel, keys, scroll bar): the highlight tracks the position again.
-        page.Unpin();
+        // A scrolling key that moves nothing (PageUp at the top) keeps the pin; one that moves the page lets it go, and
+        // the highlight tracks the position again (keys raised on our own scroll viewer, as a key press routes them).
+        RaiseKey(sv, Key.PageUp, PhysicalKey.PageUp, KeyModifiers.None);
+        await SettleAsync(w);
+        Require(page.IsPinned && page.Anchors.SelectedIndex == 2 && sv.Offset.Y == 0, $"PageUp at the top: pinned {page.IsPinned}, highlight {page.Anchors.SelectedIndex}, offset {sv.Offset.Y}");
+        RaiseKey(sv, Key.PageDown, PhysicalKey.PageDown, KeyModifiers.None);
+        await SettleAsync(w);
+        Require(!page.IsPinned && sv.Offset.Y > 0, $"PageDown: pinned {page.IsPinned}, offset {sv.Offset.Y}");
+        sv.Offset = new Vector(0, 0);
         await SettleAsync(w);
         Require(!page.IsPinned && page.Anchors.SelectedIndex == 0, $"after the user scrolled: pinned {page.IsPinned}, highlight {page.Anchors.SelectedIndex}");
         sv.Offset = new Vector(0, tops[1] - 50);
@@ -976,7 +1097,7 @@ internal static class SettingsSelfTest
         page.ApplyWindowWidth(850);
         Require(!page.AnchorsVisible, "850: still shown");
         page.ApplyWindowWidth(w.ClientSize.Width);
-        checks.Add($"anchors: click puts the card {AnchorSelection.RevealGap} px below the top, flashes it and pins the highlight (a programmatic scroll keeps it); after a user scroll it tracks: top -> 0, section 1 within {AnchorSelection.Lead} px -> 1, end -> last; column 196 / 132 / hidden at 1200 / 1000 / 850");
+        checks.Add($"anchors: click puts the card {AnchorSelection.RevealGap} px below the top, flashes it and pins the highlight (a programmatic scroll and a PageUp that moves nothing keep it); PageDown lets it go, and then it tracks: top -> 0, section 1 within {AnchorSelection.Lead} px -> 1, end -> last; column 196 / 132 / hidden at 1200 / 1000 / 850");
     }
 
     // ------------------------------------------------------------------ one Tab stop per list (spec 2.4)
@@ -984,13 +1105,15 @@ internal static class SettingsSelfTest
     private static async Task TabStopsAsync(MainWindow w, List<string> checks)
     {
         var results = new List<string>();
-        foreach (var id in new[] { CaptureSettingsPage.Id, OutputSettingsPage.Id, GeneralSettingsPage.Id, EditorSettingsPage.Id })
+        // Every screen the window has, from the registry: a new page or screen is walked without an edit here.
+        foreach (var id in w.ScreenList.Select(s => s.Id).ToList())
         {
             w.Navigate(id);
             await SettleAsync(w, 250);
-            var page = Page(w, id);
-            var lists = new List<(string Name, ListBox List)> { ("rail", w.Rail), ("on this page", page.Anchors) };
-            lists.AddRange(page.GetVisualDescendants().OfType<ListBox>().Where(l => l != page.Anchors).Select(l => ($"{l.Classes.FirstOrDefault()} ({Avalonia.Automation.AutomationProperties.GetName(l)})", l)));
+            var view = w.ViewOf(id) ?? throw new HarnessException($"no view for '{id}'");
+            var lists = new List<(string Name, ListBox List)> { ("rail", w.Rail) };
+            if (view is PageView page) lists.Add(("on this page", page.Anchors));
+            lists.AddRange(view.GetVisualDescendants().OfType<ListBox>().Where(l => !lists.Any(x => x.List == l)).Select(l => ($"{l.Classes.FirstOrDefault()} ({Avalonia.Automation.AutomationProperties.GetName(l)})", l)));
             var stops = new List<IInputElement>();
             var visited = new List<IInputElement>();
             IInputElement? cur = w.Rail.ContainerFromIndex(Math.Max(0, w.Rail.SelectedIndex)) as IInputElement;
@@ -1027,7 +1150,7 @@ internal static class SettingsSelfTest
                 results.Add("output/no chip is a stop");
             }
         }
-        checks.Add($"one Tab stop per list (FocusManager.FindNextElement through the running window): {string.Join(", ", results)}");
+        checks.Add($"one Tab stop per list on every screen ({w.ScreenList.Count}, from the registry; FocusManager.FindNextElement through the running window): {string.Join(", ", results)}");
     }
 
     private static string Describe(IInputElement e) => e switch
@@ -1071,13 +1194,17 @@ internal static class SettingsSelfTest
         var page = Page(w, GeneralSettingsPage.Id);
         Require(!row.Value && row.MessageSeverity == Severity.Warning && row.MessageText?.StartsWith("Registered for another copy", StringComparison.Ordinal) == true && page.DotShown("startup"),
             $"another copy: value {row.Value}, message '{row.MessageText}', dot {page.DotShown("startup")}");
+        // The section's dot never shows without the rail's: the host keeps the hub's entry for it current.
+        Require(w.IsRailDotShown(GeneralSettingsPage.Id) && host.Attention.Get(GeneralSettingsPage.StartupAttentionKey).Level == AttentionLevel.Warning
+            && w.RailHelpText(GeneralSettingsPage.Id)?.StartsWith("Needs attention: Registered for another copy", StringComparison.Ordinal) == true,
+            $"another copy: rail dot {w.IsRailDotShown(GeneralSettingsPage.Id)}, hub {host.Attention.Get(GeneralSettingsPage.StartupAttentionKey).Level}, help '{w.RailHelpText(GeneralSettingsPage.Id)}'");
         host.StartupRegistration.SetEnabled(false, Environment.ProcessPath!);
         await source.RefreshAsync();
         await SettleAsync(w);
-        Require(row.MessageText == null && !page.DotShown("startup"), "the warning stayed after the registration went");
+        Require(row.MessageText == null && !page.DotShown("startup") && !w.IsRailDotShown(GeneralSettingsPage.Id), "the warning stayed after the registration went");
         Require(RunKeyStartupRegistration.ReadValue() == runKeyBefore, "THE REAL RUN KEY CHANGED");
         w.History.Clear();
-        checks.Add($"launch at sign-in through the StartupGate and the profile fake: on writes the quoted exe path to {Path.GetFileName(fakeFile)}, undo removes it; a registration made outside is picked up by a refresh (flag synced, nothing written) and removed by off; one for another copy warns under the row and on the Start-up dot; the real Run key is {(runKeyBefore == null ? "without a Shotgun value" : "unchanged")}");
+        checks.Add($"launch at sign-in through the StartupGate and the profile fake: on writes the quoted exe path to {Path.GetFileName(fakeFile)}, undo removes it; a registration made outside is picked up by a refresh (flag synced, nothing written) and removed by off; one for another copy warns under the row, on the Start-up dot and on the rail's dot; the real Run key is {(runKeyBefore == null ? "without a Shotgun value" : "unchanged")}");
     }
 
     // ------------------------------------------------------------------ Status (spec 2.3) and the Output page's spool row
@@ -1090,13 +1217,17 @@ internal static class SettingsSelfTest
         Require(status.HotkeyCard.Value == host.Settings.Capture.Hotkey.ToString() && status.HotkeyCard.Detail.StartsWith("Not registered: test runs", StringComparison.Ordinal),
             $"hotkey card {status.HotkeyCard}");
         Require(status.FolderCard.Value is "Reachable" or "Will be created" && status.FolderCard.Detail.Contains(host.SaveFolder, StringComparison.Ordinal), $"folder card {status.FolderCard}");
-        Require(status.AppCard.Value == $"Shotgun {new AppServices(host).Version}" && status.AppCard.Detail.Contains(host.CaptureBackend.Name, StringComparison.Ordinal), $"app card {status.AppCard}");
-        Require(status.SpoolCard.Value == "0 waiting" && !status.RetryEnabled, $"spool card {status.SpoolCard}, retry {status.RetryEnabled}");
+        // The backend in use, not only the setting's name ("auto, the last capture used GDI"; the warm-up counts).
+        string backend = AppServices.DescribeBackend(host.CaptureBackend.Name, host.CaptureBackend.LastUsed);
+        Require(status.AppCard.Value == $"Shotgun {new AppServices(host).Version}" && status.AppCard.Detail.StartsWith("Capture: " + backend + " ·", StringComparison.Ordinal), $"app card {status.AppCard}, expected the backend '{backend}'");
+        // Nothing waiting: Retry now and Open spool folder are not shown at all (not shown disabled).
+        Require(status.SpoolCard.Value == "0 waiting" && !status.RetryEnabled && !status.SpoolButtonsShown, $"spool card {status.SpoolCard}, retry {status.RetryEnabled}, buttons {status.SpoolButtonsShown}");
+        StatusLayout(w, status, "default size");
 
         var output = Page(w, OutputSettingsPage.Id);
         var spoolView = (InfoRowView)output.Rows[OutputSettingsPage.SpoolRowId];
         var spool = (SpoolStatusRow)spoolView.Control;
-        Require(spool.PendingCount == 0 && !spool.RetryButton.IsEnabled && !spool.OpenButton.IsEnabled && spoolView.MessageText == null, "the spool row is not empty at the start");
+        Require(spool.PendingCount == 0 && !spool.RetryButton.IsVisible && !spool.OpenButton.IsVisible && spool.NothingWaitingShown && spoolView.MessageText == null, "the spool row is not empty at the start");
 
         var fake = host.FakeTarget ?? throw new HarnessException("no fake target");
         host.Spool.Options = host.Spool.Options with { Backoff = [TimeSpan.FromMinutes(10)] };
@@ -1111,9 +1242,11 @@ internal static class SettingsSelfTest
             Require(first.Outcome == SpoolOutcome.Pending, "the failing target delivered");
             await Task.Delay(200);
             await SettleAsync(w);
-            Require(status.SpoolCard.Value == "1 waiting" && status.SpoolCard.Detail.Contains("Last error", StringComparison.Ordinal) && status.RetryEnabled, $"pending: {status.SpoolCard}, retry {status.RetryEnabled}");
+            Require(status.SpoolCard.Value == "1 waiting" && status.SpoolCard.Detail.Contains("Last error", StringComparison.Ordinal) && status.RetryEnabled && status.SpoolButtonsShown, $"pending: {status.SpoolCard}, retry {status.RetryEnabled}");
             Require(host.Attention.Get("output#spool").Level == AttentionLevel.Warning, "no attention for the waiting image");
-            Require(spool.PendingCount == 1 && spool.RetryButton.IsEnabled && spool.OpenButton.IsEnabled && spoolView.MessageSeverity == Severity.Warning
+            // One describer: the Status card and the spool row say the same thing.
+            Require(status.SpoolCard.Detail == SpoolSummary.Of(host.PendingItems).Sentence, $"the Status card's detail '{status.SpoolCard.Detail}' is not the spool row's sentence");
+            Require(spool.PendingCount == 1 && spool.RetryButton.IsVisible && spool.RetryButton.IsEnabled && spool.OpenButton.IsVisible && !spool.NothingWaitingShown && spoolView.MessageSeverity == Severity.Warning
                 && spoolView.MessageText?.StartsWith("1 image is waiting to be moved to " + target, StringComparison.Ordinal) == true && spoolView.MessageText.Contains("Next try at", StringComparison.Ordinal),
                 $"spool row: {spool.PendingCount} pending, retry {spool.RetryButton.IsEnabled}, message '{spoolView.MessageText}'");
             Require(w.IsRailDotShown(OutputSettingsPage.Id) && output.DotShown("folder") && w.RailToolTip(OutputSettingsPage.Id)?.Contains("waiting", StringComparison.Ordinal) == true,
@@ -1121,7 +1254,9 @@ internal static class SettingsSelfTest
             fake.Mode = FakeTargetMode.Ok;
             if (via.StartsWith("the Output", StringComparison.Ordinal))
             {
-                w.Navigate(OutputSettingsPage.Id);
+                // The deep link to the spool row focuses its main action while images wait.
+                Require(w.OpenLink("output#spool") && w.FocusManager?.GetFocusedElement() == spool.RetryButton,
+                    $"output#spool with an image waiting focuses {w.FocusManager?.GetFocusedElement()?.GetType().Name}, not Retry now");
                 var results = await WithTimeout(spool.RetryNowAsync(), 10000, "Retry now on the Output page");
                 Require(results.Count == 1 && results[0].Outcome == SpoolOutcome.Delivered, "the Output page's Retry now did not deliver");
                 w.Navigate(StatusScreen.Id);
@@ -1133,7 +1268,8 @@ internal static class SettingsSelfTest
             await Task.Delay(200);
             await SettleAsync(w);
             Require(status.SpoolCard.Value == "0 waiting" && !status.RetryEnabled && host.Attention.Get("output#spool").IsNone, $"after retry: {status.SpoolCard}");
-            Require(spool.PendingCount == 0 && !spool.RetryButton.IsEnabled && spoolView.MessageText == null && !output.DotShown("folder") && !w.IsRailDotShown(OutputSettingsPage.Id), "the spool row or its dots stayed after the retry");
+            Require(spool.PendingCount == 0 && !spool.RetryButton.IsVisible && spool.NothingWaitingShown && spoolView.MessageText == null && !output.DotShown("folder") && !w.IsRailDotShown(OutputSettingsPage.Id) && !status.SpoolButtonsShown,
+                "the spool row, its buttons or its dots stayed after the retry");
             rounds.Add(via);
         }
 
@@ -1146,7 +1282,52 @@ internal static class SettingsSelfTest
         Require(status.Refreshes == refreshes && !status.IsActive, $"the hidden Status screen refreshed ({status.Refreshes - refreshes} times)");
         w.Navigate(StatusScreen.Id);
         Require(status.Refreshes > refreshes && status.IsActive, "the Status screen did not refresh when shown again");
-        checks.Add($"Status: shortcut '{status.HotkeyCard.Value}' ({status.HotkeyCard.Detail}), folder '{status.FolderCard.Value}', app '{status.AppCard.Value}'; twice a failing move -> 1 waiting on the Status card and the Output page's spool row (warning under the row, Open spool folder and Retry now enabled, amber dots on the rail and on Folder), delivered by {string.Join(" and by ", rounds)}, all back to 0; no refresh while hidden, one when shown again");
+        // The five cards at the minimum window size too (cloaked while it is resized: the person's screen is untouched).
+        await AtSizeAsync(w, MainWindow.MinimumWidth, MainWindow.MinimumHeight, () =>
+        {
+            StatusLayout(w, status, "minimum size");
+            return Task.CompletedTask;
+        });
+        checks.Add($"Status: shortcut '{status.HotkeyCard.Value}' ({status.HotkeyCard.Detail}), folder '{status.FolderCard.Value}', app '{status.AppCard.Value}' ('{status.AppCard.Detail}'); cards in two columns with the spool across both, at the default and the minimum size; with nothing waiting no spool buttons (and \"Nothing waiting\" on the row, output#spool then focuses nothing); twice a failing move -> 1 waiting on the Status card and the Output page's spool row (the same sentence on the card and under the row, Open spool folder and Retry now shown, output#spool focusing Retry now, amber dots on the rail and on Folder), delivered by {string.Join(" and by ", rounds)}, all back to 0; no refresh while hidden, one when shown again");
+    }
+
+    /// <summary>
+    /// The Status cards: the shortcut and the save folder side by side, the spool across both columns, then the app and
+    /// the settings file side by side, the cards of a row as tall as each other; no card alone on a row.
+    /// </summary>
+    private static void StatusLayout(MainWindow w, StatusScreen status, string when)
+    {
+        w.UpdateLayout();
+        var c = status.Cards.ToDictionary(k => k.Key, k => k.Value.Bounds);
+        var (hot, folder, spool, app, file) = (c["shortcut"], c["folder"], c["spool"], c["app"], c["settings"]);
+        Require(Math.Abs(hot.Y - folder.Y) < 1 && hot.Right < folder.X && Math.Abs(hot.Height - folder.Height) < 1, $"{when}: the shortcut {hot} and folder {folder} cards are not one row");
+        Require(Math.Abs(app.Y - file.Y) < 1 && app.Right < file.X && Math.Abs(app.Height - file.Height) < 1, $"{when}: the app {app} and settings file {file} cards are not one row");
+        Require(spool.Y > hot.Bottom && spool.Bottom < app.Y && spool.X <= hot.X + 1 && spool.Right >= folder.Right - 1, $"{when}: the spool card {spool} does not span the middle row");
+    }
+
+    /// <summary>Runs <paramref name="check"/> with the window at a size (cloaked meanwhile), then puts it back.</summary>
+    private static async Task AtSizeAsync(MainWindow w, double width, double height, Func<Task> check)
+    {
+        var (oldW, oldH, oldMinW, oldMinH) = (w.Width, w.Height, w.MinWidth, w.MinHeight);
+        Dwm.Cloak(w.Hwnd, true);
+        try
+        {
+            w.MinWidth = Math.Min(w.MinWidth, width);
+            w.MinHeight = Math.Min(w.MinHeight, height);
+            w.Width = width;
+            w.Height = height;
+            await SettleAsync(w, 300);
+            await check();
+        }
+        finally
+        {
+            w.Width = oldW;
+            w.Height = oldH;
+            w.MinWidth = oldMinW;
+            w.MinHeight = oldMinH;
+            await SettleAsync(w, 300);
+            Dwm.Cloak(w.Hwnd, false);
+        }
     }
 
     private static byte[] PngBytes()
@@ -1172,6 +1353,320 @@ internal static class SettingsSelfTest
         checks.Add("attention: a hub entry for general#startup shows the rail dot (tooltip with the reason) and the 'On this page' dot, nowhere else; clearing it hides both");
     }
 
+    // ------------------------------------------------------------------ keyboard focus through commits, reset, Clear, undo
+
+    private static string FocusName(IInputElement? e) => e == null ? "nothing" : Describe(e);
+
+    /// <summary>
+    /// The keyboard focus stays where the person had it (docs/SETTINGS.md 2.4): a row whose commit does not complete at
+    /// once stops taking input and gets its focus back afterwards; a commit that completes at once never disables the
+    /// row; Reset and Clear hand the focus to the row's control before they hide or disable themselves; an undo that
+    /// waits for a gate stops every row taking input. Each focus is set as Tab would set it (the ring shows), and each
+    /// key is raised on our own control (CLAUDE.md rules 1 to 3).
+    /// </summary>
+    private static async Task FocusAsync(AppHost host, MainWindow w, LabGate gate, List<string> checks)
+    {
+        IInputElement? Focused() => w.FocusManager?.GetFocusedElement();
+        var results = new List<string>();
+
+        // ---- probe: what Avalonia 12 does with the focus of a control whose ancestor becomes disabled (FRICTION P13-15)
+        w.Navigate(OutputSettingsPage.Id);
+        await SettleAsync(w);
+        var copy = Row(w, OutputSettingsPage.Id, OutputSettingsPage.CopyToClipboard);
+        var copySwitch = ((ToggleEditor)copy.Editor).Switch;
+        Require(copySwitch.Focus(NavigationMethod.Tab), "the clipboard switch did not take the focus");
+        copy.View.IsEnabled = false;
+        string whileDisabled = FocusName(Focused());
+        copy.View.IsEnabled = true;
+        string afterEnabled = FocusName(Focused());
+        string probe = $"probe: a focused switch whose row is disabled leaves the focus on {whileDisabled}; enabled again, on {afterEnabled}";
+        Log.Info(probe);
+        results.Add(probe);
+
+        // ---- launch at sign-in: Space on the switch; the commit reads the registration on a worker, so it is not done at
+        // once and the row takes no input meanwhile; afterwards the focus is back on the switch, with its ring.
+        w.Navigate(GeneralSettingsPage.Id);
+        await SettleAsync(w);
+        var launch = Row(w, GeneralSettingsPage.Id, GeneralSettingsPage.LaunchAtSignIn);
+        var sw = ((ToggleEditor)launch.Editor).Switch;
+        var theme = Row(w, GeneralSettingsPage.Id, GeneralSettingsPage.Theme);
+        w.History.Clear();
+        bool was = launch.Value;
+        Require(sw.Focus(NavigationMethod.Tab), "the launch-at-sign-in switch did not take the focus");
+        RaiseKey(sw, Key.Space, PhysicalKey.Space, KeyModifiers.None);
+        RaiseKey(sw, Key.Space, PhysicalKey.Space, KeyModifiers.None, down: false);
+        Require(launch.Value == was || !launch.IsRowEnabled, "the toggle's commit completed at once (the registration is read on a worker)");
+        Require(!launch.IsRowEnabled && !launch.View.IsEnabled && theme.IsRowEnabled, $"while the toggle's commit runs: its row takes input {launch.IsRowEnabled}, the theme row {theme.IsRowEnabled}");
+        // A second change before the first has landed (the row takes no input, so only code can try): it waits its turn,
+        // and neither reports "Windows did not keep the change".
+        var second = launch.CommitAsync(was);
+        await WithTimeout(launch.Pending, 5000, "two launch-at-sign-in changes");
+        var r2 = await second;
+        Require(r2.Applied && launch.Value == was && launch.MessageText == null, $"two changes in a row: applied {r2.Applied} ('{r2.Error}'), value {launch.Value}, message '{launch.MessageText}'");
+        await SettleAsync(w);
+        Require(Focused() == sw && Ui.IsFocusVisible(sw) && launch.IsRowEnabled, $"after the toggle: focus on {FocusName(Focused())} (ring {Ui.IsFocusVisible(sw)}), row takes input {launch.IsRowEnabled}");
+        results.Add("Space on Launch at sign-in: the row takes no input while the registration is read, a second change waits its turn (no false 'Windows did not keep the change'), the focus and its ring come back to the switch");
+
+        // ---- undo through it: the step waits for the worker, so every row takes no input until it lands; then the focus
+        // is on the switch again.
+        await Task.Delay(SettingsHistory.CoalesceWindow + TimeSpan.FromMilliseconds(100));
+        w.History.Clear();
+        launch.TypedEditor!.Drive(!was);
+        await WithTimeout(launch.Pending, 5000, "launch at sign-in");
+        bool sawAllInert = false;
+        void OnStep()
+        {
+            if (w.IsHistoryStepPending && !theme.IsRowEnabled && !launch.IsRowEnabled && !copy.IsRowEnabled) sawAllInert = true;
+        }
+        w.Context.HistoryStepPending.Changed += OnStep;
+        try
+        {
+            var undo = await w.UndoAsync();
+            Require(undo.Applied && launch.Value == was, $"undo: {undo.Applied} ('{undo.Error}'), value {launch.Value}");
+        }
+        finally
+        {
+            w.Context.HistoryStepPending.Changed -= OnStep;
+        }
+        await SettleAsync(w);
+        Require(sawAllInert && !w.IsHistoryStepPending && theme.IsRowEnabled && launch.IsRowEnabled && Focused() == sw,
+            $"undo: every row was inert meanwhile {sawAllInert}, now pending {w.IsHistoryStepPending}, focus on {FocusName(Focused())}");
+        results.Add("an undo that waits (the registration): every row takes no input until it lands, then the switch has the focus");
+        w.History.Clear();
+
+        // ---- Reset with the keyboard: the button hides itself; the focus goes to the slider first.
+        w.Navigate(OutputSettingsPage.Id);
+        await SettleAsync(w);
+        var timeout = Row(w, OutputSettingsPage.Id, OutputSettingsPage.FolderTimeoutSeconds);
+        var slider = (SliderWithBox<int>)timeout.Editor;
+        slider.Drive(30);
+        await timeout.Pending;
+        await SettleAsync(w);
+        Require(timeout.ResetShown && timeout.ResetButton.Focus(NavigationMethod.Tab), "the reset button is not shown or did not take the focus");
+        Click(timeout.ResetButton);
+        await timeout.Pending;
+        await SettleAsync(w);
+        Require(timeout.Value == 10 && !timeout.ResetShown && Focused() == slider.Slider && Ui.IsFocusVisible(slider.Slider),
+            $"after Reset: value {timeout.Value}, shown {timeout.ResetShown}, focus on {FocusName(Focused())}");
+        results.Add("Reset pressed with the keyboard: the focus (and its ring) goes to the slider before the button hides");
+
+        // ---- a change held by a gate: the row takes no input until it answers, then the slider has the focus again.
+        try
+        {
+            gate.Mode = "hold";
+            gate.Hold();
+            Require(slider.Slider.Focus(NavigationMethod.Tab), "the slider did not take the focus");
+            slider.Drive(44);
+            await SettleAsync(w);
+            Require(!timeout.IsRowEnabled && !timeout.View.IsEnabled && copy.IsRowEnabled, $"held: the row takes input {timeout.IsRowEnabled}, the clipboard row {copy.IsRowEnabled}");
+            string held = FocusName(Focused());
+            gate.Release();
+            await WithTimeout(timeout.Pending, 5000, "the held change");
+            await SettleAsync(w);
+            Require(timeout.Value == 44 && timeout.IsRowEnabled && Focused() == slider.Slider && Ui.IsFocusVisible(slider.Slider), $"after the gate: value {timeout.Value}, focus on {FocusName(Focused())}");
+            results.Add($"a change held by a gate: the row takes no input (focus meanwhile on {held}), then the slider has the focus again");
+        }
+        finally
+        {
+            gate.Mode = null;
+            gate.Release();
+        }
+        Click(timeout.ResetButton);
+        await timeout.Pending;
+        w.History.Clear();
+
+        // ---- Clear with the keyboard: it disables itself at the default; the focus goes to the field first.
+        w.Navigate(CaptureSettingsPage.Id);
+        await SettleAsync(w);
+        var hotkeyRow = Row(w, CaptureSettingsPage.Id, CaptureSettingsPage.Hotkey);
+        var field = (HotkeyField)hotkeyRow.Editor;
+        field.Drive(Probe2);
+        await WithTimeout(field.Pending, 5000, "a probe before Clear");
+        Require(field.ClearButton.IsEnabled && field.ClearButton.Focus(NavigationMethod.Tab), "Clear is not enabled or did not take the focus");
+        Click(field.ClearButton);
+        await WithTimeout(field.Pending, 5000, "Clear");
+        await SettleAsync(w);
+        Require(!field.ClearButton.IsEnabled && Focused() == field.Field && Ui.IsFocusVisible(field.Field), $"after Clear: enabled {field.ClearButton.IsEnabled}, focus on {FocusName(Focused())}");
+        results.Add("Clear pressed with the keyboard: the focus goes to the shortcut field before Clear disables itself");
+
+        // ---- record with Enter: the hotkey gate answers at once, so the row is never disabled and the field keeps the focus.
+        int disables = 0;
+        void OnRowProperty(object? s, AvaloniaPropertyChangedEventArgs e)
+        {
+            if (e.Property == InputElement.IsEnabledProperty && e.NewValue is false) disables++;
+        }
+        Require(field.Field.Focus(NavigationMethod.Tab), "the shortcut field did not take the focus");
+        hotkeyRow.View.PropertyChanged += OnRowProperty;
+        try
+        {
+            RaiseKey(field.Field, Key.Enter, PhysicalKey.Enter, KeyModifiers.None);
+            Require(field.IsRecordingKeys && field.AutomationName.Contains("listening", StringComparison.Ordinal), $"Enter on the field: recording {field.IsRecordingKeys}, automation name '{field.AutomationName}'");
+            field.HandleKey(Key.F23, KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Shift, isDown: true);
+            await WithTimeout(field.Pending, 5000, "the recorded chord");
+        }
+        finally
+        {
+            hotkeyRow.View.PropertyChanged -= OnRowProperty;
+        }
+        await SettleAsync(w);
+        Require(host.Settings.Capture.Hotkey == Probe && disables == 0 && Focused() == field.Field && Ui.IsFocusVisible(field.Field),
+            $"recorded with Enter: setting {host.Settings.Capture.Hotkey}, the row was disabled {disables} times, focus on {FocusName(Focused())}");
+        Require(field.AutomationName == $"{CaptureSettingsPage.Hotkey.Name}: {field.Caps.Text}", $"the field's automation name '{field.AutomationName}'");
+        results.Add($"recorded with Enter: a commit that completes at once never disables the row; the field keeps the focus; its automation name is '{field.AutomationName}'");
+        field.Drive(HotkeyChord.Default);
+        await WithTimeout(field.Pending, 5000, "back to the default chord");
+        w.History.Clear();
+        checks.Add("keyboard focus: " + string.Join("; ", results));
+    }
+
+    // ------------------------------------------------------------------ the rail with more screens than fit
+
+    /// <summary>
+    /// The rail at a height where its screens do not all fit (a window shorter than the minimum, which the harness may
+    /// make of its own window, cloaked): Status stays pinned at the bottom and in view, the top group scrolls by whole
+    /// items, showing a screen brings its item into view, and the wheel's scroll goes back to the top.
+    /// </summary>
+    private static async Task RailOverflowAsync(MainWindow w, List<string> checks)
+    {
+        var panel = w.RailItems ?? throw new HarnessException("the rail has no RailPanel");
+        Require(panel.HiddenAbove == 0 && panel.HiddenBelow == 0, $"at the default size the rail hides {panel.HiddenAbove} above and {panel.HiddenBelow} below");
+        string result = "";
+        await AtSizeAsync(w, MainWindow.MinimumWidth, 340, async () =>
+        {
+            Rect InRail(string id)
+            {
+                var item = w.RailItemOf(id);
+                var p = item.TranslatePoint(default, w.Rail) ?? new Point(-1, -1);
+                return new Rect(p, item.Bounds.Size);
+            }
+            bool Inside(Rect r) => r.Y >= -0.5 && r.Bottom <= w.Rail.Bounds.Height + 0.5;
+            Require(panel.HiddenBelow > 0, $"at 340 px the rail hides nothing ({w.ScreenList.Count} screens, rail {w.Rail.Bounds.Height:F0} px)");
+            var status = InRail(StatusScreen.Id);
+            Require(Inside(status), $"Status is out of the rail ({status}, rail {w.Rail.Bounds.Height:F0} px)");
+            string lastTop = w.ScreenList[^2].Id;
+            Require(!Inside(InRail(lastTop)) || InRail(lastTop).Bottom > status.Y, $"'{lastTop}' is in view although {panel.HiddenBelow} items are hidden");
+            w.Navigate(lastTop);
+            await SettleAsync(w, 100);
+            var shown = InRail(lastTop);
+            Require(Inside(shown) && shown.Bottom <= InRail(StatusScreen.Id).Y + 0.5 && panel.HiddenAbove > 0 && Inside(InRail(StatusScreen.Id)),
+                $"after showing '{lastTop}': its item {shown}, Status {InRail(StatusScreen.Id)}, hidden above {panel.HiddenAbove}");
+            result = $"at 340 px {panel.HiddenAbove + panel.HiddenBelow} of {w.ScreenList.Count - 1} top items out of view, Status pinned in view; showing '{lastTop}' scrolls it into view";
+            panel.ScrollBy(-99);
+            await SettleAsync(w, 100);
+            Require(panel.HiddenAbove == 0 && Inside(InRail(w.ScreenList[0].Id)), $"scrolled back: hidden above {panel.HiddenAbove}");
+        });
+        w.Navigate(0);
+        await SettleAsync(w, 100);
+        Require(panel.HiddenAbove == 0 && panel.HiddenBelow == 0, "back at the default size the rail still hides items");
+        checks.Add($"rail with more screens than fit: {result}; scrolled back to the top; at the default size nothing is hidden");
+    }
+
+    // ------------------------------------------------------------------ automation names and non-colour cues
+
+    private static async Task AccessibilityAsync(MainWindow w, List<string> checks)
+    {
+        // Choice cards: each card's description is its help text; the selected one has a 2 px border and a check mark
+        // (not only another hue), the others neither.
+        w.Navigate(GeneralSettingsPage.Id);
+        await SettleAsync(w, 200);
+        var row = Row(w, GeneralSettingsPage.Id, GeneralSettingsPage.Theme);
+        var cards = (ChoiceCards<ThemePreference>)row.Editor;
+        foreach (var c in cards.Choices)
+        {
+            var item = cards.ItemFor(c.Value);
+            bool selected = EqualityComparer<ThemePreference>.Default.Equals(c.Value, row.Value);
+            var presenter = item.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First(p => p.Name == "PART_ContentPresenter");
+            var check = item.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("choiceCheck"));
+            Require(Avalonia.Automation.AutomationProperties.GetHelpText(item) == c.Description, $"{c.Label}: help text '{Avalonia.Automation.AutomationProperties.GetHelpText(item)}'");
+            Require(selected == (presenter.BorderThickness.Left == 2) && selected == (check.Opacity == 1) && (selected || check.Opacity == 0),
+                $"{c.Label} (selected {selected}): border {presenter.BorderThickness.Left}, check opacity {check.Opacity}");
+        }
+        checks.Add($"choice cards: each card's description is its automation help text; only the selected one ({row.Value}) has the 2 px border and the check mark");
+    }
+
+    // ------------------------------------------------------------------ attention for what lives outside the window
+
+    /// <summary>
+    /// The save folder and launch at sign-in are checked when the window opens (on a worker, bounded), so the rail shows
+    /// their dots before their pages are built; nothing checks while the window is closed, and the next open corrects a
+    /// stale dot. While the window is open, turning Save to a folder off takes the folder's dot away, and on brings it back.
+    /// </summary>
+    private static async Task WindowAttentionAsync(AppHost host, List<string> checks)
+    {
+        Require(host.OpenMainWindow == null, "a window is open before the attention-on-open checks");
+        var drives = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        char letter = "QRSTUVWXYZJKLMNOP".First(ch => !drives.Contains(ch));
+        var unreachable = $@"{letter}:\Screenshots";
+        var otherCopy = Path.Combine(host.Profile.IsolatedRoot!, "other-copy", "Shotgun.exe");
+        host.StartupRegistration.SetEnabled(true, otherCopy);
+        await host.SettingsService.UpdateAsync(s => s with { Output = s.Output with { SaveFolder = unreachable, SaveToFolder = true } }, "harness: an unreachable folder", ChangeOrigin.Harness);
+        Require(host.Attention.Get(AppHost.FolderAttentionKey).IsNone, "the folder was checked while the window was closed");
+
+        var w = await OpenAsync(host, CaptureSettingsPage.Id);
+        await WithTimeout(host.WindowOpenChecks, 8000, "the checks when the window opens");
+        await SettleAsync(w);
+        Require(w.ViewOf(OutputSettingsPage.Id) == null && w.ViewOf(GeneralSettingsPage.Id) == null, "Output or General was built before it was visited");
+        Require(w.IsRailDotShown(OutputSettingsPage.Id) && w.RailToolTip(OutputSettingsPage.Id)?.Contains(FolderReachability.UnreachableReason, StringComparison.Ordinal) == true,
+            $"no Output dot for the unreachable folder on opening: '{w.RailToolTip(OutputSettingsPage.Id)}'");
+        Require(w.IsRailDotShown(GeneralSettingsPage.Id) && w.RailHelpText(GeneralSettingsPage.Id)?.StartsWith("Needs attention: Registered for another copy", StringComparison.Ordinal) == true,
+            $"no General dot for a registration of another copy on opening: '{w.RailHelpText(GeneralSettingsPage.Id)}'");
+
+        // Saving off while open: no folder attention; on again: back, on the rail and on Folder.
+        await host.SettingsService.UpdateAsync(s => s with { Output = s.Output with { SaveToFolder = false } }, "harness: saving off", ChangeOrigin.Harness);
+        await SettleAsync(w);
+        Require(!w.IsRailDotShown(OutputSettingsPage.Id) && host.Attention.Get(AppHost.FolderAttentionKey).IsNone, "the folder's dot stayed with saving off");
+        var output = Page(w, OutputSettingsPage.Id);
+        await WithTimeout(((FolderReachability)Row(w, OutputSettingsPage.Id, OutputSettingsPage.SaveFolder).Status!).Checked, 8000, "the folder row's check");
+        await SettleAsync(w);
+        Require(!output.DotShown("folder") && !w.IsRailDotShown(OutputSettingsPage.Id), "a folder dot with saving off (once the Output page is built)");
+        await host.SettingsService.UpdateAsync(s => s with { Output = s.Output with { SaveToFolder = true } }, "harness: saving on", ChangeOrigin.Harness);
+        await WithTimeout(WaitForAsync(() => w.IsRailDotShown(OutputSettingsPage.Id) && output.DotShown("folder")), 8000, "the folder's dots with saving on");
+        // The General page built: its Start-up dot and the rail's agree.
+        var general = Page(w, GeneralSettingsPage.Id);
+        await WithTimeout(((LaunchAtSignInSource)Row(w, GeneralSettingsPage.Id, GeneralSettingsPage.LaunchAtSignIn).Source).Refreshed, 5000, "the registration read");
+        await SettleAsync(w);
+        Require(general.DotShown("startup") && w.IsRailDotShown(GeneralSettingsPage.Id), $"General: section dot {general.DotShown("startup")}, rail dot {w.IsRailDotShown(GeneralSettingsPage.Id)}");
+        w.Navigate(CaptureSettingsPage.Id);
+        await CloseSettingsAsync(w);
+
+        // Fixed while the window is closed (the share is back, the other registration gone): the hub is stale until the
+        // next open checks again, and then the dots go.
+        await host.SettingsService.UpdateAsync(s => s with { Output = s.Output with { SaveFolder = null } }, "harness: the default folder", ChangeOrigin.Harness);
+        host.StartupRegistration.SetEnabled(false, AppServices.ExePath);
+        Require(!host.Attention.Get(AppHost.FolderAttentionKey).IsNone, "the folder was checked while the window was closed");
+        w = await OpenAsync(host, CaptureSettingsPage.Id);
+        await WithTimeout(host.WindowOpenChecks, 8000, "the checks when the window opens again");
+        await SettleAsync(w);
+        Require(!w.IsRailDotShown(OutputSettingsPage.Id) && !w.IsRailDotShown(GeneralSettingsPage.Id),
+            $"stale dots after reopening: Output {w.IsRailDotShown(OutputSettingsPage.Id)}, General {w.IsRailDotShown(GeneralSettingsPage.Id)}");
+        await CloseSettingsAsync(w);
+        checks.Add($"attention on opening: with {letter}:\\Screenshots unreachable and a registration for another copy, the window opened on Capture shows the Output and General rail dots before either page is built (one bounded check on a worker); saving off takes the folder's dot away and on brings it back (rail and Folder); General's Start-up dot and its rail dot agree; nothing checks while the window is closed, and the next opening clears the stale dots");
+    }
+
+    // ------------------------------------------------------------------ the first frame never arrives
+
+    private static async Task FirstFrameFallbackAsync(AppHost host, List<string> checks)
+    {
+        Require(host.OpenMainWindow == null, "a window is open before the first-frame fallback check");
+        host.BeforeMainWindowShown = mw => mw.IgnoreRenderedFrameForHarness = true;
+        MainWindow w;
+        try
+        {
+            w = host.ShowSettings(CaptureSettingsPage.Id, activate: false, onMonitor: host.ResolveMonitorOption());
+        }
+        finally
+        {
+            host.BeforeMainWindowShown = null;
+        }
+        Require(Dwm.GetCloaked(w.Hwnd) != 0 && w.UncloakedBy == null, "the window was not cloaked while its frame was ignored");
+        await FirstFrameAsync(w);
+        double ms = Timing.Ms(w.OpenRequestedAt, w.FirstFramePresentedAt);
+        Require(w.UncloakedBy == "fallback" && Dwm.GetCloaked(w.Hwnd) == 0 && ms >= MainWindow.FirstFrameFallback.TotalMilliseconds - 50,
+            $"fallback: uncloaked by {w.UncloakedBy} after {ms:F0} ms, cloaked {Dwm.GetCloaked(w.Hwnd)}");
+        await CloseSettingsAsync(w);
+        checks.Add($"first frame never drawn (ignored by the harness): the window uncloaked itself after {ms:F0} ms (fallback {MainWindow.FirstFrameFallback.TotalSeconds:F0} s) and logged it");
+    }
+
     // ------------------------------------------------------------------ screenshots (rendered from our own window)
 
     private static async Task ScreenshotsAsync(AppHost host, MainWindow w, string shots, List<string> checks)
@@ -1194,6 +1689,13 @@ internal static class SettingsSelfTest
                 await SettleAsync(w, 450);
                 written.Add(Save(w, Path.Combine(shots, $"{screen.Id}_{tag}.png")));
             }
+            // The Status cards at the minimum window size.
+            await AtSizeAsync(w, MainWindow.MinimumWidth, MainWindow.MinimumHeight, async () =>
+            {
+                w.Navigate(StatusScreen.Id);
+                await SettleAsync(w, 450);
+                written.Add(Save(w, Path.Combine(shots, $"status_minimum_{tag}.png")));
+            });
 
             // The keyboard focus ring on a control at the edge of the scroll area: drawn whole, over the edge.
             w.Navigate(GeneralSettingsPage.Id);
@@ -1260,6 +1762,11 @@ internal static class SettingsSelfTest
         var save = Row(w, OutputSettingsPage.Id, OutputSettingsPage.SaveToFolder);
         var drives = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
         char letter = "QRSTUVWXYZJKLMNOP".First(ch => !drives.Contains(ch));
+        // The bottom of the page with nothing waiting: "Nothing waiting" in place of the spool's buttons.
+        page.Reveal(OutputSettingsPage.SpoolRowId, focus: false, flash: false);
+        page.Scroller.Offset = new Vector(0, page.Scroller.Extent.Height - page.Scroller.Viewport.Height);
+        await SettleAsync(w, 450);
+        written.Add(Save(w, Path.Combine(shots, $"output_nothing_waiting_{tag}.png")));
         var longFolder = $@"{letter}:\Team captures\2026\November\Quarterly planning board, second floor meeting room\Screenshots for the review";
         folder.Drive(longFolder);
         await folder.Pending;
@@ -1333,7 +1840,7 @@ internal static class SettingsSelfTest
         w.Closed += (_, _) => closed.TrySetResult();
         w.Close();
         await WithTimeout(closed.Task, 5000, "the window to close");
-        Require(w.ScreenList.Count == 0 && w.History.UndoCount == 0 && w.Context.WindowClosed.IsCancellationRequested, "closing did not dispose the screens, drop the history and cancel WindowClosed");
+        Require(w.ScreenList.Count == 0 && w.History.UndoCount == 0 && w.IsClosed, "closing did not dispose the screens and drop the history");
         Require(host.OpenMainWindow == null, "the host still holds the closed window");
         Require(host.CaptureHotkey.Suspensions == 0 && !host.CaptureHotkey.IsSuspended && host.HotkeyStatus is { Success: true, Chord: var c } && c == Probe,
             $"closed while recording: {host.CaptureHotkey.Suspensions} pauses, released {host.CaptureHotkey.IsSuspended}, {host.HotkeyStatus?.Describe()}");
@@ -1353,7 +1860,7 @@ internal static class SettingsSelfTest
         // A harness writer goes through the same gate: back to the default, which a test run does not register.
         var back = await host.SettingsService.UpdateAsync(s => s with { Capture = s.Capture with { Hotkey = HotkeyChord.Default } }, "harness: hotkey back to the default", ChangeOrigin.Harness);
         Require(back.Applied && host.HotkeyStatus == null, $"back to the default: {back.Applied}, {host.HotkeyStatus?.Describe()}");
-        checks.Add($"close while the shortcut field records: the pause ends and {Probe} is registered again; screens disposed, history dropped, WindowClosed cancelled; state.json (in the profile) has '{state.LastScreen}' and {state.Width:F0} x {state.Height:F0}; reopening shows Capture at that size; a harness write of the shortcut goes through the gate");
+        checks.Add($"close while the shortcut field records: the pause ends and {Probe} is registered again; screens disposed, history dropped; state.json (in the profile) has '{state.LastScreen}' and {state.Width:F0} x {state.Height:F0}; reopening shows Capture at that size; a harness write of the shortcut goes through the gate");
     }
 
     // ------------------------------------------------------------------ every way of opening Settings
@@ -1455,7 +1962,13 @@ internal static class SettingsSelfTest
         host.SettingsShown += OnShown;
         try
         {
-            Require(SingleInstance.SignalRunningInstance(scope), "no running instance listens on this profile's scope");
+            var signal = SingleInstance.SignalRunningInstance(scope);
+            Log.Info($"second launch (in-process): {signal}");
+            Require(signal.Signalled, "no running instance listens on this profile's scope");
+            // The running instance published its process id, so a real second launch grants it the foreground first;
+            // whether Windows accepts that grant from this (harness) process is only logged.
+            Require(signal.OwnerPid == Environment.ProcessId, $"the instance published process id {signal.OwnerPid?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "none"}, not this process's");
+            LastSignal = signal;
             var w = await WithTimeout(opened.Task, 5000, "Settings opened by the second launch's signal");
             await FirstFrameAsync(w);
             await SettleAsync(w);
@@ -1487,12 +2000,14 @@ internal static class SettingsSelfTest
     {
         public string Key => row.Descriptor.Key.Path;
 
+        public string EditorType => row.Editor.GetType().Name;
+
         public async Task<int> WalkAsync(AppHost host, MainWindow w)
         {
             var editor = row.TypedEditor ?? throw new HarnessException($"{Key}: no typed editor to drive");
             var d = row.Descriptor;
             var original = row.Value;
-            var values = Candidates(d, original, host).Distinct().ToList();
+            var values = Candidates(row, original, host).Distinct().ToList();
             bool inFile = row.Source is not LabTextSource;
             int n = 0;
             foreach (var v in values)
@@ -1532,53 +2047,29 @@ internal static class SettingsSelfTest
             return n;
         }
 
-        private static IEnumerable<T> Candidates(SettingDescriptor<T> d, T original, AppHost host)
+        /// <summary>From the descriptor: its choices, both values of a bool, the ends and the middle of its range, its
+        /// samples; then the run-dependent values of its editor type (<see cref="EditorSamples"/>).</summary>
+        private static IEnumerable<T> Candidates(SettingRowView<T> row, T original, AppHost host)
         {
+            var d = row.Descriptor;
             if (d.Choices != null) foreach (var c in d.Choices) yield return c.Value;
-            if (typeof(T) == typeof(bool))
+            if (original is bool b)
             {
-                yield return (T)(object)!(bool)(object)original!;
+                yield return (T)(object)!b;
                 yield return original;
             }
-            if (d.Range is { } r && typeof(T) == typeof(int))
+            if (d.Range is { } r)
             {
-                yield return (T)(object)(int)r.Min;
-                yield return (T)(object)(int)r.Max;
-                yield return (T)(object)(int)((r.Min + r.Max) / 2);
+                foreach (var v in new[] { r.Min, r.Max, r.Min + Math.Round((r.Max - r.Min) / 2 / r.Step) * r.Step })
+                {
+                    if (typeof(T) == typeof(int)) yield return (T)(object)(int)v;
+                    else if (typeof(T) == typeof(decimal)) yield return (T)(object)v;
+                    else if (typeof(T) == typeof(double)) yield return (T)(object)(double)v;
+                }
             }
-            switch (d.Key.Path)
-            {
-                case "editor.defaultColor":
-                    foreach (var k in EditorPalette.Keys) yield return (T)(object)k;
-                    break;
-                case "output.fileNamePattern":
-                case "lab.text":
-                    yield return (T)(object)"walk {counter}";
-                    break;
-                case "output.saveFolder":
-                    var folder = Path.Combine(host.Profile.IsolatedRoot!, "targets", "walk");
-                    Directory.CreateDirectory(folder);
-                    yield return (T)(object)folder;
-                    yield return default!;
-                    break;
-                case "capture.hotkey":
-                    yield return (T)(object)Probe;
-                    yield return (T)(object)Probe2;
-                    break;
-            }
+            if (d.Samples != null) foreach (var s in d.Samples) yield return s;
+            foreach (var v in EditorSamples(row.Editor, host)) yield return (T)v!;
             yield return original;
         }
     }
-
-    private static IWalkableRow? WalkerOf(RowView row) => row switch
-    {
-        SettingRowView<bool> b => new WalkerFor<bool>(b),
-        SettingRowView<int> i => new WalkerFor<int>(i),
-        SettingRowView<string> s => new WalkerFor<string>(s),
-        SettingRowView<HotkeyChord> h => new WalkerFor<HotkeyChord>(h),
-        SettingRowView<ThemePreference> t => new WalkerFor<ThemePreference>(t),
-        SettingRowView<StrokeSize> st => new WalkerFor<StrokeSize>(st),
-        SettingRowView<AnnotateMode> a => new WalkerFor<AnnotateMode>(a),
-        _ => null,
-    };
 }

@@ -43,8 +43,6 @@ internal static class CaptureSettingsPage
         Keywords = ["annotate", "editor", "draw", "markup", "tools"],
     };
 
-    public static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [Hotkey, Annotate];
-
     /// <summary>The deep link to the shortcut row (<c>capture#capture.hotkey</c>): where "Shortcut unavailable" sends you.</summary>
     public static string ShortcutLink => SettingsLink.To(Id, Hotkey.Key.Path);
 

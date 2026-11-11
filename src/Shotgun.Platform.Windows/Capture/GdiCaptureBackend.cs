@@ -17,6 +17,10 @@ public interface ICaptureBackend
     /// <summary>"gdi", "dxgi" or "auto": the value of <c>--capture-backend</c> (or "synthetic").</summary>
     string Name { get; }
 
+    /// <summary>What produced the last frame ("gdi", "dxgi", "mixed", "synthetic"), or null before the first one. A
+    /// field read: it costs the capture path nothing.</summary>
+    string? LastUsed { get; }
+
     /// <summary>Captures the whole virtual desktop described by <paramref name="monitors"/>. Thread-safe; blocking.</summary>
     /// <param name="tileReady">Optional: called on the capturing thread as soon as one tile (virtual-screen rect) of
     /// the frame is final, with the frame buffer; lets the caller start per-monitor work before the whole frame is done.</param>
@@ -57,6 +61,9 @@ public sealed unsafe class GdiCaptureBackend : ICaptureBackend
     internal const long BandThresholdPixels = 4_000_000;
 
     public string Name => "gdi";
+
+    /// <summary>Always GDI.</summary>
+    public string? LastUsed => "gdi";
 
     /// <summary>A monitor as capture tiles: whole, or in horizontal bands when it is larger than the threshold.</summary>
     internal static IReadOnlyList<PxRect> SplitIntoBands(PxRect r, int bands) =>

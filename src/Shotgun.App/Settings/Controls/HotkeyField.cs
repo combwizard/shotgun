@@ -94,8 +94,8 @@ internal sealed class HotkeyField : WrapPanel, IRowEditor<HotkeyChord>, IRowEdit
             Classes = { "keyField" },
             Content = new Panel { Children = { Caps, _prompt } },
         };
-        Avalonia.Automation.AutomationProperties.SetName(Field, binding.Descriptor.Name);
         ToolTip.SetTip(Field, "Click, or press Enter or Space, then press the new shortcut. Esc cancels.");
+        Avalonia.Automation.AutomationProperties.SetHelpText(Field, "Press Enter or Space, then the new shortcut. Esc cancels.");
         // Not a Tab stop and never takes the focus: the field is (Enter or Space there starts recording), and a click on
         // Record while recording must not first cancel it through the field's focus loss.
         RecordButton = new Button { Classes = { "text", "small" }, Content = "Record", Focusable = false, IsTabStop = false, MinWidth = 92, HorizontalContentAlignment = HorizontalAlignment.Center };
@@ -150,7 +150,24 @@ internal sealed class HotkeyField : WrapPanel, IRowEditor<HotkeyChord>, IRowEdit
         if (_recorder.IsRecording) return; // shown when the recording ends
         _prompt.IsVisible = false;
         Caps.Show(value.Parts(), held: false);
-        ClearButton.IsEnabled = value != _binding.Descriptor.Default;
+        bool clearable = value != _binding.Descriptor.Default;
+        // Clear pressed with the keyboard: the focus goes to the field before the button disables itself, or Tab would
+        // start again at the top of the window.
+        if (!clearable) Ui.HandOverFocus(ClearButton, Field);
+        ClearButton.IsEnabled = clearable;
+        UpdateAutomationName();
+    }
+
+    /// <summary>What a screen reader reads for the field: the setting and the chord, or that it is listening (harness).</summary>
+    public string AutomationName => Avalonia.Automation.AutomationProperties.GetName(Field) ?? "";
+
+    private void UpdateAutomationName()
+    {
+        string name = _binding.Descriptor.Name;
+        string text = !_recorder.IsRecording ? $"{name}: {Caps.Text}"
+            : Caps.Parts.Count == 0 ? $"{name}: listening. {PromptText}"
+            : $"{name}: listening, {string.Join(" and ", Caps.Parts)} held";
+        Avalonia.Automation.AutomationProperties.SetName(Field, text);
     }
 
     /// <summary>The harness's entry point: records <paramref name="value"/> as if its keys had been pressed.</summary>
@@ -171,7 +188,8 @@ internal sealed class HotkeyField : WrapPanel, IRowEditor<HotkeyChord>, IRowEdit
         Field.Classes.Set("recording", true);
         RecordButton.Content = ListeningText;
         ShowHeld(HotkeyModifiers.None);
-        Field.Focus(NavigationMethod.Pointer);
+        // Started from the keyboard (Enter or Space on the field), the field has the focus already and keeps its ring.
+        if (!Field.IsFocused) Field.Focus(NavigationMethod.Pointer);
         if (TopLevel.GetTopLevel(this) is Window w && _watchedWindow == null)
         {
             _watchedWindow = w;
@@ -262,6 +280,7 @@ internal sealed class HotkeyField : WrapPanel, IRowEditor<HotkeyChord>, IRowEdit
         RecordButton.Content = "Record";
         _prompt.IsVisible = false;
         Caps.Show(chord.Parts(), held: false);
+        UpdateAutomationName();
         try
         {
             await _binding.CommitAsync(chord);
@@ -299,5 +318,6 @@ internal sealed class HotkeyField : WrapPanel, IRowEditor<HotkeyChord>, IRowEdit
         var parts = new HotkeyChord(held, 0).Parts();
         Caps.Show(parts, held: true);
         _prompt.IsVisible = parts.Count == 0;
+        UpdateAutomationName();
     }
 }

@@ -41,8 +41,6 @@ internal static class GeneralSettingsPage
         Keywords = ["startup", "start", "boot", "run"],
     };
 
-    public static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [Theme, LaunchAtSignIn];
-
     public static SettingsPage Build()
     {
         return new SettingsPage(Id, "General", "Look and start-up",
@@ -52,7 +50,7 @@ internal static class GeneralSettingsPage
                 new SettingsSection("theme", "Theme", "How the app looks", [new SettingRow(Theme)]),
                 new SettingsSection("startup", "Start-up", null,
                 [
-                    SettingRow.WithSource(LaunchAtSignIn, ctx => new LaunchAtSignInSource(ctx.Settings, ctx.Services.StartupRegistration, Environment.ProcessPath ?? "Shotgun.exe"))
+                    SettingRow.WithSource(LaunchAtSignIn, ctx => new LaunchAtSignInSource(ctx.Settings, ctx.Services.StartupRegistration, AppServices.ExePath, ctx.Services.ReportStartupState))
                         with { Status = ctx => new StartupStatus(ctx) },
                 ]),
                 new SettingsSection("about", "About", null,
@@ -70,6 +68,16 @@ internal static class GeneralSettingsPage
         return b;
     }
 
+    /// <summary>The hub's key for launch at sign-in (the row's id): the host keeps it current from every read of the
+    /// registration, also the one when the window opens, so the rail shows it before the General page is visited.</summary>
+    public static string StartupAttentionKey => SettingsLink.To(Id, LaunchAtSignIn.Key.Path);
+
+    /// <summary>The attention for a state of the registration: one Windows will not use (turned off in Task Manager,
+    /// or for another copy) needs attention.</summary>
+    public static Attention StartupAttention(StartupState? st) => st is { Registered: true, Effective: false }
+        ? Shell.Attention.Warning(LaunchAtSignInSource.Describe(st))
+        : Shell.Attention.None;
+
     /// <summary>A registration Windows will not use (turned off in Task Manager, or for another copy) shows a warning.</summary>
     private sealed class StartupStatus : IStatusProvider
     {
@@ -85,7 +93,7 @@ internal static class GeneralSettingsPage
             ? new Validation(Severity.Warning, LaunchAtSignInSource.Describe(st))
             : null;
 
-        public Attention Attention => Message == null ? Shell.Attention.None : Shell.Attention.Warning(Message.Message);
+        public Attention Attention => StartupAttention(_source?.State);
 
         public event Action? Changed;
 

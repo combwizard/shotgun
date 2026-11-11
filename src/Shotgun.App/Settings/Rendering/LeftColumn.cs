@@ -10,7 +10,19 @@ namespace Shotgun.App.Settings.Rendering;
 /// </summary>
 internal sealed class LeftColumn : Decorator
 {
-    public double MaxChildWidth { get; set; } = double.PositiveInfinity;
+    private double _maxChildWidth = double.PositiveInfinity;
+
+    /// <summary>The widest the child may be; a change measures again.</summary>
+    public double MaxChildWidth
+    {
+        get => _maxChildWidth;
+        set
+        {
+            if (value.Equals(_maxChildWidth)) return;
+            _maxChildWidth = value;
+            InvalidateMeasure();
+        }
+    }
 
     protected override Size MeasureOverride(Size availableSize)
     {

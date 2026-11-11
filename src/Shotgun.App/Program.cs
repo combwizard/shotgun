@@ -86,8 +86,10 @@ internal static class Program
         using var instance = SingleInstance.TryAcquire(scope);
         if (instance == null)
         {
-            bool signalled = SingleInstance.SignalRunningInstance(scope);
-            Log.Info($"another instance is running (scope {scope}); asked it to open Settings: {signalled}; exiting");
+            // This process was just started by the user, so it may take the foreground: it hands that right to the
+            // running instance before it signals, so the Settings window can come to the front (docs/SETTINGS.md 2.4).
+            var signal = SingleInstance.SignalRunningInstance(scope);
+            Log.Info($"another instance is running (scope {scope}); asked it to open Settings: {signal}; exiting");
             return ExitOk;
         }
 

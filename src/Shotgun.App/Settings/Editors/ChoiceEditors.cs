@@ -31,6 +31,7 @@ internal abstract class ChoiceEditor<T> : IRowEditor<T>
         {
             var item = new ListBoxItem { Content = ItemContent(c) };
             Avalonia.Automation.AutomationProperties.SetName(item, c.Label);
+            if (!string.IsNullOrEmpty(c.Description)) Avalonia.Automation.AutomationProperties.SetHelpText(item, c.Description);
             List.Items.Add(item);
         }
         Show(binding.Value);
@@ -84,7 +85,8 @@ internal abstract class ChoiceEditor<T> : IRowEditor<T>
 }
 
 /// <summary>Choice cards (docs/SETTINGS.md 6): a grid of cards with a title and a one-line description, under the
-/// row's text. Up to three per line.</summary>
+/// row's text. Up to three per line. The selected card has a 2 px border and a check mark beside its title, not only
+/// another hue (ShellStyles); each card's description is its automation help text.</summary>
 internal sealed class ChoiceCards<T> : ChoiceEditor<T>
 {
     public ChoiceCards(IRowBinding<T> binding) : base(binding, "choices")
@@ -102,7 +104,12 @@ internal sealed class ChoiceCards<T> : ChoiceEditor<T>
     {
         var title = Ui.Text(choice.Label, 13, FontWeight.SemiBold, "TextPrimary");
         title.Classes.Add("choiceTitle");
-        var panel = new StackPanel { Spacing = 2, Children = { title } };
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        // The check mark always takes its space (only its opacity changes), so selecting moves nothing.
+        var check = new TextBlock { Text = Ui.CheckGlyph, Classes = { "choiceCheck" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(check, Dock.Right);
+        var head = new DockPanel { Children = { check, title } };
+        var panel = new StackPanel { Spacing = 2, Children = { head } };
         if (!string.IsNullOrEmpty(choice.Description))
         {
             var d = Ui.Text(choice.Description, 11.5, FontWeight.Normal, "TextSecondary", wrap: true);

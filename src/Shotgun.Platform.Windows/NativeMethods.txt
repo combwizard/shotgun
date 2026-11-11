@@ -37,6 +37,12 @@ ClientToScreen
 SetWindowPos
 SetForegroundWindow
 GetForegroundWindow
+// Bringing our own window forward the polite way: a second launch grants the running instance the right to take
+// the foreground; if Windows still refuses, the taskbar button flashes. Never AttachThreadInput, never input.
+AllowSetForegroundWindow
+FlashWindowEx
+FLASHWINFO
+ShowWindow
 WindowFromPoint
 GetAncestor
 // Cursor

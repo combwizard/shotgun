@@ -177,6 +177,48 @@ public static unsafe class Dwm
 
     public static nint Foreground() => (nint)PInvoke.GetForegroundWindow().Value;
 
+    /// <summary>
+    /// Asks Windows to make one of our windows the foreground window (a person asked for it: the tray, a second launch,
+    /// a toast). Windows may refuse (the foreground lock); then the taskbar button flashes until the window comes to the
+    /// foreground, instead of forcing it (no AttachThreadInput, no synthetic input). Never in automated runs. Returns
+    /// whether the window is the foreground window now.
+    /// </summary>
+    public static bool BringToFrontOrFlash(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return false;
+        var h = new HWND(hwnd);
+        if (PInvoke.SetForegroundWindow(h) && PInvoke.GetForegroundWindow() == h) return true;
+        var info = new FLASHWINFO
+        {
+            cbSize = (uint)sizeof(FLASHWINFO),
+            hwnd = h,
+            dwFlags = FLASHWINFO_FLAGS.FLASHW_ALL | FLASHWINFO_FLAGS.FLASHW_TIMERNOFG,
+            uCount = 0,
+            dwTimeout = 0,
+        };
+        PInvoke.FlashWindowEx(in info);
+        return false;
+    }
+
+    /// <summary>Minimises one of our windows without activating any window (SW_SHOWMINNOACTIVE; harness checks of the
+    /// restore path, on a cloaked window).</summary>
+    public static void MinimizeWithoutActivating(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return;
+        PInvoke.ShowWindow(new HWND(hwnd), SHOW_WINDOW_CMD.SW_SHOWMINNOACTIVE);
+    }
+
+    /// <summary>Restores one of our minimised windows to its most recent size and position without activating any
+    /// window (SW_SHOWNOACTIVATE; harness checks of the restore path, on a cloaked window).</summary>
+    public static void RestoreWithoutActivating(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return;
+        PInvoke.ShowWindow(new HWND(hwnd), SHOW_WINDOW_CMD.SW_SHOWNOACTIVATE);
+    }
+
+    /// <summary>True when the window is minimised (read-only).</summary>
+    public static bool IsMinimized(nint hwnd) => hwnd != 0 && PInvoke.IsIconic(new HWND(hwnd));
+
     /// <summary>Top-level window under a screen point (diagnostics).</summary>
     public static nint TopLevelAt(PxPoint p)
     {

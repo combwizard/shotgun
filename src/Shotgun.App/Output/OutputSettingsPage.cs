@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Shotgun.App.Settings;
 using Shotgun.App.Settings.Controls;
 using Shotgun.App.Settings.Pages;
+using Shotgun.App.Settings.Rendering;
 using Shotgun.App.Shell;
 using Shotgun.Core.Diagnostics;
 using Shotgun.Core.Output;
@@ -70,7 +71,8 @@ internal static class OutputSettingsPage
         OutputSettings.DefaultFileNamePattern)
     {
         EnabledWhen = Saving,
-        Validate = v => Core.Output.FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". The last valid pattern stays in use.") : null,
+        Validate = v => Core.Output.FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". Files keep the pattern in use until this one is valid.") : null,
+        Samples = ["walk {yyyy}-{MM}-{dd} {counter}"],
         Keywords = ["name", "pattern", "date", "counter", "template"],
     };
 
@@ -86,8 +88,6 @@ internal static class OutputSettingsPage
         Keywords = ["timeout", "slow", "network", "wait"],
     };
 
-    public static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [CopyToClipboard, SaveToFolder, SaveFolder, FileNamePattern, FolderTimeoutSeconds];
-
     public static SettingsPage Build() => new(Id, "Output", "Clipboard and folder",
         "Where a capture goes when you are done with it. Every change applies at once; Undo takes it back while this window is open.",
         "", // Save
@@ -99,7 +99,9 @@ internal static class OutputSettingsPage
                 new SettingRow(SaveFolder,
                     CustomEditor: ctx => new FolderField(ctx.Binding<string?>(), ctx.Services),
                     Status: ctx => new FolderReachability(ctx.Binding<string?>(), ctx.Services)),
-                new SettingRow(FileNamePattern, CustomEditor: ctx => new PatternField(ctx.Binding<string>(), ctx.Services.PreviewFileName)),
+                new SettingRow(FileNamePattern,
+                    CustomEditor: ctx => new PatternField(ctx.Binding<string>(), ctx.Services.PreviewFileName),
+                    Status: ctx => new StoredPatternStatus(ctx.Binding<string>())),
                 new SettingRow(FolderTimeoutSeconds),
                 new InfoRow(SpoolRowId, "Waiting on this PC",
                     "When the folder cannot be reached, images wait here and are moved as soon as it is back.",
@@ -138,7 +140,10 @@ internal sealed class FolderReachability : IStatusProvider
 
     public Validation? Message { get; private set; }
 
-    public Attention Attention => Status == FolderStatus.Unreachable ? Shell.Attention.Warning("The save folder cannot be reached right now") : Shell.Attention.None;
+    /// <summary>The one wording of an unreachable save folder's attention (this row's dot and the host's <c>output#folder</c>).</summary>
+    public const string UnreachableReason = "The save folder cannot be reached right now";
+
+    public Attention Attention => Status == FolderStatus.Unreachable ? Shell.Attention.Warning(UnreachableReason) : Shell.Attention.None;
 
     public event Action? Changed;
 
@@ -161,7 +166,7 @@ internal sealed class FolderReachability : IStatusProvider
             FolderStatus.Reachable when SaveFolderEntry.IsNetworkPath(folder) => new Validation(Severity.Info, prefix + "Network folder, reachable. Images are saved on this PC first and then moved there."),
             FolderStatus.Reachable => new Validation(Severity.Info, prefix + "Images are saved here."),
             FolderStatus.WillBeCreated => new Validation(Severity.Info, prefix + "The folder does not exist yet; it is created at the first save."),
-            FolderStatus.Unreachable => new Validation(Severity.Warning, prefix + "Not reachable right now. Images wait on this PC and are moved when it is back."),
+            FolderStatus.Unreachable => new Validation(Severity.Warning, prefix + "Cannot be reached right now. Images wait on this PC and are moved when it is back."),
             _ => new Validation(Severity.Error, "This is not a usable folder path."),
         };
     }
@@ -194,13 +199,15 @@ internal sealed class FolderReachability : IStatusProvider
 }
 
 /// <summary>
-/// The spool's state on the Output page (docs/SETTINGS.md 4.3): <b>Open spool folder</b> and <b>Retry now</b>, enabled
-/// while images wait, and a warning under the row with how many, when the next try is and the last error. Listens to
-/// the spool while the row exists (the window is open).
+/// The spool's state on the Output page (docs/SETTINGS.md 4.3): while images wait, <b>Open spool folder</b> and
+/// <b>Retry now</b>, and a warning under the row with how many, when the next try is and the last error; with nothing
+/// waiting, "Nothing waiting" in their place (buttons that can do nothing are not shown). Listens to the spool while
+/// the row exists (the window is open).
 /// </summary>
 internal sealed class SpoolStatusRow : StackPanel, IStatusProvider
 {
     private readonly AppServices _services;
+    private readonly TextBlock _nothing;
     private bool _retrying;
     private int _pending;
 
@@ -211,12 +218,15 @@ internal sealed class SpoolStatusRow : StackPanel, IStatusProvider
         Spacing = 8;
         HorizontalAlignment = HorizontalAlignment.Right;
         VerticalAlignment = VerticalAlignment.Center;
+        _nothing = Ui.Text(SpoolSummary.NothingWaiting, 13, Avalonia.Media.FontWeight.Normal, "TextSecondary");
+        _nothing.VerticalAlignment = VerticalAlignment.Center;
         OpenButton = new Button { Content = "Open spool folder", Classes = { "text" } };
         ToolTip.SetTip(OpenButton, "The folder on this PC where images wait until the save folder can be reached");
         OpenButton.Click += (_, _) => _services.OpenSpoolFolder();
         RetryButton = new Button { Content = "Retry now", Classes = { "text", "accent" }, MinWidth = 96 };
         ToolTip.SetTip(RetryButton, "Try to move every waiting image now");
         RetryButton.Click += (_, _) => _ = RetryNowAsync();
+        Children.Add(_nothing);
         Children.Add(OpenButton);
         Children.Add(RetryButton);
         _services.SpoolChanged += OnSpoolChanged;
@@ -226,6 +236,9 @@ internal sealed class SpoolStatusRow : StackPanel, IStatusProvider
     public Button OpenButton { get; }
 
     public Button RetryButton { get; }
+
+    /// <summary>"Nothing waiting" is shown (harness).</summary>
+    public bool NothingWaitingShown => _nothing.IsVisible;
 
     /// <summary>Images waiting now.</summary>
     public int PendingCount => _pending;
@@ -266,20 +279,40 @@ internal sealed class SpoolStatusRow : StackPanel, IStatusProvider
 
     private void Refresh()
     {
-        var items = _services.PendingItems;
-        _pending = items.Count;
-        RetryButton.IsEnabled = _pending > 0 && !_retrying;
+        var summary = SpoolSummary.Of(_services.PendingItems);
+        _pending = summary.Count;
+        bool waiting = _pending > 0;
+        // A focused button that is about to hide hands the focus to the one that stays, or to nothing in the row.
+        if (!waiting) Ui.HandOverFocusPast(this, RetryButton);
+        _nothing.IsVisible = !waiting;
+        OpenButton.IsVisible = waiting;
+        RetryButton.IsVisible = waiting;
+        // A busy button is disabled and says so (docs/SETTINGS.md 6); pressed with the keyboard, it hands the focus to
+        // its neighbour first.
+        if (_retrying) Ui.HandOverFocus(RetryButton, OpenButton);
+        RetryButton.IsEnabled = !_retrying;
         RetryButton.Content = _retrying ? "Retrying..." : "Retry now";
-        OpenButton.IsEnabled = _pending > 0;
-        Message = _pending == 0 ? null : new Validation(Severity.Warning, Describe(items));
+        Message = waiting ? new Validation(Severity.Warning, summary.Sentence) : null;
         Changed?.Invoke();
     }
 
-    /// <summary>"1 image is waiting to be saved to D:\Shots. Next try at 14:03:22. Last error: ..."</summary>
-    public static string Describe(IReadOnlyList<SpoolItemInfo> items)
+    /// <summary>"1 image is waiting to be moved to D:\Shots. Next try at 14:03:22. Last error: ..." (<see cref="SpoolSummary"/>).</summary>
+    public static string Describe(IReadOnlyList<SpoolItemInfo> items) => SpoolSummary.Of(items).Sentence;
+}
+
+/// <summary>
+/// The spool's state in words (docs/SETTINGS.md 2.3, 4.3): one describer for the Output page's spool row and the Status
+/// screen's Spool card, so both say the same thing the same way.
+/// </summary>
+internal sealed record SpoolSummary(int Count, string Head, string When, string? LastError)
+{
+    public const string NothingWaiting = "Nothing waiting";
+
+    public static SpoolSummary Of(IReadOnlyList<SpoolItemInfo> items)
     {
         ArgumentNullException.ThrowIfNull(items);
         int n = items.Count;
+        if (n == 0) return new SpoolSummary(0, NothingWaiting + ".", "", null);
         var targets = items.Select(i => i.TargetFolder).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         string head = (n == 1 ? "1 image is waiting" : $"{n} images are waiting") + (targets.Count == 1 ? $" to be moved to {targets[0]}." : $" to be moved to {targets.Count} folders.");
         var next = items.Where(i => i.NextAttemptUtc != null).Select(i => i.NextAttemptUtc!.Value).DefaultIfEmpty().Min();
@@ -287,6 +320,15 @@ internal sealed class SpoolStatusRow : StackPanel, IStatusProvider
             : next != default ? "Next try at " + next.ToLocalTime().ToString("T", CultureInfo.CurrentCulture) + "."
             : "Trying soon.";
         var error = items.Select(i => i.LastError).LastOrDefault(e => e != null);
-        return error != null ? $"{head} {when} Last error: {error.TrimEnd('.')}." : $"{head} {when}";
+        return new SpoolSummary(n, head, when, error?.TrimEnd('.'));
     }
+
+    /// <summary>The Status card's value: "2 waiting".</summary>
+    public string Value => $"{Count} waiting";
+
+    /// <summary>When and why: "Next try at 14:03:22. Last error: The network path was not found."</summary>
+    public string Detail => Count == 0 ? "Everything is saved." : LastError != null ? $"{When} Last error: {LastError}." : When;
+
+    /// <summary>The spool row's line: the head, then <see cref="Detail"/>.</summary>
+    public string Sentence => Count == 0 ? Head : $"{Head} {Detail}";
 }

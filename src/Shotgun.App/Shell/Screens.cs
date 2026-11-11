@@ -22,6 +22,15 @@ internal sealed record Attention(AttentionLevel Level, string? Reason)
 
     public bool IsNone => Level == AttentionLevel.None;
 
+    /// <summary>The state in words, for automation (the dot's colour is not the only cue): "Needs attention: ...",
+    /// "Not working: ...", or null when there is nothing to say.</summary>
+    public string? Describe() => Level switch
+    {
+        AttentionLevel.Warning => "Needs attention: " + Reason,
+        AttentionLevel.Error => "Not working: " + Reason,
+        _ => null,
+    };
+
     /// <summary>The more urgent of two states (the first one on a tie).</summary>
     public static Attention Worst(Attention a, Attention b) => b.Level > a.Level ? b : a;
 }
@@ -78,6 +87,24 @@ internal interface ISettingsScreen : IScreen
 /// <param name="Order">Rail order (lower first); screens <paramref name="AtBottom"/> are placed at the bottom of the rail.</param>
 internal sealed record ScreenRegistration(string Id, int Order, bool AtBottom, Func<IScreen> Create);
 
-/// <summary>What a screen gets when its view is built (docs/SETTINGS.md 2.3).</summary>
-/// <param name="WindowClosed">Cancelled when the window closes: screens stop their work.</param>
-internal sealed record ScreenContext(SettingsService Settings, SettingsHistory History, AppServices Services, CancellationToken WindowClosed);
+/// <summary>What a screen gets when its view is built (docs/SETTINGS.md 2.3). Screens stop their work when they are
+/// disposed (the window closing).</summary>
+/// <param name="HistoryStepPending">Set while an undo or redo that did not complete at once is running: every row takes
+/// no input meanwhile (docs/SETTINGS.md 4.4).</param>
+internal sealed record ScreenContext(SettingsService Settings, SettingsHistory History, AppServices Services, PendingFlag HistoryStepPending);
+
+/// <summary>A yes / no state with a change event, UI thread only.</summary>
+internal sealed class PendingFlag
+{
+    public bool IsSet { get; private set; }
+
+    /// <summary>Raised when <see cref="IsSet"/> changed.</summary>
+    public event Action? Changed;
+
+    public void Set(bool value)
+    {
+        if (value == IsSet) return;
+        IsSet = value;
+        Changed?.Invoke();
+    }
+}

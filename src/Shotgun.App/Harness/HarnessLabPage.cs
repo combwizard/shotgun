@@ -26,6 +26,7 @@ internal static class HarnessLabPage
         new(_ => TextDefault, (s, _) => s), TextDefault)
     {
         Validate = v => FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". The last valid text stays in use.") : null,
+        Samples = ["walk {counter}"],
     };
 
     public static SettingsPage Build()

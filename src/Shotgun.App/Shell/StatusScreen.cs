@@ -1,4 +1,3 @@
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -70,7 +69,17 @@ internal sealed class StatusScreen : IScreen
 
     public (string Value, string Detail) AppCard => _app?.Read() ?? ("", "");
 
-    public bool RetryEnabled => _retry?.IsEnabled == true;
+    public bool RetryEnabled => _retry?.IsEnabled == true && _retry.IsVisible;
+
+    /// <summary>Retry now and Open spool folder are shown (only while images wait).</summary>
+    public bool SpoolButtonsShown => _retry?.IsVisible == true && _openSpool?.IsVisible == true;
+
+    /// <summary>The cards' grid (harness: the layout).</summary>
+    public Grid? Layout { get; private set; }
+
+    /// <summary>Each card's view by heading (harness: the layout).</summary>
+    public IReadOnlyDictionary<string, Border> Cards => new[] { ("shortcut", _hotkey), ("folder", _folder), ("spool", _spool), ("app", _app), ("settings", _settings) }
+        .Where(c => c.Item2 != null).ToDictionary(c => c.Item1, c => c.Item2!.View);
 
     public Control CreateView(ScreenContext context)
     {
@@ -97,14 +106,18 @@ internal sealed class StatusScreen : IScreen
         intro.Margin = new Thickness(0, 6, 0, 0);
         var header = new StackPanel { Margin = new Thickness(28, 28, 28, 16), MaxWidth = PageView.ContentMaxWidth, HorizontalAlignment = HorizontalAlignment.Left, Children = { title, intro } };
 
+        // Two columns: the shortcut and the save folder, then the spool across both (it has the longest text and the
+        // actions), then the app and the settings file. Five cards then read as three full rows at any width, with no
+        // card left alone on the last one; the cards of a row share its height.
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto"), Margin = new Thickness(20, 0, 20, 64) };
-        var cards = new[] { _hotkey, _folder, _spool, _app, _settings };
-        for (int i = 0; i < cards.Length; i++)
+        foreach (var (card, row, column, span) in new[] { (_hotkey, 0, 0, 1), (_folder, 0, 1, 1), (_spool, 1, 0, 2), (_app, 2, 0, 1), (_settings, 2, 1, 1) })
         {
-            Grid.SetColumn(cards[i].View, i % 2);
-            Grid.SetRow(cards[i].View, i / 2);
-            grid.Children.Add(cards[i].View);
+            Grid.SetRow(card.View, row);
+            Grid.SetColumn(card.View, column);
+            Grid.SetColumnSpan(card.View, span);
+            grid.Children.Add(card.View);
         }
+        Layout = grid;
         var scroller = new ScrollViewer
         {
             Content = new LeftColumn { Child = grid, MaxChildWidth = PageView.ContentMaxWidth + 56 },
@@ -192,26 +205,20 @@ internal sealed class StatusScreen : IScreen
         else if (hk.Success) _hotkey!.Set(hk.Chord.ToString(), "Registered: captures a region from anywhere", "Success");
         else _hotkey!.Set(hk.Chord.ToString(), hk.IsConflict ? $"Not registered: {hk.Chord} is already used by another application" : "Not registered: " + hk.Describe(), "ErrorText");
 
-        var items = s.PendingItems;
-        int n = items.Count;
-        if (n == 0)
-        {
-            _spool!.Set("0 waiting", "Everything is saved", "TextSecondary");
-        }
-        else
-        {
-            var error = items.Select(i => i.LastError).LastOrDefault(e => e != null);
-            var next = items.Where(i => i.NextAttemptUtc != null).Select(i => i.NextAttemptUtc!.Value).DefaultIfEmpty().Min();
-            string when = items.Any(i => i.State is SpoolItemState.Moving or SpoolItemState.MovingTimedOut) ? "Trying now"
-                : next != default ? "Next try at " + next.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)
-                : "Trying soon";
-            _spool!.Set($"{n} waiting", error != null ? $"{when}. Last error: {error.TrimEnd('.')}" : when, "WarningText");
-        }
-        _retry!.IsEnabled = n > 0 && !_retrying;
+        var spool = Output.SpoolSummary.Of(s.PendingItems);
+        bool waiting = spool.Count > 0;
+        _spool!.Set(spool.Value, waiting ? spool.Head + " " + spool.Detail : spool.Detail, waiting ? "WarningText" : "TextSecondary");
+        // Buttons that can do nothing are not shown (a disabled Retry now with nothing waiting read as broken). A focused
+        // one that is about to hide hands the focus on first.
+        if (!waiting) Ui.HandOverFocusPast(_spool.Buttons, _retry!);
+        _retry!.IsVisible = waiting;
+        _openSpool!.IsVisible = waiting;
+        _spool.Buttons.IsVisible = waiting;
+        if (_retrying) Ui.HandOverFocus(_retry, _openSpool);
+        _retry.IsEnabled = !_retrying;
         _retry.Content = _retrying ? "Retrying..." : "Retry now";
-        _openSpool!.IsEnabled = n > 0;
 
-        _app!.Set($"Shotgun {s.Version}", $"Capture backend: {s.CaptureBackendName} · {s.StackVersions}", "TextSecondary");
+        _app!.Set($"Shotgun {s.Version}", $"Capture: {s.CaptureBackendDescription} · {s.StackVersions}", "TextSecondary");
 
         if (s.SettingsSaveError is { } saveError) _settings!.Set("Not saved", $"The last change could not be written to {s.SettingsFile}: {saveError.TrimEnd('.')}. Changes still apply until you quit; the next one tries again.", "ErrorText");
         else if (s.SettingsSavingDisabledReason is { } reason) _settings!.Set("Not saved this session", $"{reason}. Shotgun leaves the file as it is; changes apply until you quit.", "WarningText");

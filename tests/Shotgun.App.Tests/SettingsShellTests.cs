@@ -5,6 +5,7 @@ using Shotgun.App.Capture;
 using Shotgun.App.Editor;
 using Shotgun.App.Output;
 using Shotgun.App.Settings;
+using Shotgun.App.Settings.Controls;
 using Shotgun.App.Settings.Pages;
 using Shotgun.App.Settings.Rendering;
 using Shotgun.App.Shell;
@@ -21,9 +22,8 @@ namespace Shotgun.App.Tests;
 /// </summary>
 public sealed class SettingsCoverageTests
 {
-    /// <summary>Every page registered in <c>AppHost.Compose</c>.</summary>
-    internal static IReadOnlyList<SettingsPage> Pages { get; } =
-        [CaptureSettingsPage.Build(), OutputSettingsPage.Build(), EditorSettingsPage.Build(), GeneralSettingsPage.Build()];
+    /// <summary>Every page <c>AppHost.Compose</c> registers (the same table, so a new page is covered here without edits).</summary>
+    internal static IReadOnlyList<SettingsPage> Pages { get; } = [.. AppScreens.Pages.Select(p => p.Build())];
 
     internal static IReadOnlyList<SettingDescriptor> Descriptors { get; } = [.. Pages.SelectMany(p => p.Descriptors)];
 
@@ -59,7 +59,9 @@ public sealed class SettingsCoverageTests
         var described = Descriptors.Select(d => d.Key.Path).ToHashSet(StringComparer.Ordinal);
         var state = SettingsSchema.StateKeys.Keys.Select(k => k.Path).ToHashSet(StringComparer.Ordinal);
         var leaves = Leaves();
-        Assert.Equal(12, leaves.Count); // a new member needs a descriptor or a StateKeys entry: update this count with it
+        // The reflection found the sections' members (the check below covers every one of them, a new one included).
+        Assert.Contains("output.saveFolder", leaves);
+        Assert.Contains("general.theme", leaves);
         var problems = new List<string>();
         foreach (var leaf in leaves)
         {
@@ -85,6 +87,18 @@ public sealed class SettingsCoverageTests
         var d = Descriptors.Single(x => x.Key.Path == key);
         Assert.Empty(d.CheckLaws(Sample));
         Assert.Empty(d.CheckLaws(new AppSettings()));
+    }
+
+    [Fact]
+    public void The_registration_table_matches_the_pages_it_builds()
+    {
+        Assert.NotEmpty(AppScreens.Pages);
+        foreach (var r in AppScreens.Pages) Assert.Equal(r.Id, r.Build().Id);
+        Assert.Equal(AppScreens.Pages.Count, AppScreens.Pages.Select(p => p.Order).Distinct().Count());
+        var registry = new ScreenRegistry();
+        AppScreens.RegisterAll(registry, new AttentionHub());
+        Assert.Equal([.. AppScreens.Pages.OrderBy(p => p.Order).Select(p => p.Id), StatusScreen.Id], registry.Registrations.Select(r => r.Id));
+        Assert.Equal(0, registry.FactoryCalls);
     }
 
     [Fact]
@@ -185,7 +199,19 @@ public sealed class SettingsCoverageTests
     {
         var v = OutputSettingsPage.FileNamePattern.Validate!(pattern);
         Assert.Equal(valid, v == null);
-        if (!valid) Assert.EndsWith("The last valid pattern stays in use.", v!.Message, StringComparison.Ordinal);
+        if (!valid) Assert.EndsWith("Files keep the pattern in use until this one is valid.", v!.Message, StringComparison.Ordinal);
+        // The same pattern stored (hand-edited): the row says it is the one in use, and how it is made safe.
+        var stored = StoredPatternStatus.Describe(pattern);
+        Assert.Equal(valid, stored == null);
+        if (!valid) Assert.StartsWith("This saved pattern is the one in use: ", stored!.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_stored_pattern_says_how_it_is_made_safe()
+    {
+        Assert.Contains("does not know {window}, so it is written into file names as text", StoredPatternStatus.Describe("{window} shot")!.Message, StringComparison.Ordinal);
+        Assert.Contains("the default pattern", StoredPatternStatus.Describe("...")!.Message, StringComparison.Ordinal);
+        Assert.Equal(Severity.Warning, StoredPatternStatus.Describe("{a}{b}")!.Severity);
     }
 
     [Fact]
@@ -259,7 +285,7 @@ public sealed class SaveFolderEntryTests
     [InlineData("Reachable", @"D:\Shots", false, Severity.Info, "Images are saved here.")]
     [InlineData("Reachable", @"\\nas\shots", false, Severity.Info, "Network folder, reachable.")]
     [InlineData("WillBeCreated", @"D:\Shots", true, Severity.Info, "Default folder. The folder does not exist yet")]
-    [InlineData("Unreachable", @"\\nas\shots", false, Severity.Warning, "Not reachable right now.")]
+    [InlineData("Unreachable", @"\\nas\shots", false, Severity.Warning, "Cannot be reached right now.")]
     [InlineData("Invalid", "x", false, Severity.Error, "This is not a usable folder path.")]
     public void The_folder_line_says_what_happens_to_the_images(string status, string folder, bool isDefault, Severity severity, string start)
     {
@@ -720,5 +746,116 @@ public sealed class ShellRegistryTests
         Assert.Equal(["output#spool", "output#folder", "outputs", "output#folder"], raised);
         Assert.Equal("output", AttentionHub.ScreenOf("output#folder"));
         Assert.Equal("capture", AttentionHub.ScreenOf("capture"));
+    }
+}
+
+/// <summary>The number box's parse (docs/SETTINGS.md 6): the culture's decimal separator, never a thousands separator.</summary>
+public sealed class NumberEntryTests
+{
+    [Theory]
+    [InlineData("en-US", "12.4", "12.4")]
+    [InlineData("en-US", " 30 ", "30")]
+    [InlineData("en-US", "-2", "-2")]
+    [InlineData("en-US", "1,000", null)]   // a group separator is not a number here
+    [InlineData("en-US", "12,4", null)]
+    [InlineData("de-DE", "12,4", "12.4")]
+    [InlineData("de-DE", "12.4", null)]    // not 124
+    [InlineData("de-DE", "1.000", null)]
+    [InlineData("fr-FR", "12,5", "12.5")]
+    [InlineData("fr-FR", "1 000", null)]
+    [InlineData("en-US", "", null)]
+    [InlineData("en-US", "abc", null)]
+    public void Parses_in_the_given_culture_without_group_separators(string culture, string text, string? expected)
+    {
+        var got = Shotgun.App.Settings.Editors.NumberEntry.Parse(text, System.Globalization.CultureInfo.GetCultureInfo(culture));
+        Assert.Equal(expected == null ? null : decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), got);
+    }
+}
+
+/// <summary>The rail with more screens than fit (docs/SETTINGS.md 2.1): the bottom group pinned, the top group by whole items.</summary>
+public sealed class RailLayoutTests
+{
+    // Seven top items of 62 px and Status at the bottom.
+    private static readonly double[] Heights = [62, 62, 62, 62, 62, 62, 62, 62];
+    private static readonly bool[] Bottom = [false, false, false, false, false, false, false, true];
+
+    [Fact]
+    public void Everything_fits_when_there_is_room()
+    {
+        var r = RailLayout.Place(Heights, Bottom, 600, first: 0);
+        Assert.Equal(0, r.HiddenAbove);
+        Assert.Equal(0, r.HiddenBelow);
+        Assert.Equal(0, r.Tops[0]);
+        Assert.Equal(600 - 62, r.Tops[7]);
+    }
+
+    [Fact]
+    public void Status_stays_pinned_and_the_top_group_scrolls_by_whole_items()
+    {
+        // 400 px: 338 for the top group, five items fit.
+        var r = RailLayout.Place(Heights, Bottom, 400, first: 0);
+        Assert.Equal(400 - 62, r.Tops[7]);
+        Assert.Equal(0, r.HiddenAbove);
+        Assert.Equal(2, r.HiddenBelow);
+        Assert.Null(r.Tops[5]);
+        var scrolled = RailLayout.Place(Heights, Bottom, 400, first: 99); // clamped to the last first item that fills the room
+        Assert.Equal(2, scrolled.First);
+        Assert.Equal(2, scrolled.HiddenAbove);
+        Assert.Equal(0, scrolled.HiddenBelow);
+        Assert.Equal(0, scrolled.Tops[2]);
+        Assert.Null(scrolled.Tops[1]);
+        Assert.Equal(400 - 62, scrolled.Tops[7]);
+    }
+
+    [Fact]
+    public void Bringing_an_item_into_view_moves_as_little_as_it_can()
+    {
+        Assert.Equal(0, RailLayout.FirstToShow(Heights, Bottom, 400, first: 0, index: 3)); // visible already
+        Assert.Equal(2, RailLayout.FirstToShow(Heights, Bottom, 400, first: 0, index: 6)); // the last top item at the bottom
+        Assert.Equal(1, RailLayout.FirstToShow(Heights, Bottom, 400, first: 2, index: 1)); // above: at the top
+        Assert.Equal(2, RailLayout.FirstToShow(Heights, Bottom, 400, first: 2, index: 7)); // the pinned item: nothing moves
+    }
+}
+
+/// <summary>Small wordings that more than one screen uses.</summary>
+public sealed class StatusWordingTests
+{
+    [Theory]
+    [InlineData("gdi", "gdi", "GDI")]
+    [InlineData("auto", "dxgi", "auto, the last capture used DXGI")]
+    [InlineData("auto", "mixed", "auto, the last capture used DXGI and GDI")]
+    [InlineData("auto", null, "auto, nothing captured yet")]
+    [InlineData("synthetic", "synthetic", "synthetic")]
+    public void The_backend_in_use_is_named(string requested, string? lastUsed, string expected) =>
+        Assert.Equal(expected, AppServices.DescribeBackend(requested, lastUsed));
+
+    [Fact]
+    public void Attention_has_words_for_automation()
+    {
+        Assert.Null(Attention.None.Describe());
+        Assert.Equal("Needs attention: 2 images are waiting", Attention.Warning("2 images are waiting").Describe());
+        Assert.Equal("Not working: Ctrl+PrtScn could not be registered", Attention.Error("Ctrl+PrtScn could not be registered").Describe());
+    }
+
+    [Fact]
+    public void One_spool_describer_for_the_row_and_the_status_card()
+    {
+        var none = SpoolSummary.Of([]);
+        Assert.Equal("0 waiting", none.Value);
+        Assert.Equal(SpoolSummary.NothingWaiting + ".", none.Sentence);
+        var item = new Shotgun.Core.Output.Spool.SpoolItemInfo("a", @"C:\spool\a.png", @"D:\Shots", "a.png", Shotgun.Core.Output.Spool.SpoolItemState.WaitingRetry, 1, 1, null,
+            "The network path was not found.", DateTimeOffset.UnixEpoch, Recovered: false);
+        var one = SpoolSummary.Of([item]);
+        Assert.Equal("1 waiting", one.Value);
+        Assert.Equal(@"1 image is waiting to be moved to D:\Shots. Trying soon. Last error: The network path was not found.", one.Sentence);
+        Assert.Equal("Trying soon. Last error: The network path was not found.", one.Detail);
+        Assert.Equal(one.Sentence, SpoolStatusRow.Describe([item]));
+    }
+
+    [Fact]
+    public void An_unreachable_folder_is_worded_once()
+    {
+        Assert.Equal("The save folder cannot be reached right now", FolderReachability.UnreachableReason);
+        Assert.StartsWith("Cannot be reached", FolderReachability.Describe(FolderStatus.Unreachable, @"D:\Shots", false).Message, StringComparison.Ordinal);
     }
 }

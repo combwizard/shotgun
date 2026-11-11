@@ -14,6 +14,8 @@ internal sealed class SyntheticCaptureBackend : ICaptureBackend
 {
     public string Name => "synthetic";
 
+    public string? LastUsed => "synthetic";
+
     public CapturedFrame CaptureVirtualScreen(IReadOnlyList<MonitorInfo> monitors, Action<PxRect, PixelBuffer>? tileReady = null)
     {
         ArgumentNullException.ThrowIfNull(monitors);

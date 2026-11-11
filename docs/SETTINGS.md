@@ -51,13 +51,17 @@ those are built here. Section 8 says what each will need, so that the first buil
 - **Rail**, 72 px: one button per screen, a 22 px glyph over an uppercase label. The selected screen has accent
   text, an 8% accent fill and a 2 px accent bar on the left. Order: Capture, Output, Editor, General, and Status
   at the bottom of the rail. Tooltip: the title and its shortcut, plus the reason when it shows an attention dot.
+  When more screens are registered than fit (about seven at the minimum height), Status stays pinned at the bottom
+  and the others scroll by whole items above it (the wheel over the rail; arrow keys, Alt+digit and deep links bring
+  the selected item into view), with a small chevron above or below where items are out of view.
 - **"On this page"**, 196 px, on settings pages only: one entry per section. Below a window width of 1180 px it
   narrows to 132 px; below 900 px it is hidden.
 - **Content**: max width 940 px, page padding 28 px (20 px at the sides below 1180 px), 64 px at the bottom.
   The page header (title 20/600, subtitle beside it, intro paragraph up to 620 px wide) sits above the scroll
   area and does not scroll, so anchors need no offset and a focused row is never hidden under it.
 - Default size 1100 x 760, minimum 760 x 520. Opened centred on a work area by `SettingsPlacement.Fit`.
-- The window is created hidden and shown after its first frame is drawn.
+- The window is created hidden (DWM-cloaked) and shown after its first frame is drawn; if no frame arrives within
+  1 s it is shown anyway and the log says so.
 
 ### 2.2 Title bar
 
@@ -90,18 +94,25 @@ internal interface IScreen : IDisposable
 }
 internal sealed record ScreenRegistration(string Id, int Order, bool AtBottom, Func<IScreen> Create);
 internal sealed record ScreenContext(SettingsService Settings, SettingsHistory History, AppServices Services,
-    CancellationToken WindowClosed);
+    PendingFlag HistoryStepPending);          // set while an undo or redo waits for a gate (4.4)
 ```
 
-- `ScreenRegistry` holds `ScreenRegistration`s, added in `AppHost.Compose`. It rejects duplicate ids and counts
-  factory calls (section 7).
+- `ScreenRegistry` holds `ScreenRegistration`s, added in `AppHost.Compose` from one table (`Shell/AppScreens.cs`:
+  the settings pages with their order, then Status). The coverage tests and the self-test read the same table and
+  the registry, so a new page is covered without editing them. It rejects duplicate ids and counts factory calls
+  (section 7).
 - A view is built on the first visit and kept while the window is open. Each screen keeps its scroll position.
-  Closing the window disposes every screen and cancels `WindowClosed`.
+  Closing the window disposes every screen; a screen stops its work in `Dispose` (a check that answers later is
+  dropped by a ticket or a disposed flag).
 - A settings page is an `IScreen` implemented once (`SettingsPageScreen`) over a `SettingsPage` descriptor.
 - The **Status** screen is a hand-built screen: cards for the capture shortcut (registered, or why not), the
   save folder (reachable, will be created, unreachable), the spool (pending count, last error, **Retry now**,
-  **Open spool folder**), the app (version, capture backend, **Open logs folder**) and the settings file (saved;
-  not saved, with the last write's error; not saved this session, with why). It refreshes from the existing events
+  **Open spool folder**), the app (version, the capture backend asked for and the one that read the last frame,
+  **Open logs folder**) and the settings file (saved; not saved, with the last write's error; not saved this
+  session, with why). Two columns: the shortcut and the save folder, then the spool across both (the longest text and
+  the actions), then the app and the settings file; the cards of a row share its height. The spool's two buttons are
+  shown only while images wait (buttons that can do nothing are not shown), and its text comes from the same
+  describer as the Output page's spool row (`SpoolSummary`). It refreshes from the existing events
   (`HotkeyStatusChanged`, `SpoolChanged`, the settings file's save state) and only while it is the visible screen.
 
 ### 2.4 Navigation and keyboard
@@ -114,10 +125,19 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
   its own undo.
 - Esc cancels a recording or an edit in progress. It does not close the window.
 - Focus is shown by a 2 px accent outline, 2 px away from the control, only for keyboard focus.
+- **The keyboard focus stays where the person put it.** Avalonia 12 drops the focus of a control that becomes
+  disabled and does not give it back, and Tab then starts again at the top of the window (FRICTION P13-15). So a row
+  that stops taking input for a moment (4.4, 6) remembers the focused element and focuses it again, with its ring as it
+  was, when it takes input again, unless the focus has moved meanwhile; a commit that completes at once never stops the
+  row taking input. A control that hides or disables itself while it has the focus hands it on first: Reset to the
+  row's control, Clear to the shortcut field, Retry now (busy) to Open spool folder, the spool's buttons (nothing left
+  waiting) to the next control.
 - **"On this page"**: the highlighted entry is the last section whose top is at or above the scroll offset plus
   90 px; at the end of the page the last entry wins. Clicking an entry scrolls its card to 20 px below the top,
   flashes the card (accent border and ring fading over 0.9 s) and pins the highlight until the user scrolls by
-  wheel, key or pointer.
+  wheel, key or the scroll bar: only a change of the scroll offset that such input caused lets the pin go. A key that
+  goes to a control and scrolls nothing (Space on a switch, arrows in a list), or any input on a page too short to
+  scroll, keeps the pinned or clicked entry.
 - **Deep links**: `--open-settings [screen[#key]]` (for example `--open-settings capture#capture.hotkey`) and
   toast actions open the screen, scroll to the row, flash its card and focus its control. An unknown screen or
   key opens the first screen and logs a warning. "Shortcut unavailable" opens `capture#capture.hotkey` and
@@ -125,22 +145,42 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
   will retry" opens the spool folder in Explorer).
 - **Opening**: the tray's Settings, a second launch, a toast action and `--open-settings` all call one method
   (`AppHost.ShowSettings`). The window is built then; asked for again while it is open, it comes forward (restored
-  if minimised) and follows the link, if any. A left click on the tray icon still starts a capture.
+  if minimised, to normal or maximised as it was) and follows the link, if any. A left click on the tray icon still
+  starts a capture.
+- **Coming forward, politely.** Windows' foreground lock keeps a background process's window behind. A second launch,
+  which the person just started and so may take the foreground, first grants that right to the running instance
+  (`AllowSetForegroundWindow` with the process id the instance publishes in a small named section), then signals it.
+  The running instance asks for the foreground for its own window (`SetForegroundWindow`), also for a window it has just
+  created for that launch (once its first frame is on screen); if Windows refuses, the taskbar button flashes until the
+  person switches to it (`FlashWindowEx`). Never `AttachThreadInput`, never synthetic input, and an automated run never
+  asks for the foreground at all.
 - The last screen and the window size are remembered in `state.json` (section 3.5).
 
 ### 2.5 Attention
 
 A dot on a rail button, and on the matching "On this page" entry, says something there needs action: amber for
 "needs attention", red for "broken". The dot is 8 px with a 2 px ring in the rail colour. State is never shown
-by colour alone: the tooltip and the row itself say what is wrong.
+by colour alone: the tooltip and the row itself say what is wrong, and the rail item's and the entry's automation
+help text carries the reason ("Needs attention: ...", "Not working: ...").
 
-First build: the capture shortcut could not be registered (Capture, red); the save folder is unreachable or
-images are waiting in the spool after a failed move (Output, amber); settings.json could not be written (Status, red)
-or is not saved this session because it is from a newer version or could not be read (Status, amber). The Status
-screen shows the same states.
+First build: the capture shortcut could not be registered (Capture, red); the save folder is unreachable while Save to
+a folder is on, or images are waiting in the spool after a failed move (Output, amber); launch at sign-in is
+registered for another copy or turned off in Task Manager (General, amber); settings.json could not be written
+(Status, red) or is not saved this session because it is from a newer version or could not be read (Status, amber).
+The Status screen shows the same states.
 
 Attention is pushed into a small hub by the services that own the state, so a later feature can show it on the
 tray while the window is closed. The hub costs nothing until something pushes.
+
+- **A section's dot never shows without the rail's.** The rail's dot is the hub's state for the screen, and, once the
+  page's rows are built, the worst of their status providers. A row that is off (`EnabledWhen` false) raises no
+  attention.
+- **What lives outside the window is checked when it opens**, once, off the UI thread and bounded (never before the
+  window opens, never on the UI thread): the save folder's reachability and the launch-at-sign-in registration, so
+  the rail shows their dots before their pages are visited. While the window is open the existing mechanisms keep them
+  current: the folder row and the Status screen check after a change, a reactor checks again when Save to a folder or
+  the folder changes (and clears the folder's attention while saving is off), and every read of the registration by
+  the row's source updates the hub. Nothing checks while the window is closed; the next opening corrects a stale dot.
 
 ## 3. Settings model and service
 
@@ -252,8 +292,10 @@ public interface ISettingGate
   once. After the gates, the change function is applied again to the then-current settings, so a change made
   meanwhile with `Update` (a counter, the editor's style) is kept. This is correct because only gated updates change
   what gates look at.
-- While a gated update is pending the service says so (`IsGatePending`, with an event), so Undo, Redo and the
-  row that started it can be disabled.
+- While a gated update is pending the service says so (`IsGatePending`, with an event), so Undo and Redo can be
+  disabled. The event is raised before any gate runs, also for one that answers at once, so a row does not use it: a
+  row takes no input from the moment its own commit has not completed synchronously (a gate waiting, the launch row's
+  read of the Run key on a worker), gate or not, and its commits run one after another.
 - Gates are implemented in `Shotgun.App` (`HotkeyGate`: register first, keep the old chord on failure;
   `StartupGate`) and added in `Compose`.
 - An automated run never takes a real shortcut: it registers only the self-tests' probe chords
@@ -304,7 +346,8 @@ public sealed record SettingDescriptor<T>(SettingKey Key, string Name, string De
     public IReadOnlyList<Choice<T>>? Choices { get; init; }
     public NumberRange? Range { get; init; }
     public Func<T, string>? Format { get; init; }               // the value in words, e.g. "the default folder"
-}
+    public IReadOnlyList<T>? Samples { get; init; }             // values of its own domain that Choices and Range do
+}                                                               // not describe (a pattern, the palette's colours)
 
 public interface IValueSource<T>
 {
@@ -347,12 +390,17 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
   check) also implements `IRowEditorLifetime`: it is told when its screen is hidden and is disposed with the
   row.
 - A row's status provider feeds the dot on its section's "On this page" entry (the Shortcut entry's dot is the
-  hotkey row's status). The dot on the rail comes from the attention hub (2.5), whose keys are `screen`,
-  `screen#section` and `screen#row` (`output#spool` is the spool row inside the Folder section).
+  hotkey row's status) and, once the page is built, the rail's (2.5). The rail's dot also comes from the attention
+  hub, whose keys are `screen`, `screen#section` and `screen#row` (`output#spool` is the spool row inside the Folder
+  section, `general#general.launchAtSignIn` the launch row).
+- An info row's control that is `IDisposable` is disposed with the row. A deep link to an info row focuses the control
+  when it takes the focus, else its enabled accent button (its main action: Retry now), else its first enabled
+  button, else nothing (the spool row with nothing waiting shows no buttons).
 
 - One page file per feature, next to the feature: `Capture/CaptureSettingsPage.cs`,
   `Output/OutputSettingsPage.cs`, `Editor/EditorSettingsPage.cs`, `Shell/GeneralSettingsPage.cs`. Each has a
-  static `Build` that returns the page and is registered as a factory in `Compose`.
+  static `Build` that returns the page; `Shell/AppScreens.cs` lists each page once with its order, and `Compose`
+  registers that table as factories (one helper for every page).
 - The generic renderer (`Settings/Rendering/`) builds the header, the cards, the rows and the "On this page"
   list from a page. Editors for the four generic hints are in `Settings/Editors/`: `ToggleEditor`,
   `ChoiceCards` and `Segments`, `SliderWithBox`, `TextEditor`.
@@ -383,7 +431,10 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
 - Before applying, the source's current value must still equal the entry's after value. If something else
   changed it (the editor remembering its style, the pipeline taking a counter), the entry is dropped.
 - If a gate refuses (the old shortcut is now taken), the history does not move and the row shows the error.
-- One history operation at a time; Undo and Redo are disabled while a gate is pending.
+- One history operation at a time; Undo and Redo are disabled while a gate is pending. An undo or redo that does not
+  complete at once (it waits for a gate, or the launch row's read of the Run key) also stops every row taking input
+  until it lands (`ScreenContext.HistoryStepPending`); one that completes at once disables nothing, so the focus stays
+  where it is.
 - Only changes made in the window are recorded. State members (3.4) have no row and so never enter the
   history; window state (3.5) is not recorded either.
 - A stale entry is skipped and the next one is applied in the same Undo. Redo commits with the origin `Undo`.
@@ -415,15 +466,15 @@ with the first Settings window.
 | Token | Use | Dark | Light |
 |---|---|---|---|
 | `Bg0` | wells: log box, key field | `#141416` | `#e6e8ec` |
-| `Bg1` | window, top bar, rail, inputs | `#1a1b1e` | `#f3f4f6` |
-| `Bg2` | page, choice cards | `#222327` | `#ffffff` |
+| `Bg1` | window, top bar, rail; inputs in dark | `#1a1b1e` | `#f3f4f6` |
+| `Bg2` | page, choice cards; inputs in light (Bg1 on a Bg3 card is about 1.07:1 there) | `#222327` | `#ffffff` |
 | `Bg3` | cards, buttons | `#2c2d32` | `#e9ebef` |
 | `Line` | card borders, dividers | white 7% | `#1b1c20` 10% |
 | `Line2` | hover borders, key caps | white 14% | `#1b1c20` 20% |
 | `TextPrimary` | | `#f0f0f0` | `#1b1c20` |
 | `TextSoft` | body a step down | `#d6d7db` | `#33353c` |
 | `TextSecondary` | descriptions, captions | `#9a9ca3` | `#555962` |
-| `TextFaint` | marks only, never text | `#7a7c83` | `#666a73` |
+| `TextFaint` | marks, and a disabled button's text; never other text | `#7a7c83` | `#666a73` |
 | `Ink` | base of hover washes | `#ffffff` | `#1b1c20` |
 | `Accent` | see below | to be chosen | to be chosen |
 | `TextOnAccent` | | `#141416` | `#ffffff` |
@@ -458,8 +509,12 @@ with the first Settings window.
 - `AppHost.Accent` becomes one fixed colour, the dark theme's accent, whatever the app theme: the overlay
   frame is drawn over arbitrary screen content, and the `"accent"` annotation colour ends up in exported
   images, so neither may change with the theme. Window chrome uses the per-theme `Accent` token.
-- Text is at least 4.5:1 against its background, including `TextOnAccent` on `Accent`. `TextFaint` is for
-  marks only.
+- Text is at least 4.5:1 against its background, including `TextOnAccent` on `Accent`, on the surfaces it is really
+  drawn on: the selected rail item (8 % accent over `Bg1`), the selected "On this page" entry (8 % over `Bg2`), the
+  selected segment (10 % over the segments frame's `Bg1`), the selected choice card (10 % over `Bg2`), the selected
+  toolbar tool (10 % over `Overlay`). `TextFaint` is for marks, and for the text of a disabled button on a card
+  (`Bg3`), which must reach 3:1 (WCAG asks nothing of inactive controls, but it must stay readable). `--selftest-theme`
+  checks every accent candidate and reports which fail; the accent in use must pass.
 - Windows high contrast is not handled, as before (README, known limits).
 
 ### 5.2 Type
@@ -495,7 +550,12 @@ Segoe UI Variable (fallback Segoe UI), 13 px, line height 1.45. Numbers and key 
   end at the same x. Three controls are too wide for the control column and run under the row's text instead,
   ending at the control column's right edge: choice cards, the folder field and the file name field. The
   shortcut field stays in the column and wraps **Clear** onto a second line for a four-key chord.
-- A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input.
+- A disabled row (its `EnabledWhen` is false) is at 45% opacity and takes no input. A row that takes no input only
+  for a moment (its commit waiting, an undo waiting) is not dimmed. In both, inputs, switches, sliders and buttons keep
+  their own look (Fluent's disabled fills would dim them twice, or flash). A button disabled in a row that takes input
+  (Clear at the default chord, Retry now while it retries) reads as disabled: no fill, the `Line` border, `TextFaint`
+  text; an accent button the same. A button that could do nothing at all is not shown (the spool's with nothing
+  waiting).
 - Controls: button 32 px high (small 28), input 34, icon button 26 (30 for undo and redo), the switch as Fluent
   draws it (40 x 20) re-coloured, slider 4 px track with a 16 px thumb, number box 72 px wide and
   right-aligned. A neutral button on a card has the card's fill (`Bg3`) and is set apart by its `Line` border.
@@ -516,23 +576,34 @@ their warm-up, do not match against them.
   shows under the row.
 - **Slider with number box and unit.** The slider applies while it moves. The box commits on Enter or when it
   loses focus: empty or non-numeric restores the current value; a value is snapped to the step and clamped,
-  and a clamped value shows "Kept within 1 to 120" under the box for 2 s. The value is in mono; the unit is in
-  small secondary text after the box.
+  and a clamped value shows "Kept within 1 to 120" under the box for 2 s. The box reads a number as the current
+  culture writes it, with its decimal separator and without thousands separators (in de-DE "12.4" is not 124: it
+  restores the value). The value is in mono; the unit is in small secondary text after the box.
 - **Reset to default.** An icon button at the end of a row, tooltip "Reset to default (10)". It is present only
-  when the value differs from the default, and hidden without changing the layout otherwise.
+  when the value differs from the default, and hidden without changing the layout otherwise; pressed with the
+  keyboard, it hands the focus to the row's control before it hides.
 - **Choice cards** for small enumerations: a grid of cards with a title and a one-line description. One Tab
-  stop; arrows move and select.
+  stop; arrows move and select. The selected card is not set apart by colour alone: its border is 2 px (the padding
+  gives the pixel back, so nothing moves) and a check mark shows beside its title, like the rail's and "On this
+  page"'s 2 px bar. Each card's description is its automation help text.
 - **Hotkey field.** A field with key caps, then **Record** and **Clear** (reset to the default chord; disabled
   while the chord is the default). Recording the current chord again retries a failed registration. Click,
   Enter or Space starts recording: accent border and ring, "Press a key combination", held modifiers shown
   live, the button reads "Listening...". Esc or a click elsewhere cancels. Refusals and conflicts are shown
   under the row. While recording, the global hotkey is released (`AppServices.SuspendCaptureHotkey`, a counted
   pause in `CaptureHotkey`). The logic is `HotkeyRecorder` and `KeyMap`. It implements `IKeyRecorder` (`Shell/ShellKeys.cs`), so it takes
-  keys before Alt+digit and Ctrl+Z while it records.
+  keys before Alt+digit and Ctrl+Z while it records. Its automation name is the setting and the chord ("Capture
+  shortcut: Ctrl+PrtScn"), or that it is listening and which modifiers are held, kept current. Clear pressed with the
+  keyboard hands the focus to the field before it disables itself.
 - **Folder field.** Text box, **Browse**, open-folder button, and the reachability line under it. The check
   runs off the UI thread (`CheckFolderAsync`); the picker start folder uses `SafePickerStartAsync`.
 - **Pattern field.** Text box with the live preview, the note, and the token chips, as today. The chips take
-  no focus: a click inserts the token at the caret, and twelve chips are not twelve Tab stops.
+  no focus: a click inserts the token at the caret, and twelve chips are not twelve Tab stops. A typed pattern the row
+  refuses says that files keep the pattern in use until it is valid. A stored pattern the row would refuse
+  (hand-edited) is the pattern in use, made safe when it is used (3.1): the row says so (an unknown token is written
+  into file names as text; a pattern with nothing usable falls back to the default), and its preview is not dimmed.
+- **Spool row** (Output, Folder): while images wait, the count, the next try and the last error under the row,
+  **Open spool folder** and **Retry now**; with nothing waiting, "Nothing waiting" in their place.
 - **Buttons.** Neutral (`Bg3`, `Line` border; hover: accent text and 50% accent border), accent (accent fill,
   `TextOnAccent`), and outline-danger. A busy button is disabled and its text changes ("Retrying...").
 - **Toasts** from this window use the existing `ToastHost`.
@@ -573,10 +644,24 @@ their warm-up, do not match against them.
   registered set, with conflicts between our own chords checked before any registration, still inside a gate.
 - **Secrets** (uploader tokens) are never written to `settings.json`. A secret row uses an `IValueSource`
   over a DPAPI-protected store.
+- **A second hotkey row** (another capture action's shortcut) needs, besides its descriptor:
+  - a value source per id: `CaptureHotkeySource` and `HotkeyStatusProvider` read the one capture hotkey of
+    `AppServices` today; each needs the registration of its own id (`HotkeyWindow` ids, one `CaptureHotkey` per
+    action), its own status and its own hub key (`capture#<action>` instead of the screen-wide `capture`);
+  - pausing all of our chords while one field records, not only its own: a chord of another action pressed in the
+    field must reach the field, not start that action (a pause counted per registration, all taken by one recording);
+  - conflicts between our own chords found before anything is registered and reported as such ("Ctrl+PrtScn is
+    already the shortcut of Capture window"), never as "used by another application": a section validator across the
+    rows (4.1) for the message, and the reconcile of capture actions (above) inside the gate for the registration.
 - **Per-tool editor options.** Tools in `Shotgun.Tools` reference Core only, so they contribute descriptors as
-  data and the Editor page lists them.
-- **Other screens** (history, updates). They use `OnDeactivated` and `WindowClosed` to drop bitmaps and cancel
-  work, and push attention to the hub so the tray can show it.
+  data and the Editor page lists them. That needs `EditorSettingsPage.Build` to take the tool registry and append one
+  section per tool that declares descriptors (a tool without any adds nothing); an option bag in `EditorSettings`
+  for values that have no typed member (a `JsonObject` per tool id, read and written by the tool's own lenses and
+  compared by content, so the service's no-change check still holds); and the coverage test counting those
+  descriptors as leaves of the bag, so a tool's option without a descriptor, or a descriptor without a value, fails it.
+- **Other screens** (history, updates). They use `OnDeactivated` and `Dispose` (the window closing) to drop bitmaps
+  and cancel work (a `CancellationTokenSource` of their own, cancelled in `Dispose`), and push attention to the hub so
+  the tray can show it.
 - **Simple / Full.** `Advanced` marks a descriptor. When built: a switch in the top bar, and a note on a page
   when a hidden setting differs from its default.
 - **Search.** `Keywords`, names and descriptions are the index.
@@ -617,7 +702,11 @@ the desktop lock.
   value changes nothing); each default equals the value in `new AppSettings()`.
 - **Coverage**: reflect over the leaves of `AppSettings` (not `Version`, not the unknown-member holders); each
   has a descriptor or is in `StateKeys`, never both.
-- Alt+digit routing; "On this page" selection for given offsets.
+- Alt+digit routing; "On this page" selection for given offsets; the rail's layout with more screens than fit.
+- The pages are those of `AppScreens` (no list of today's pages in a test); the registration table matches the pages
+  it builds.
+- The number box's parse with explicit cultures (en-US, de-DE, fr-FR); the spool describer; the backend in words; the
+  stored-pattern line.
 
 **Self-tests**
 
@@ -629,6 +718,24 @@ the desktop lock.
   before the window opens, and every way of opening the window (the tray menu item through the native menu's click
   path, a second launch through this profile's single-instance signal, the "Shortcut unavailable" toast's button),
   each with the window closed and open. It is a quality gate in V1.md section 3.
+  - The walk takes its values from the descriptor (choices, both values of a bool, the range's ends and middle,
+    `Samples`) and, for values that depend on the run, from the row's editor type (a folder in the test profile, the
+    probe chords); a row with nothing to walk fails with what to add. The rail order, the Tab-stop walk and the walk's
+    count come from the registry: a new page or screen is covered without edits.
+  - Keyboard focus (2.4), from a probe of what Avalonia does with a control that becomes disabled: after a toggle
+    whose commit waits (launch at sign-in, Space raised on the switch), with a second change waiting its turn and no
+    false error; during and after an undo that waits (every row inert meanwhile); after Reset and Clear pressed with
+    the keyboard; after a change held by a gate; a recording started with Enter whose commit completes at once never
+    disables its row. Each time the focus and its ring come back.
+  - Attention (2.5): the rail's dot with every section dot, the reason as automation help text, none for the folder
+    while saving is off, and the checks when the window opens (an unreachable folder and a registration for another
+    copy show on the rail before their pages are built; fixed while the window is closed, the next opening clears them).
+  - The rail at a height where its screens do not fit; the Status cards' layout at the default and the minimum size;
+    the spool's buttons shown only while images wait, and `output#spool` focusing Retry now; the shortcut field's
+    automation name; the choice cards' non-colour cue and help text; "On this page" keeping the pin when Space goes to a
+    switch and nothing scrolls, and letting go on PageDown; a minimised window, normal and maximised, restored as it
+    was (cloaked, with show commands that activate nothing); the window shown by the fallback when its first frame is
+    ignored; the second launch's foreground grant logged.
 - `--selftest-theme`: Fluent resources (`ToggleSwitchFillOn`, `SliderTrackValueFill`, `SliderThumbBackground`,
   `AccentButtonBackground`, the overridden focus brush) resolve to the Shotgun accent in both variants; text
   tokens reach 4.5:1 on the surfaces they are used on; the toolbar and toast use the tokens; sample sheets are
@@ -643,7 +750,11 @@ the desktop lock.
   the toast's own dismiss before it makes a change, and no other toast follows.
 
 **By hand**: tray click, recording a physical shortcut, IME in the text fields, the folder picker, snap layouts
-on the maximise button.
+on the maximise button; the caption buttons clicked with the mouse (the self-test raises their `Click` and checks
+their `WM_NCHITTEST` answers, but not Windows' own non-client click path); Settings coming to the front on a second
+launch and from the tray while another window has the foreground, with the window open, minimised (normal and
+maximised) and closed, and the taskbar button flashing when Windows refuses (an automated run never asks for the
+foreground); Tab, Space and Enter through the rows with a screen reader running (the automation names and help texts).
 
 ## 10. Build order
 

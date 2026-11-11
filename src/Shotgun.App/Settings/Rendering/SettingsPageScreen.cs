@@ -7,7 +7,8 @@ namespace Shotgun.App.Settings.Rendering;
 /// <summary>
 /// Every settings page as a screen (docs/SETTINGS.md 2.3), implemented once over a <see cref="SettingsPage"/>
 /// descriptor. The page is built (plain data) when the screen is created; its rows only on the first visit. Its
-/// attention is the hub's state for the page's id and its sections.
+/// attention (the rail's dot) is the hub's state for the page's id and its sections, and, once the rows are built, the
+/// worst of their status providers: every "On this page" dot then has its rail dot too (docs/SETTINGS.md 2.5).
 /// </summary>
 internal sealed class SettingsPageScreen : ISettingsScreen
 {
@@ -29,7 +30,7 @@ internal sealed class SettingsPageScreen : ISettingsScreen
 
     public string Glyph => Page.Glyph;
 
-    public Attention Attention => _hub.ForScreen(Page.Id);
+    public Attention Attention => _view == null ? _hub.ForScreen(Page.Id) : Attention.Worst(_hub.ForScreen(Page.Id), _view.RowsAttention);
 
     public event Action? AttentionChanged;
 
@@ -40,6 +41,8 @@ internal sealed class SettingsPageScreen : ISettingsScreen
     {
         if (_view != null) throw new InvalidOperationException($"the view of '{Id}' was already created");
         _view = new PageView(Page, context, _hub.Get);
+        _view.RowsAttentionChanged += OnRowsAttentionChanged;
+        if (!_view.RowsAttention.IsNone) AttentionChanged?.Invoke();
         return _view;
     }
 
@@ -61,7 +64,11 @@ internal sealed class SettingsPageScreen : ISettingsScreen
     public void Dispose()
     {
         _hub.Changed -= OnHubChanged;
-        _view?.Dispose();
+        if (_view != null)
+        {
+            _view.RowsAttentionChanged -= OnRowsAttentionChanged;
+            _view.Dispose();
+        }
         _view = null;
     }
 
@@ -69,6 +76,8 @@ internal sealed class SettingsPageScreen : ISettingsScreen
     {
         if (AttentionHub.ScreenOf(key) == Page.Id) AttentionChanged?.Invoke();
     }
+
+    private void OnRowsAttentionChanged() => AttentionChanged?.Invoke();
 }
 
 /// <summary>A row that can show the refusal of an undo or redo.</summary>

@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Shotgun.App.Settings.Pages;
 using Shotgun.App.Settings.Rendering;
 using Shotgun.Core.Output;
+using Shotgun.Core.Settings.Schema;
 
 namespace Shotgun.App.Settings.Controls;
 
@@ -158,14 +159,56 @@ internal sealed class PatternField : IRowEditor<string>
     private void UpdatePreview()
     {
         var text = Box.Text ?? "";
-        var valid = FileNamePattern.Validate(text).IsValid;
+        // The pattern in use is what files get, even a stored one the row would refuse (an unknown token is written as
+        // text): its preview is real, not dimmed. Only an entry that is not in use yet is dimmed.
+        var real = FileNamePattern.Validate(text).IsValid || text == _binding.Value;
         var name = _preview(text);
         _previewName.Text = name.Name + ".png";
         ToolTip.SetTip(_previewName, name.Name + ".png");
-        _previewName.Opacity = valid ? 1 : 0.5;
-        _note.IsVisible = valid && name.Changed;
-        _note.Text = valid && name.Changed ? Capitalize(string.Join("; ", name.Changes)) + "." : null;
+        _previewName.Opacity = real ? 1 : 0.5;
+        _note.IsVisible = real && name.Changed;
+        _note.Text = real && name.Changed ? Capitalize(string.Join("; ", name.Changes)) + "." : null;
     }
 
     private static string Capitalize(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
+}
+
+/// <summary>
+/// The file name row's line for a stored pattern the row would refuse (hand-edited, or from another version): it is the
+/// pattern in use, made safe when it is used (docs/SETTINGS.md 3.1: an unknown token is written as text), so the row
+/// says that, not that "the last valid pattern stays in use". Raises no attention: nothing is broken.
+/// </summary>
+internal sealed class StoredPatternStatus : IStatusProvider
+{
+    private readonly IRowBinding<string> _binding;
+
+    public StoredPatternStatus(IRowBinding<string> binding)
+    {
+        _binding = binding ?? throw new ArgumentNullException(nameof(binding));
+        _binding.ValueChanged += OnValueChanged;
+    }
+
+    public Validation? Message => Describe(_binding.Value);
+
+    public Shell.Attention Attention => Shell.Attention.None;
+
+    public event Action? Changed;
+
+    /// <summary>The line for a pattern in use, or null when it is valid.</summary>
+    public static Validation? Describe(string pattern)
+    {
+        var r = FileNamePattern.Validate(pattern);
+        if (r.IsValid) return null;
+        string what = r.UnknownTokens.Count switch
+        {
+            0 => "it leaves no usable name, so files are named with the default pattern",
+            1 => $"Shotgun does not know {r.UnknownTokens[0]}, so it is written into file names as text",
+            _ => $"Shotgun does not know {string.Join(", ", r.UnknownTokens.Distinct(StringComparer.Ordinal))}, so they are written into file names as text",
+        };
+        return new Validation(Severity.Warning, $"This saved pattern is the one in use: {what}. Edit it, or reset it to the default.");
+    }
+
+    public void Dispose() => _binding.ValueChanged -= OnValueChanged;
+
+    private void OnValueChanged() => Changed?.Invoke();
 }

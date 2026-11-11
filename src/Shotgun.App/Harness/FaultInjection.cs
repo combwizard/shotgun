@@ -27,6 +27,8 @@ internal sealed class FaultyCaptureBackend(ICaptureBackend inner) : ICaptureBack
 
     public string Name => inner.Name;
 
+    public string? LastUsed => inner.LastUsed;
+
     public CapturedFrame CaptureVirtualScreen(IReadOnlyList<MonitorInfo> monitors, Action<PxRect, PixelBuffer>? tileReady = null)
     {
         if (FailNext)
