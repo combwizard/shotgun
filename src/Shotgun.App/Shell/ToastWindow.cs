@@ -93,6 +93,8 @@ internal sealed class ToastWindow : Window
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         Win32Properties.SetWindowCornerPreference(this, Win32Properties.WindowCornerPreference.Round);
         Cursor = new Cursor(StandardCursorType.Hand);
+        // The parked toast stays shown (cloaked, off-screen): keep it out of Alt+Tab.
+        Shell.ToolWindows.Pin(this);
 
         var appIcon = new Image { Source = TrayIconRenderer.AppIconBitmap, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
         var appName = Text("Shotgun", 12, "TextSecondary");

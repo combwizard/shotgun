@@ -383,6 +383,9 @@ internal static class OnScreenSelfTest
             var ed = host.OnScreen;
             Require(ed.IsOpen && ed.IsPicking && ed.Session is { IsSparse: true }, $"{trigger}: on-screen editor not open in the Region tool on a whole-frame session");
             Require(Dwm.GetCloaked(ed.ToolbarHwnd) == 0 && host.OnScreen.Toolbar.IsOnScreen, $"{trigger}: toolbar not on screen");
+            // Parked between captures but still shown: without WS_EX_TOOLWINDOW they appear in Alt+Tab.
+            Require(Dwm.IsToolWindow(ed.ToolbarHwnd) && host.Overlays.Windows.All(w => Dwm.IsToolWindow(w.Hwnd)),
+                $"{trigger}: the toolbar or an overlay would be listed in Alt+Tab (no WS_EX_TOOLWINDOW)");
             return (cap, ed);
         }
         finally

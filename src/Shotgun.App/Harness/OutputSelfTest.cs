@@ -220,6 +220,7 @@ internal static class OutputSelfTest
             Require(worst < MaxUiGapMs, $"UI thread blocked {worst:F1} ms during output ({worstPhase}); budget {MaxUiGapMs} ms");
             Require(foregroundHits == 0, $"the toast was the foreground window in {foregroundHits} heartbeat samples");
             Require(Dwm.HasNoActivate(host.Toasts.Window.Hwnd), "the toast window can be activated (no WS_EX_NOACTIVATE)");
+            Require(Dwm.IsToolWindow(host.Toasts.Window.Hwnd), "the toast window would be listed in Alt+Tab (no WS_EX_TOOLWINDOW)");
             r["ok"] = true;
             exit = Program.ExitOk;
             Log.Info($"OUTPUT SELFTEST PASSED: UI max gap {worst:F1} ms ({worstPhase}), toast never foreground");

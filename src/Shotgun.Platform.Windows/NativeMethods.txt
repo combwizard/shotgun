@@ -25,6 +25,7 @@ GetWindowText
 GetWindowLong
 SetWindowLong
 WINDOW_EX_STYLE
+STYLESTRUCT
 // DWM and window placement (our own windows only)
 DwmGetWindowAttribute
 DwmSetWindowAttribute

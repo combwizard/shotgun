@@ -69,6 +69,7 @@ internal sealed class SampleSheetWindow : Window
     /// <summary>Shows the window cloaked at -32000 (like the parked toast), so its tree is laid out and styled.</summary>
     public void ShowParked()
     {
+        Shell.ToolWindows.Pin(this);
         Show();
         Dwm.Cloak(Hwnd, true);
         Dwm.SetNoActivate(Hwnd);

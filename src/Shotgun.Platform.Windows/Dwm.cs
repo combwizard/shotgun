@@ -142,6 +142,44 @@ public static unsafe class Dwm
         _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(uint)(ex | WINDOW_EX_STYLE.WS_EX_NOACTIVATE));
     }
 
+    /// <summary>
+    /// Keeps one of our helper windows (overlay, editor toolbar, toast) out of Alt+Tab and Task View
+    /// (WS_EX_TOOLWINDOW, without WS_EX_APPWINDOW). They stay "shown" while parked (cloaked, off-screen), and
+    /// Avalonia's ShowInTaskbar=false only removes the taskbar button: Alt+Tab still listed them. Avalonia rebuilds
+    /// the extended style from scratch on every Show, so a window also needs <see cref="PinToolWindowStyle"/> in a
+    /// WndProc hook; this sets the style now.
+    /// </summary>
+    public static void SetToolWindow(nint hwnd)
+    {
+        if (!IsOwnWindow(hwnd)) return;
+        var h = new HWND(hwnd);
+        var ex = (WINDOW_EX_STYLE)(uint)PInvoke.GetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        var want = (ex | WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) & ~WINDOW_EX_STYLE.WS_EX_APPWINDOW;
+        if (want == ex) return;
+        _ = PInvoke.SetWindowLong(h, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, (int)(uint)want);
+    }
+
+    /// <summary>
+    /// For a WndProc hook: on WM_STYLECHANGING for GWL_EXSTYLE, rewrites the incoming style so it keeps
+    /// WS_EX_TOOLWINDOW and never gains WS_EX_APPWINDOW, whoever changes it (Avalonia's Show rebuilds it). Never
+    /// handles the message; the change goes ahead with the corrected style.
+    /// </summary>
+    public static void PinToolWindowStyle(uint msg, nint wParam, nint lParam)
+    {
+        const uint WM_STYLECHANGING = 0x007C;
+        if (msg != WM_STYLECHANGING || (int)wParam != (int)WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE || lParam == 0) return;
+        var s = (STYLESTRUCT*)lParam;
+        s->styleNew = (s->styleNew | (uint)WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) & ~(uint)WINDOW_EX_STYLE.WS_EX_APPWINDOW;
+    }
+
+    /// <summary>True if the window is kept out of Alt+Tab: WS_EX_TOOLWINDOW and no WS_EX_APPWINDOW (read-only; harness checks of our own windows).</summary>
+    public static bool IsToolWindow(nint hwnd)
+    {
+        if (hwnd == 0) return false;
+        var ex = (WINDOW_EX_STYLE)(uint)PInvoke.GetWindowLong(new HWND(hwnd), WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        return ex.HasFlag(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW) && !ex.HasFlag(WINDOW_EX_STYLE.WS_EX_APPWINDOW);
+    }
+
     /// <summary>WS_CAPTION, WS_THICKFRAME, WS_MINIMIZEBOX, WS_MAXIMIZEBOX (harness checks of the main window's frame).</summary>
     public const uint StyleCaption = 0x00C00000, StyleThickFrame = 0x00040000, StyleMinimizeBox = 0x00020000, StyleMaximizeBox = 0x00010000;
 

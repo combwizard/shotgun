@@ -42,6 +42,7 @@ internal sealed class OverlayWindow : Window
         Height = monitor.Bounds.Height / monitor.Scale;
 
         Hwnd = TryGetPlatformHandle()?.Handle ?? 0;
+        Shell.ToolWindows.Pin(this); // parked overlays stay shown: keep them out of Alt+Tab
         if (Hwnd != 0)
         {
             Dwm.DisableTransitions(Hwnd);

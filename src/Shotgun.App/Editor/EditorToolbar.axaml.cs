@@ -41,6 +41,8 @@ public sealed partial class EditorToolbar : Window
     {
         ArgumentNullException.ThrowIfNull(tools);
         InitializeComponent();
+        // The parked toolbar stays shown (cloaked, off-screen): keep it out of Alt+Tab.
+        Shell.ToolWindows.Pin(this);
         foreach (var tool in tools.Tools) AddTool(tool);
         for (int i = 0; i < EditorPalette.Keys.Count; i++) AddSwatch(EditorPalette.Keys[i], EditorPalette.Names[i]);
         AddStroke(StrokeSize.Small, 4, "Thin (1)");
