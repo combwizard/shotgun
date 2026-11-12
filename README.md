@@ -41,8 +41,11 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   capture closes it first; if it has annotations or a crop, the capture does not start: the editor comes forward and
   asks inline ("Discard your edits?"). The shortcut again (or **Discard**) discards them and captures, Esc discards
   without capturing, any other key keeps editing.
-- **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Arrow keys
-  move the cursor 1 px (Shift: 10 px); Enter takes the hovered snap rectangle; Esc or right-click cancels.
+- **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Type a size
+  (`256x942`) for a fixed rectangle that follows the cursor; mouse wheel zooms the view 1/2/4/8× around the cursor for
+  pixel-precise drags (Shift+wheel jumps to 8× or 1×; zoom ends once a region exists). Arrow keys move the cursor 1 px
+  (Shift: 10 px); Enter takes the hovered snap, the typed size or the drag; Esc clears typed size / a drag first, then
+  cancels; right-click cancels.
 - **Annotate** (Settings, Capture): *In the editor window* (the default, below), *On the screen* (the next bullet) or
   *Off* (the selection goes straight to the outputs).
 - **On the screen** (V1.md 1.4.1): the editor's toolbar appears on the frozen screen with the overlay, at the top of
@@ -51,11 +54,12 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   handles resize it, a drag inside moves it, a drag outside draws a new one and a double-click inside removes it.
   Every other tool works anywhere on the frozen screen, before or after the region exists; the region decides what is
   saved, and once it exists everything outside it (annotations included) is dimmed; before that, drawing shows the
-  screen undimmed. While you drag, the toolbar moves to the
+  screen undimmed. While picking a region, typed size and wheel zoom work as on the plain overlay; after a region
+  exists the frozen screen stays 1:1. While you drag, the toolbar moves to the
   bottom of the monitor when the cursor or the region reaches it. Enter or Done copies and saves, Ctrl+C copies,
   Ctrl+S saves, and each of them closes the overlay (without a region they take the window under the cursor, or its
   monitor). Esc or right-click closes; with annotations it first asks in the toolbar ("Discard your edits?", Esc
-  again discards). Same keys, colours, sizes, undo and text editing as the editor window; no zoom.
+  again discards). Same keys, colours, sizes, undo and text editing as the editor window.
 - **Editor** (with Annotate set to *In the editor window*):
   the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor's work area, and centred in it),
   with a floating toolbar (solid, in Shotgun's own palette and accent: `docs/SETTINGS.md` section 5)
@@ -198,7 +202,9 @@ started on timeout, and releases the lock in `finally`. Put the app's flags last
 
 `--selftest` checks, in order: checked `RegisterHotKey` (a probe chord registers, its duplicate is reported as a
 conflict); capture with frame-time stats over 300 ms of simulated hovering; the frozen frame is real desktop
-content; arrow-key nudges; an 800x500 selection; editor 1:1; Copy (PNG + CF_DIBV5 and nothing else); Save into the
+content; arrow-key nudges; a typed size (`80x50` follows the cursor, Esc clears it without cancelling); pick-time
+zoom at 4× (four screen pixels move the cursor one image pixel, a drag gives a rectangle in image pixels); an 800x500
+selection; editor 1:1; Copy (PNG + CF_DIBV5 and nothing else); Save into the
 isolated profile; saved PNG bytes == clipboard PNG bytes, encoded exactly once; decoded PNG == the frozen-frame crop
 byte for byte. Then one of every annotation tool through the editor's handlers (Shift constraints checked, text
 with Shift+Enter, accents, CJK and emoji), select + Delete with step renumbering, Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z,
@@ -276,7 +282,8 @@ the on-screen editor's `Pointer`, the entry point the overlay windows' real poin
 on the 100 % primary and the high-DPI monitor, the toolbar is on screen after the hotkey (timed) and follows the
 cursor to every monitor (top centre of the work area, at that monitor's DPI); a drag towards it moves it to the bottom
 exactly once and it stays there; a rectangle drawn before any region (rendered tiles on the overlay); a 720 x 420
-region picked by the overlay's own drag (timed: confirm to shown); one of every annotation inside it; select, move,
+region picked by the overlay's own drag with the view zoomed to 4× (timed: confirm to shown; the zoom is back at 1×
+once the region exists); one of every annotation inside it; select, move,
 resize, two undos and redos, a double-click text edit and an IME composition; the region resized by its handle and
 moved, annotations untouched; then the composed desktop inside the region must equal the exported PNG with 0
 differing pixels (no exclusions); Enter delivers to the clipboard and the folder (one encode, saved bytes == exported

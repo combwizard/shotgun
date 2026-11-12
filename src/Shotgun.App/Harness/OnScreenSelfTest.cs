@@ -170,8 +170,12 @@ internal static class OnScreenSelfTest
         // 4. The region, picked by the overlay's own drag (the Region tool picks while there is none).
         d.Tool('C');
         Require(ed.IsPicking, $"{tag}: C should pick a region");
+        // Pick-time zoom is allowed while picking; confirming a region must snap the view back to 1:1.
+        var overlaySession = OverlayOn(host, mon).Surface.Session ?? throw new HarnessException($"{tag}: no overlay session");
+        Require(overlaySession.SetZoom(4) && overlaySession.Zoom.Factor == 4, $"{tag}: SetZoom(4) while picking failed");
         d.Drag(plan.TopLeft, new PxPoint(plan.Right - 1, plan.Bottom - 1));
         Require(ed.Region == plan, $"{tag}: region {ed.Region} != planned {plan}");
+        Require(overlaySession.Zoom.IsIdentity, $"{tag}: pick-time zoom should be 1× after a region exists");
         await FramesAsync(host, plan);
 
         // 5. One of every annotation inside the region, through the tools.

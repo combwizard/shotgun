@@ -139,15 +139,34 @@ internal sealed class OverlayWindow : Window
     }
 
     /// <summary>
-    /// Overlay keyboard: arrows nudge the cursor 1 px (Shift: 10 px), Enter confirms the hovered snap rect (or the
-    /// drag), Esc cancels. The harness calls this directly; real key presses arrive through <see cref="OnKeyDown"/>.
+    /// Overlay keyboard: arrows nudge the cursor 1 px (Shift: 10 px), typed size / Backspace, Enter confirms the
+    /// hovered snap / fixed size / drag, Esc clears typed size then cancels. The harness calls this directly; real
+    /// key presses arrive through <see cref="OnKeyDown"/>.
     /// </summary>
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
-        // Annotating on the screen (V1.md 1.4.1): the on-screen editor has the keyboard.
+        // Annotating on the screen (V1.md 1.4.1): the on-screen editor has the keyboard (and routes picking keys first).
         if (Surface.Editor is { } editor) return editor.HandleKey(key, modifiers);
         var session = Surface.Session;
         if (session == null) return false;
+        if (HandlePickingKey(session, key, modifiers, interactive: !session.Automated)) return true;
+        // Esc with nothing to clear (no typed size, no drag): cancel the capture.
+        if (key == Key.Escape && !modifiers.HasFlag(KeyModifiers.Control) && !modifiers.HasFlag(KeyModifiers.Alt))
+        {
+            session.Cancel();
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Typed size, nudges, Enter and Esc-clear while choosing a region (shared with the on-screen Region tool).
+    /// Esc that has nothing to clear returns false so the caller can cancel or ask (on-screen may have annotations).
+    /// </summary>
+    internal static bool HandlePickingKey(OverlaySession session, Key key, KeyModifiers modifiers, bool interactive)
+    {
+        if (modifiers.HasFlag(KeyModifiers.Control) || modifiers.HasFlag(KeyModifiers.Alt)) return false;
+        if (key == Key.Back && session.HandleBackspace()) return true;
         int step = modifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
         (int dx, int dy)? nudge = key switch
         {
@@ -160,8 +179,8 @@ internal sealed class OverlayWindow : Window
         if (nudge is { } n)
         {
             var p = session.Nudge(n.dx, n.dy);
-            // Interactive only: move the real cursor with the crosshair. Never in automated runs (NativeCursor throws).
-            if (!session.Automated) NativeCursor.MoveTo(p);
+            // Interactive only: move the real cursor to the projected screen cell. Never in automated runs.
+            if (interactive) NativeCursor.MoveTo(session.Zoom.Project(p));
             return true;
         }
         switch (key)
@@ -170,11 +189,24 @@ internal sealed class OverlayWindow : Window
                 session.ConfirmHovered();
                 return true;
             case Key.Escape:
-                session.Cancel();
-                return true;
+                return session.HandleEscapeClear();
             default:
+                // Digits and size separators also arrive as text input; Key.D0..D9 still help when TextInput is quiet.
+                if (!modifiers.HasFlag(KeyModifiers.Shift) && key is >= Key.D0 and <= Key.D9)
+                    return session.HandleTextInput(((char)('0' + (key - Key.D0))).ToString());
+                if (!modifiers.HasFlag(KeyModifiers.Shift) && key is >= Key.NumPad0 and <= Key.NumPad9)
+                    return session.HandleTextInput(((char)('0' + (key - Key.NumPad0))).ToString());
+                if (key is Key.X or Key.Multiply)
+                    return session.HandleTextInput("x");
                 return false;
         }
+    }
+
+    /// <summary>Typed <c>W×H</c> while picking, or text for the on-screen editor's text tool. Harness entry point.</summary>
+    public bool HandleTextInput(string text)
+    {
+        if (Surface.Editor is { } editor) return editor.HandleTextInput(text);
+        return Surface.Session is { } session && session.HandleTextInput(text);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -184,11 +216,11 @@ internal sealed class OverlayWindow : Window
         base.OnKeyDown(e);
     }
 
-    /// <summary>Typed characters and committed IME text for the on-screen editor's text tool.</summary>
+    /// <summary>Typed characters: size input while picking, or the on-screen editor's text tool / IME.</summary>
     protected override void OnTextInput(TextInputEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!e.Handled && Surface.Session is { Automated: false } && Surface.Editor is { } editor && e.Text is { } t && editor.HandleTextInput(t)) e.Handled = true;
+        if (!e.Handled && Surface.Session is { Automated: false } && e.Text is { } t && HandleTextInput(t)) e.Handled = true;
         base.OnTextInput(e);
     }
 

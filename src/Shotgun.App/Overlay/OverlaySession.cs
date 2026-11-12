@@ -4,9 +4,10 @@ using Shotgun.Core.Geometry;
 namespace Shotgun.App.Overlay;
 
 /// <summary>
-/// State of one region selection: the frozen frame, the snap candidates, the cursor, the drag and the animated
-/// snap highlight. Everything is physical (virtual-screen) pixels; overlay windows only read it and convert to
-/// logical units when they render. Ported from the spike; snap rules now live in Core (<see cref="SnapGeometry"/>).
+/// State of one region selection: the frozen frame, the snap candidates, the cursor, the drag, typed size, pick-time
+/// zoom and the animated snap highlight. Everything is physical (virtual-screen) pixels; overlay windows only read it
+/// and convert to logical units when they render. Ported from the spike; snap rules now live in Core
+/// (<see cref="SnapGeometry"/>).
 /// </summary>
 internal sealed class OverlaySession
 {
@@ -18,6 +19,9 @@ internal sealed class OverlaySession
     private long _animStart;
     private bool _hasSnapHighlight;
     private PxPoint _down;
+    private bool _snapEnabled = true;
+    private OverlayViewZoom _zoom = OverlayViewZoom.Identity;
+    private readonly RegionSizeInput _sizeInput = new();
 
     public OverlaySession(CapturedFrame frame, IReadOnlyList<SnapCandidate> windows, CaptureRequest request)
     {
@@ -53,6 +57,15 @@ internal sealed class OverlaySession
     public long ConfirmedTimestamp { get; private set; }
     public bool IsAnimating { get; private set; }
 
+    /// <summary>Typed <c>W×H</c> buffer while picking (empty when unused).</summary>
+    public RegionSizeInput SizeInput => _sizeInput;
+
+    /// <summary>True when both sides of the typed size parse and a fixed-size highlight follows the cursor.</summary>
+    public bool HasFixedSize => _sizeInput.ParsedSize is not null;
+
+    /// <summary>Pick-time view zoom (1 / 2 / 4 / 8). Identity once a region is confirmed or picking ends.</summary>
+    public OverlayViewZoom Zoom => _zoom;
+
     public event Action<PxRect>? Confirmed;
     public event Action? Cancelled;
 
@@ -68,6 +81,8 @@ internal sealed class OverlaySession
         get
         {
             if (IsDragging) return DragRect;
+            if (HasFixedSize && HasCursor && _sizeInput.ParsedSize is { } size)
+                return RegionSizeInput.PlaceAtCursor(Cursor, size, ZoomClampBounds());
             if (!_hasSnapHighlight) return null;
             int x0 = (int)Math.Round(_curX), y0 = (int)Math.Round(_curY);
             int x1 = (int)Math.Round(_curX + _curW), y1 = (int)Math.Round(_curY + _curH);
@@ -77,11 +92,12 @@ internal sealed class OverlaySession
 
     /// <summary>
     /// Hover snapping and the snap highlight (on by default). The on-screen editor turns it off while a region exists:
-    /// the session then only tracks the cursor for the crosshair and magnifier (V1.md 1.4.1).
+    /// the session then only tracks the cursor for the crosshair and magnifier (V1.md 1.4.1). Typed fixed-size also
+    /// suppresses snap until cleared.
     /// </summary>
     public bool SnapEnabled
     {
-        get => _snapEnabled;
+        get => _snapEnabled && !HasFixedSize;
         set
         {
             if (_snapEnabled == value) return;
@@ -89,12 +105,9 @@ internal sealed class OverlaySession
             _snapEnabled = value;
             if (!value)
             {
-                _hasSnapHighlight = false;
-                IsAnimating = false;
-                SnapTarget = null;
-                SnapWindow = null;
+                ClearSnapHighlight();
             }
-            else if (HasCursor)
+            else if (HasCursor && !HasFixedSize)
             {
                 UpdateSnapTarget(Cursor);
             }
@@ -102,11 +115,9 @@ internal sealed class OverlaySession
         }
     }
 
-    private bool _snapEnabled = true;
-
     /// <summary>
     /// Back to choosing (on-screen editor: a region was taken over by the editor, or cleared again). The frozen frame,
-    /// the snap candidates and the cursor stay; a press, a drag and the finished state do not.
+    /// the snap candidates and the cursor stay; a press, a drag, typed size, zoom and the finished state do not.
     /// </summary>
     public void Reset()
     {
@@ -115,6 +126,9 @@ internal sealed class OverlaySession
         IsMouseDown = false;
         IsDragging = false;
         DragRect = PxRect.Empty;
+        _sizeInput.Clear();
+        SetZoomIdentity(raise: false);
+        if (_snapEnabled && HasCursor) UpdateSnapTarget(Cursor);
         RaiseChanged(before);
     }
 
@@ -131,9 +145,11 @@ internal sealed class OverlaySession
     {
         if (IsFinished) return;
         var before = Snapshot();
+        // While zoomed, keep the image cursor on the zoomed monitor (a drag cannot span another display).
+        if (!_zoom.IsIdentity) p = _zoom.Monitor.Clamp(p);
         Cursor = p;
         HasCursor = true;
-        if (!_snapEnabled && !IsMouseDown)
+        if (!SnapEnabled && !IsMouseDown && !HasFixedSize)
         {
             RaiseChanged(before);
             return;
@@ -141,11 +157,19 @@ internal sealed class OverlaySession
         if (IsMouseDown)
         {
             if (!IsDragging && (Math.Abs(p.X - _down.X) > DragThreshold || Math.Abs(p.Y - _down.Y) > DragThreshold)) IsDragging = true;
-            if (IsDragging) DragRect = PxRect.FromCorners(_down, p).Intersect(Frame.Bounds);
+            if (IsDragging)
+            {
+                var bounds = ZoomClampBounds();
+                DragRect = PxRect.FromCorners(_down, p).Intersect(bounds);
+            }
+        }
+        else if (!HasFixedSize)
+        {
+            UpdateSnapTarget(p);
         }
         else
         {
-            UpdateSnapTarget(p);
+            ClearSnapHighlight();
         }
         RaiseChanged(before);
     }
@@ -153,8 +177,15 @@ internal sealed class OverlaySession
     public void PointerPressed(PxPoint p)
     {
         if (IsFinished) return;
+        if (!_zoom.IsIdentity) p = _zoom.Monitor.Clamp(p);
         Cursor = p;
         HasCursor = true;
+        if (HasFixedSize && Highlight is { } fixedRect)
+        {
+            // Click confirms the typed size immediately (no drag needed).
+            Confirm(fixedRect);
+            return;
+        }
         IsMouseDown = true;
         IsDragging = false;
         _down = p;
@@ -163,10 +194,11 @@ internal sealed class OverlaySession
     public void PointerReleased(PxPoint p)
     {
         if (IsFinished || !IsMouseDown) return;
+        if (!_zoom.IsIdentity) p = _zoom.Monitor.Clamp(p);
         IsMouseDown = false;
         if (IsDragging)
         {
-            var r = PxRect.FromCorners(_down, p).Intersect(Frame.Bounds);
+            var r = PxRect.FromCorners(_down, p).Intersect(ZoomClampBounds());
             IsDragging = false;
             if (r.Width >= 2 && r.Height >= 2)
             {
@@ -182,17 +214,18 @@ internal sealed class OverlaySession
     }
 
     /// <summary>
-    /// Arrow-key precision: moves the cursor by (dx, dy) physical pixels, clamped to the frame. Returns the new
-    /// position (the window moves the real cursor there for interactive sessions).
+    /// Arrow-key precision: moves the cursor by (dx, dy) image pixels, clamped to the frame (or the zoomed monitor).
+    /// Returns the new image position (the window projects it to screen for interactive sessions).
     /// </summary>
     public PxPoint Nudge(int dx, int dy)
     {
-        var p = Frame.Bounds.Clamp((HasCursor ? Cursor : Frame.Bounds.Center).Offset(dx, dy));
+        var bounds = ZoomClampBounds();
+        var p = bounds.Clamp((HasCursor ? Cursor : bounds.Center).Offset(dx, dy));
         PointerMoved(p);
         return p;
     }
 
-    /// <summary>Enter: confirms the drag in progress, else the hovered snap rectangle.</summary>
+    /// <summary>Enter: confirms the drag, the typed fixed-size rect, or the hovered snap rectangle.</summary>
     public bool ConfirmHovered()
     {
         if (IsFinished) return false;
@@ -201,7 +234,113 @@ internal sealed class OverlaySession
             Confirm(DragRect);
             return true;
         }
+        if (HasFixedSize && Highlight is { } fixedRect)
+        {
+            Confirm(fixedRect);
+            return true;
+        }
         return ConfirmSnapTarget();
+    }
+
+    /// <summary>
+    /// Digits / separators for typed size while picking. Returns true when the buffer changed.
+    /// </summary>
+    public bool HandleTextInput(string text)
+    {
+        if (IsFinished || IsDragging || IsMouseDown) return false;
+        ArgumentNullException.ThrowIfNull(text);
+        var before = Snapshot();
+        bool any = false;
+        foreach (char c in text)
+        {
+            if (_sizeInput.TryAppend(c)) any = true;
+        }
+        if (!any) return false;
+        AfterSizeInputChanged(before);
+        return true;
+    }
+
+    /// <summary>Backspace on the typed-size buffer. Returns true when handled.</summary>
+    public bool HandleBackspace()
+    {
+        if (IsFinished || _sizeInput.IsEmpty) return false;
+        var before = Snapshot();
+        if (!_sizeInput.Backspace()) return false;
+        AfterSizeInputChanged(before);
+        return true;
+    }
+
+    /// <summary>
+    /// Esc while picking: clear typed size / fixed-size first (back to snap); return false so the caller cancels
+    /// the capture when there was nothing to clear. Same stacking as cancel-a-drag.
+    /// </summary>
+    public bool HandleEscapeClear()
+    {
+        if (IsFinished) return false;
+        if (IsDragging || IsMouseDown)
+        {
+            var before = Snapshot();
+            IsMouseDown = false;
+            IsDragging = false;
+            DragRect = PxRect.Empty;
+            if (_snapEnabled && HasCursor) UpdateSnapTarget(Cursor);
+            RaiseChanged(before);
+            return true;
+        }
+        if (!_sizeInput.IsEmpty)
+        {
+            var before = Snapshot();
+            _sizeInput.Clear();
+            AfterSizeInputChanged(before);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Sets pick-time zoom around the current cursor (or the monitor centre). Factor 1 clears zoom. The image pixel
+    /// under the pointer stays put. Returns true when the factor changed.
+    /// </summary>
+    public bool SetZoom(int factor)
+    {
+        if (IsFinished) return false;
+        factor = OverlayViewZoom.NormalizeFactor(factor);
+        if (factor == _zoom.Factor && (factor == 1) == _zoom.IsIdentity) return false;
+        var before = Snapshot();
+        if (factor == 1)
+        {
+            SetZoomIdentity(raise: false);
+        }
+        else
+        {
+            var mon = MonitorLayout.FromPoint(Monitors, HasCursor ? Cursor : Frame.Bounds.Center)
+                ?? MonitorLayout.Nearest(Monitors, HasCursor ? Cursor : Frame.Bounds.Center);
+            var anchor = mon.Bounds.Clamp(HasCursor ? Cursor : mon.Bounds.Center);
+            _zoom = OverlayViewZoom.AroundCursor(factor, anchor, mon.Bounds);
+            // Keep the image cursor on the anchor (Unproject of the old screen point equals the anchor).
+            Cursor = anchor;
+            HasCursor = true;
+        }
+        if (IsDragging) DragRect = PxRect.FromCorners(_down, Cursor).Intersect(ZoomClampBounds());
+        RaiseChanged(before);
+        return true;
+    }
+
+    /// <summary>Wheel while picking: step 1→2→4→8 (Shift jumps to 8 or 1). <paramref name="deltaSign"/> is +1 or -1.</summary>
+    public bool HandleWheel(int deltaSign, bool shift)
+    {
+        if (IsFinished) return false;
+        int next = OverlayViewZoom.StepFactor(_zoom.IsIdentity ? 1 : _zoom.Factor, deltaSign, shift);
+        return SetZoom(next);
+    }
+
+    /// <summary>Forces zoom back to 1× (a region now exists, or the capture ended).</summary>
+    public void ResetZoom()
+    {
+        if (_zoom.IsIdentity) return;
+        var before = Snapshot();
+        SetZoomIdentity(raise: false);
+        RaiseChanged(before);
     }
 
     private bool ConfirmSnapTarget()
@@ -219,6 +358,7 @@ internal sealed class OverlaySession
         if (IsFinished) return;
         IsFinished = true;
         ConfirmedTimestamp = Timing.Now;
+        SetZoomIdentity(raise: false);
         Confirmed?.Invoke(r);
     }
 
@@ -226,6 +366,7 @@ internal sealed class OverlaySession
     {
         if (IsFinished) return;
         IsFinished = true;
+        SetZoomIdentity(raise: false);
         Cancelled?.Invoke();
     }
 
@@ -245,9 +386,48 @@ internal sealed class OverlaySession
         if (IsAnimating) AnimationFrameRequested?.Invoke();
     }
 
+    private void AfterSizeInputChanged((PxRect? Highlight, PxPoint Cursor, bool HasCursor, OverlayViewZoom Zoom, string SizeBuffer) before)
+    {
+        if (HasFixedSize)
+        {
+            ClearSnapHighlight();
+        }
+        else if (_snapEnabled && HasCursor)
+        {
+            UpdateSnapTarget(Cursor);
+        }
+        RaiseChanged(before);
+    }
+
+    private void ClearSnapHighlight()
+    {
+        _hasSnapHighlight = false;
+        IsAnimating = false;
+        SnapTarget = null;
+        SnapWindow = null;
+    }
+
+    private void SetZoomIdentity(bool raise)
+    {
+        if (_zoom.IsIdentity) return;
+        if (raise)
+        {
+            var before = Snapshot();
+            _zoom = OverlayViewZoom.Identity;
+            RaiseChanged(before);
+        }
+        else
+        {
+            _zoom = OverlayViewZoom.Identity;
+        }
+    }
+
+    /// <summary>While zoomed, geometry is clamped to the zoomed monitor; otherwise the whole frame.</summary>
+    private PxRect ZoomClampBounds() => _zoom.IsIdentity ? Frame.Bounds : _zoom.Monitor.Intersect(Frame.Bounds);
+
     private void UpdateSnapTarget(PxPoint p)
     {
-        if (!_snapEnabled) return;
+        if (!SnapEnabled) return;
         var resolved = SnapGeometry.Resolve(Windows, p, Monitors);
         SnapWindow = resolved?.Window;
         var target = resolved?.Rect;
@@ -255,8 +435,7 @@ internal sealed class OverlaySession
         SnapTarget = target;
         if (target is not { } tr)
         {
-            _hasSnapHighlight = false;
-            IsAnimating = false;
+            ClearSnapHighlight();
             return;
         }
         if (!_hasSnapHighlight)
@@ -278,14 +457,17 @@ internal sealed class OverlaySession
 
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;
 
-    private (PxRect? Highlight, PxPoint Cursor, bool HasCursor) Snapshot() => (Highlight, Cursor, HasCursor);
+    private (PxRect? Highlight, PxPoint Cursor, bool HasCursor, OverlayViewZoom Zoom, string SizeBuffer) Snapshot() =>
+        (Highlight, Cursor, HasCursor, _zoom, _sizeInput.Buffer);
 
-    private void RaiseChanged((PxRect? Highlight, PxPoint Cursor, bool HasCursor) before)
+    private void RaiseChanged((PxRect? Highlight, PxPoint Cursor, bool HasCursor, OverlayViewZoom Zoom, string SizeBuffer) before)
     {
         var dirty = new List<PxRect>(4);
-        // Cursor chrome (crosshair, magnifier, readout) is confined to the cursor's monitor.
+        // Cursor chrome (crosshair, magnifier, readout) is confined to the cursor's monitor; zoom dirties the whole zoomed monitor.
         if (before.HasCursor) AddMonitorOf(dirty, before.Cursor);
         if (HasCursor) AddMonitorOf(dirty, Cursor);
+        if (!before.Zoom.IsIdentity) dirty.Add(before.Zoom.Monitor);
+        if (!_zoom.IsIdentity) dirty.Add(_zoom.Monitor);
         if (before.Highlight is { } h0) dirty.Add(h0.Inflate(2));
         if (Highlight is { } h1) dirty.Add(h1.Inflate(2));
         if (dirty.Count > 0) Changed?.Invoke(dirty);

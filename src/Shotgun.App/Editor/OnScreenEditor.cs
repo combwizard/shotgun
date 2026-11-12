@@ -517,36 +517,44 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
         if (IsPicking) _overlay?.Reset();
     }
 
-    /// <summary>Keyboard (the shared <see cref="EditorKeyMap"/>); while picking, the arrows still nudge the cursor (V1.md 1.3).</summary>
+    /// <summary>
+    /// Keyboard (the shared <see cref="EditorKeyMap"/>). While picking a region, typed size / nudges / Enter / Esc
+    /// run first so digits are not stroke sizes and X is not Pixelate (V1.md 1.3).
+    /// </summary>
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
         if (_controller == null || _overlay is not { } overlay) return false;
-        if (IsPicking && !IsPromptShown && !modifiers.HasFlag(KeyModifiers.Control) && !modifiers.HasFlag(KeyModifiers.Alt))
+        if (IsPicking && !IsPromptShown)
         {
-            int step = modifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
-            (int dx, int dy)? nudge = key switch
+            // Size typing, Backspace, nudges, Enter and Esc-clear before tool letters / stroke 1/2/3.
+            if (OverlayWindow.HandlePickingKey(overlay, key, modifiers, interactive: _interactive))
             {
-                Key.Left => (-step, 0),
-                Key.Right => (step, 0),
-                Key.Up => (0, -step),
-                Key.Down => (0, step),
-                _ => null,
-            };
-            if (nudge is { } n)
-            {
-                var p = overlay.Nudge(n.dx, n.dy);
-                _lastCursor = p;
-                if (_interactive) NativeCursor.MoveTo(p); // the user's own key press; never in automated runs
+                _lastCursor = overlay.Cursor;
                 return true;
             }
+            // Digits / size separators are reserved for typed size while picking even when the buffer rejects them
+            // (e.g. X with an empty buffer must not switch to Pixelate).
+            if (!modifiers.HasFlag(KeyModifiers.Control) && !modifiers.HasFlag(KeyModifiers.Alt)
+                && !modifiers.HasFlag(KeyModifiers.Shift)
+                && (key is >= Key.D0 and <= Key.D9 or >= Key.NumPad0 and <= Key.NumPad9 or Key.X or Key.Multiply))
+            {
+                return true;
+            }
+            // Esc with nothing to clear: fall through so EditorKeyMap closes (or asks).
         }
         return EditorKeyMap.Handle(this, key, modifiers);
     }
 
-    /// <summary>Typed characters and committed IME text (real input and the harness).</summary>
+    /// <summary>Typed characters: size input while picking, else the text tool / IME (real input and the harness).</summary>
     public bool HandleTextInput(string text)
     {
-        if (_controller == null || !_controller.TextInput(text)) return false;
+        if (_controller == null) return false;
+        if (IsPicking && _overlay is { } overlay && overlay.HandleTextInput(text))
+        {
+            HidePrompt();
+            return true;
+        }
+        if (!_controller.TextInput(text)) return false;
         HidePrompt();
         return true;
     }
@@ -725,7 +733,12 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
 
     private void OnStateChanged()
     {
-        if (_overlay is { } o) o.SnapEnabled = IsPicking;
+        if (_overlay is { } o)
+        {
+            o.SnapEnabled = IsPicking;
+            // Pick-time zoom ends the moment a region exists (V1.md 1.4.1: frozen screen is 1:1 after that).
+            if (!IsPicking) o.ResetZoom();
+        }
         RefreshToolbar();
         if (_controller is { } c) OnCursorChanged(c.Cursor);
         InvalidateVirtual(ChromeRect().Union(_lastChrome));

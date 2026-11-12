@@ -205,13 +205,17 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
         if (button == MouseButton.Left) Session?.PointerReleased(p);
     }
 
+    /// <summary>Screen (virtual) position → image pixels under the current pick-time zoom.</summary>
+    private PxPoint ImageAtScreen(PxPoint screen) => Session?.Zoom.Unproject(screen) ?? screen;
+
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
         base.OnPointerMoved(e);
         if (Session is not { Automated: false } s) return;
-        if (Editor is { } ed) ed.Pointer(PointerAction.Move, NativeCursor.GetPosition(), Mods(e.KeyModifiers));
-        else s.PointerMoved(NativeCursor.GetPosition());
+        var img = ImageAtScreen(NativeCursor.GetPosition());
+        if (Editor is { } ed) ed.Pointer(PointerAction.Move, img, Mods(e.KeyModifiers));
+        else s.PointerMoved(img);
     }
 
     protected override void OnPointerExited(PointerEventArgs e)
@@ -232,6 +236,7 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
         base.OnPointerPressed(e);
         if (Session is not { Automated: false }) return;
         var props = e.GetCurrentPoint(this).Properties;
+        var img = ImageAtScreen(NativeCursor.GetPosition());
         if (Editor is { } ed)
         {
             Focus(); // keyboard, text input and the IME come to the window the user works in
@@ -242,19 +247,19 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
             else if (props.IsLeftButtonPressed)
             {
                 e.Pointer.Capture(this);
-                ed.Pointer(PointerAction.Down, NativeCursor.GetPosition(), Mods(e.KeyModifiers), e.ClickCount);
+                ed.Pointer(PointerAction.Down, img, Mods(e.KeyModifiers), e.ClickCount);
             }
             e.Handled = true;
             return;
         }
         if (props.IsRightButtonPressed)
         {
-            HandleButtonPressed(MouseButton.Right, NativeCursor.GetPosition());
+            HandleButtonPressed(MouseButton.Right, img);
         }
         else if (props.IsLeftButtonPressed)
         {
             e.Pointer.Capture(this);
-            HandleButtonPressed(MouseButton.Left, NativeCursor.GetPosition());
+            HandleButtonPressed(MouseButton.Left, img);
         }
     }
 
@@ -265,14 +270,34 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
         if (Session is not { Automated: false }) return;
         if (e.InitialPressMouseButton == MouseButton.Left)
         {
+            var img = ImageAtScreen(NativeCursor.GetPosition());
             if (Editor is { } ed)
             {
-                ed.Pointer(PointerAction.Up, NativeCursor.GetPosition(), Mods(e.KeyModifiers));
+                ed.Pointer(PointerAction.Up, img, Mods(e.KeyModifiers));
                 e.Pointer.Capture(null);
                 return;
             }
             e.Pointer.Capture(null);
-            HandleButtonReleased(MouseButton.Left, NativeCursor.GetPosition());
+            HandleButtonReleased(MouseButton.Left, img);
+        }
+    }
+
+    /// <summary>Pick-time zoom while choosing a region (V1.md 1.3). Ignored once a region exists on the on-screen editor.</summary>
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        base.OnPointerWheelChanged(e);
+        if (Session is not { Automated: false } s || e.Handled) return;
+        // On-screen: only while still picking a region (after that the frozen screen stays 1:1).
+        if (Editor is { IsPicking: false }) return;
+        int sign = e.Delta.Y > 0 ? 1 : e.Delta.Y < 0 ? -1 : 0;
+        if (sign == 0) return;
+        // Keep the image pixel under the pointer: refresh cursor from the screen position before stepping zoom.
+        s.PointerMoved(ImageAtScreen(NativeCursor.GetPosition()));
+        if (s.HandleWheel(sign, e.KeyModifiers.HasFlag(KeyModifiers.Shift)))
+        {
+            if (!s.Automated) NativeCursor.MoveTo(s.Zoom.Project(s.Cursor));
+            e.Handled = true;
         }
     }
 
@@ -295,21 +320,58 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
 
         var mon = _owner.Monitor;
         double scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? mon.Scale;
-        // Physical (virtual-screen) -> logical (this control). The ONLY conversion in the overlay.
-        Rect L(double x, double y, double w, double h) => new((x - mon.Bounds.X) / scale, (y - mon.Bounds.Y) / scale, w / scale, h / scale);
+        var zoom = session.Zoom;
+        bool zoomedHere = !zoom.IsIdentity && zoom.Monitor == mon.Bounds;
+        int zf = zoomedHere ? zoom.Factor : 1;
+        // Physical (virtual-screen) image pixels -> logical DIPs of this control. When this monitor is zoomed, each
+        // image pixel becomes zf device pixels around the zoom anchor (V1.md 1.3 pick-time zoom).
+        Rect L(double x, double y, double w, double h)
+        {
+            if (!zoomedHere) return new((x - mon.Bounds.X) / scale, (y - mon.Bounds.Y) / scale, w / scale, h / scale);
+            double sx0 = zoom.AnchorImage.X + (x - zoom.AnchorImage.X) * zf;
+            double sy0 = zoom.AnchorImage.Y + (y - zoom.AnchorImage.Y) * zf;
+            return new((sx0 - mon.Bounds.X) / scale, (sy0 - mon.Bounds.Y) / scale, w * zf / scale, h * zf / scale);
+        }
         Rect LR(PxRect r) => L(r.X, r.Y, r.Width, r.Height);
+        // 1-device-pixel strokes in image space: at zoom zf they stay 1 device pixel (not zf image-pixels wide).
+        double hair = zoomedHere ? 1.0 / zf : 1.0;
 
         using (context.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Aliased, BitmapInterpolationMode = BitmapInterpolationMode.None }))
         {
-            // 1. Frozen frame, 1:1 device pixels.
+            if (zoomedHere)
+            {
+                // Areas the zoomed image does not cover (beyond the projected monitor content) stay black.
+                context.DrawRectangle(Brushes.Black, null, new Rect(0, 0, Bounds.Width, Bounds.Height));
+            }
+
+            // 1. Frozen frame: 1:1, or nearest-neighbour at pick-time zoom on this monitor.
             context.DrawImage(slice, new Rect(0, 0, slice.PixelSize.Width, slice.PixelSize.Height), LR(mon.Bounds));
 
             // 1b. Annotating on the screen: the renderer's tiles wherever annotations are, 1:1 over the frozen frame, so
-            //     the region shows exactly the exported pixels (V1.md 1.4.1).
+            //     the region shows exactly the exported pixels (V1.md 1.4.1). Pick-time zoom is cleared once a region exists.
             var editor = Editor;
             foreach (var (v, bmp) in _tiles.Values)
             {
                 if (v.Intersects(mon.Bounds)) context.DrawImage(bmp, new Rect(0, 0, bmp.PixelSize.Width, bmp.PixelSize.Height), LR(v));
+            }
+
+            // 1c. Pixel grid at 4× / 8× (the view is the magnifier).
+            if (zoomedHere && zf >= 4)
+            {
+                var a = zoom.AnchorImage;
+                // Visible image columns/rows that intersect this monitor's projected window.
+                int imgLeft = a.X + (int)Math.Floor((double)(mon.Bounds.X - a.X) / zf);
+                int imgTop = a.Y + (int)Math.Floor((double)(mon.Bounds.Y - a.Y) / zf);
+                int imgRight = a.X + (int)Math.Ceiling((double)(mon.Bounds.Right - a.X) / zf);
+                int imgBottom = a.Y + (int)Math.Ceiling((double)(mon.Bounds.Bottom - a.Y) / zf);
+                imgLeft = Math.Max(mon.Bounds.X, imgLeft);
+                imgTop = Math.Max(mon.Bounds.Y, imgTop);
+                imgRight = Math.Min(mon.Bounds.Right, imgRight);
+                imgBottom = Math.Min(mon.Bounds.Bottom, imgBottom);
+                for (int x = imgLeft; x <= imgRight; x++)
+                    FillPx(context, GridBrush, L(x, imgTop, hair, imgBottom - imgTop));
+                for (int y = imgTop; y <= imgBottom; y++)
+                    FillPx(context, GridBrush, L(imgLeft, y, imgRight - imgLeft, hair));
             }
 
             // 2. Dim everything except the highlight (the on-screen editor's region, or the snap / drag highlight).
@@ -335,10 +397,10 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
             // 3. 1-device-pixel border just outside the highlight.
             if (hl is { IsEmpty: false } r)
             {
-                FillPx(context, _accent, L(r.X - 1, r.Y - 1, r.Width + 2, 1));
-                FillPx(context, _accent, L(r.X - 1, r.Bottom, r.Width + 2, 1));
-                FillPx(context, _accent, L(r.X - 1, r.Y, 1, r.Height));
-                FillPx(context, _accent, L(r.Right, r.Y, 1, r.Height));
+                FillPx(context, _accent, L(r.X - hair, r.Y - hair, r.Width + 2 * hair, hair));
+                FillPx(context, _accent, L(r.X - hair, r.Bottom, r.Width + 2 * hair, hair));
+                FillPx(context, _accent, L(r.X - hair, r.Y, hair, r.Height));
+                FillPx(context, _accent, L(r.Right, r.Y, hair, r.Height));
             }
 
             // 3b. On-screen editor chrome: region handles and size (Region tool), the selected annotation, the text
@@ -366,9 +428,9 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
             if ((editor == null || editor.ShowsCrosshair) && session.HasCursor && mon.Bounds.Contains(session.Cursor))
             {
                 var c = session.Cursor;
-                FillPx(context, CrosshairBrush, L(mon.Bounds.X, c.Y, mon.Bounds.Width, 1));
-                FillPx(context, CrosshairBrush, L(c.X, mon.Bounds.Y, 1, mon.Bounds.Height));
-                DrawMagnifierAndReadout(context, session, slice, mon, scale, hl);
+                FillPx(context, CrosshairBrush, L(mon.Bounds.X, c.Y, mon.Bounds.Width, hair));
+                FillPx(context, CrosshairBrush, L(c.X, mon.Bounds.Y, hair, mon.Bounds.Height));
+                DrawMagnifierAndReadout(context, session, slice, mon, scale, hl, zoomedHere);
             }
         }
 
@@ -401,64 +463,79 @@ internal sealed class OverlaySurface : Control, IEditorImeHost
         if (r.Width > 0 && r.Height > 0) ctx.DrawRectangle(brush, null, r);
     }
 
-    private static void DrawMagnifierAndReadout(DrawingContext ctx, OverlaySession session, Bitmap slice, MonitorInfo mon, double scale, PxRect? hl)
+    private static void DrawMagnifierAndReadout(DrawingContext ctx, OverlaySession session, Bitmap slice, MonitorInfo mon, double scale, PxRect? hl, bool viewZoomed)
     {
         const int cells = 15; // odd => a centre pixel
         int zoom = Math.Max(8, (int)Math.Round(8 * scale)); // device pixels per source pixel (>= 8x)
         int size = cells * zoom; // 120 device px at 100 %
         int gap = (int)Math.Round(24 * scale);
         var c = session.Cursor;
+        // Screen position of the crosshair cell (under pick-time zoom the image cursor maps here).
+        var screenC = session.Zoom.Project(c);
 
         int pillH = (int)Math.Round(44 * scale);
-        int mx = c.X + gap, my = c.Y + gap;
-        if (mx + size > mon.Bounds.Right) mx = c.X - gap - size;
-        if (my + size + pillH + 6 > mon.Bounds.Bottom) my = c.Y - gap - size - pillH - 6;
+        int pillW = viewZoomed ? (int)Math.Round(160 * scale) : size;
+        int mx = screenC.X + gap, my = screenC.Y + gap;
+        if (mx + pillW > mon.Bounds.Right) mx = screenC.X - gap - pillW;
+        if (my + (viewZoomed ? 0 : size) + pillH + 6 > mon.Bounds.Bottom) my = screenC.Y - gap - (viewZoomed ? 0 : size) - pillH - 6;
 
         const double radius = 6;
-        var magL = new Rect((mx - mon.Bounds.X) / scale, (my - mon.Bounds.Y) / scale, size / scale, size / scale);
-
-        using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))
+        Rect magL = default;
+        if (!viewZoomed)
         {
-            ctx.DrawRectangle(Brushes.Black, null, new RoundedRect(magL, radius),
-                new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 4, Blur = 16, Color = Color.FromArgb(110, 0, 0, 0) }));
-        }
+            // Loupe is hidden while the whole view is zoomed (the view is the magnifier).
+            magL = new Rect((mx - mon.Bounds.X) / scale, (my - mon.Bounds.Y) / scale, size / scale, size / scale);
 
-        using (ctx.PushClip(new RoundedRect(magL, radius)))
-        {
-            // Source pixels around the cursor, clamped to this monitor's slice.
-            int sx = c.X - cells / 2 - mon.Bounds.X, sy = c.Y - cells / 2 - mon.Bounds.Y;
-            int sx0 = Math.Max(0, sx), sy0 = Math.Max(0, sy);
-            int sx1 = Math.Min(slice.PixelSize.Width, sx + cells), sy1 = Math.Min(slice.PixelSize.Height, sy + cells);
-            if (sx1 > sx0 && sy1 > sy0)
+            using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))
             {
-                var src = new Rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
-                double dx = mx + (sx0 - sx) * zoom, dy = my + (sy0 - sy) * zoom;
-                var dst = new Rect((dx - mon.Bounds.X) / scale, (dy - mon.Bounds.Y) / scale, (sx1 - sx0) * zoom / scale, (sy1 - sy0) * zoom / scale);
-                ctx.DrawImage(slice, src, dst); // BitmapInterpolationMode.None from the outer scope: hard pixels
+                ctx.DrawRectangle(Brushes.Black, null, new RoundedRect(magL, radius),
+                    new BoxShadows(new BoxShadow { OffsetX = 0, OffsetY = 4, Blur = 16, Color = Color.FromArgb(110, 0, 0, 0) }));
             }
-            // Pixel grid, 1 device px lines.
-            for (int i = 1; i < cells; i++)
+
+            using (ctx.PushClip(new RoundedRect(magL, radius)))
             {
-                FillPx(ctx, GridBrush, new Rect((mx + i * zoom - mon.Bounds.X) / scale, (my - mon.Bounds.Y) / scale, 1 / scale, size / scale));
-                FillPx(ctx, GridBrush, new Rect((mx - mon.Bounds.X) / scale, (my + i * zoom - mon.Bounds.Y) / scale, size / scale, 1 / scale));
+                // Source pixels around the cursor, clamped to this monitor's slice.
+                int sx = c.X - cells / 2 - mon.Bounds.X, sy = c.Y - cells / 2 - mon.Bounds.Y;
+                int sx0 = Math.Max(0, sx), sy0 = Math.Max(0, sy);
+                int sx1 = Math.Min(slice.PixelSize.Width, sx + cells), sy1 = Math.Min(slice.PixelSize.Height, sy + cells);
+                if (sx1 > sx0 && sy1 > sy0)
+                {
+                    var src = new Rect(sx0, sy0, sx1 - sx0, sy1 - sy0);
+                    double dx = mx + (sx0 - sx) * zoom, dy = my + (sy0 - sy) * zoom;
+                    var dst = new Rect((dx - mon.Bounds.X) / scale, (dy - mon.Bounds.Y) / scale, (sx1 - sx0) * zoom / scale, (sy1 - sy0) * zoom / scale);
+                    ctx.DrawImage(slice, src, dst); // BitmapInterpolationMode.None from the outer scope: hard pixels
+                }
+                // Pixel grid, 1 device px lines.
+                for (int i = 1; i < cells; i++)
+                {
+                    FillPx(ctx, GridBrush, new Rect((mx + i * zoom - mon.Bounds.X) / scale, (my - mon.Bounds.Y) / scale, 1 / scale, size / scale));
+                    FillPx(ctx, GridBrush, new Rect((mx - mon.Bounds.X) / scale, (my + i * zoom - mon.Bounds.Y) / scale, size / scale, 1 / scale));
+                }
+                // Centre pixel outline (inner + outer for contrast on any colour).
+                int cx = mx + cells / 2 * zoom, cy = my + cells / 2 * zoom;
+                StrokePx(ctx, Brushes.Black, cx - 1, cy - 1, zoom + 2, zoom + 2, mon, scale);
+                StrokePx(ctx, Brushes.White, cx, cy, zoom, zoom, mon, scale);
             }
-            // Centre pixel outline (inner + outer for contrast on any colour).
-            int cx = mx + cells / 2 * zoom, cy = my + cells / 2 * zoom;
-            StrokePx(ctx, Brushes.Black, cx - 1, cy - 1, zoom + 2, zoom + 2, mon, scale);
-            StrokePx(ctx, Brushes.White, cx, cy, zoom, zoom, mon, scale);
-        }
-        using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))
-        {
-            ctx.DrawRectangle(null, new Pen(MagBorder, 1 / scale), new RoundedRect(magL.Deflate(0.5 / scale), radius));
+            using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))
+            {
+                ctx.DrawRectangle(null, new Pen(MagBorder, 1 / scale), new RoundedRect(magL.Deflate(0.5 / scale), radius));
+            }
         }
 
-        // Readout pill: W x H (physical px), then position and the centre pixel's colour.
-        string dims = hl is { } m ? string.Create(CultureInfo.InvariantCulture, $"{m.Width} × {m.Height}") : "—";
+        // Readout pill: W x H (or typed size), then position / hex / zoom factor.
+        string dims;
+        if (!session.SizeInput.IsEmpty) dims = session.SizeInput.DisplayText;
+        else if (hl is { } m) dims = string.Create(CultureInfo.InvariantCulture, $"{m.Width} × {m.Height}");
+        else dims = "—";
         uint rgb = session.Frame.PixelAt(c.X, c.Y);
-        string info = string.Create(CultureInfo.InvariantCulture, $"{c.X}, {c.Y}   #{rgb:X6}");
+        string info = viewZoomed
+            ? string.Create(CultureInfo.InvariantCulture, $"{c.X}, {c.Y}   #{rgb:X6}   {session.Zoom.Factor}×")
+            : string.Create(CultureInfo.InvariantCulture, $"{c.X}, {c.Y}   #{rgb:X6}");
         var ftDims = new FormattedText(dims, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypefaceBold, 13, PillText);
         var ftInfo = new FormattedText(info, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, UiTypeface, 11, InfoBrush);
-        var pill = new Rect(magL.X, magL.Bottom + 6, magL.Width, pillH / scale);
+        double pillX = viewZoomed ? (mx - mon.Bounds.X) / scale : magL.X;
+        double pillY = viewZoomed ? (my - mon.Bounds.Y) / scale : magL.Bottom + 6;
+        var pill = new Rect(pillX, pillY, pillW / scale, pillH / scale);
         using (ctx.PushRenderOptions(new RenderOptions { EdgeMode = EdgeMode.Antialias }))
         {
             ctx.DrawRectangle(PillBrush, new Pen(PillStroke, 1 / scale), new RoundedRect(pill, 6));

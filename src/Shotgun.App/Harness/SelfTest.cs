@@ -17,9 +17,9 @@ namespace Shotgun.App.Harness;
 /// <list type="number">
 /// <item>Checked RegisterHotKey on a probe chord (success, then the duplicate is reported as a conflict).</item>
 /// <item>Cycle 1 (measured): capture, 300 ms of simulated hovering (snap animation + magnifier every frame), arrow-key
-/// nudges, select 800x500 at the primary's centre, editor opens 1:1, Copy (clipboard = PNG + CF_DIBV5, no HTML),
-/// Save (file in the isolated profile), saved PNG == clipboard PNG == one encode, decoded PNG == frozen-frame crop
-/// byte for byte, Esc closes.</item>
+/// nudges, typed size 80x50 then Esc, pick-time zoom 4× unproject and drag, select 800x500 at the primary's centre,
+/// editor opens 1:1, Copy (clipboard = PNG + CF_DIBV5, no HTML), Save (file in the isolated profile), saved PNG ==
+/// clipboard PNG == one encode, decoded PNG == frozen-frame crop byte for byte, Esc closes.</item>
 /// <item>Esc in the overlay cancels; right-click in the overlay cancels.</item>
 /// <item>Enter confirms the hovered snap rect; Enter in the editor runs the pipeline (clipboard + folder) and closes.</item>
 /// <item>Phase 2, inside cycle 1: one of every annotation tool through the editor's own handlers (Shift constraints,
@@ -169,6 +169,38 @@ internal static class SelfTest
         window.HandleKey(Key.Up, KeyModifiers.None);
         Require(session.Cursor == p0.Offset(-9, 9), $"nudge: cursor {session.Cursor}, expected {p0.Offset(-9, 9)}");
         r["nudge"] = "ok (Right, Shift+Down, Shift+Left, Up)";
+
+        // ---- typed size: 80x50 follows the cursor; Esc clears back to snap
+        var sizeAt = session.Cursor;
+        Require(window.HandleTextInput("80x50"), "typed size 80x50 was not accepted");
+        Require(session.HasFixedSize, "typed 80x50 did not enter fixed-size mode");
+        Require(session.Highlight is { Width: 80, Height: 50 } hl80
+            && hl80.X == sizeAt.X && hl80.Y == sizeAt.Y,
+            $"typed size highlight {session.Highlight}, expected 80x50 at {sizeAt}");
+        window.HandleKey(Key.Escape, KeyModifiers.None);
+        Require(!session.HasFixedSize && session.SizeInput.IsEmpty && !session.IsFinished,
+            "Esc should clear typed size without cancelling the capture");
+        r["typed_size"] = "ok (80x50 then Esc)";
+
+        // ---- pick-time zoom: 4× maps 4 screen px to 1 image px; a drag still yields image-pixel rects
+        session.PointerMoved(p0);
+        Require(session.SetZoom(4), "SetZoom(4) did nothing");
+        Require(session.Zoom.Factor == 4 && !session.Zoom.IsIdentity, $"zoom after SetZoom(4): {session.Zoom.Factor}");
+        var beforeZoom = session.Cursor; // anchor under the pointer
+        // Drive through Unproject the way the surface does for a 4-device-pixel screen move:
+        var screen = session.Zoom.Project(beforeZoom).Offset(4, 0);
+        session.PointerMoved(session.Zoom.Unproject(screen));
+        Require(session.Cursor == beforeZoom.Offset(1, 0),
+            $"zoom 4×: 4 screen px should move 1 image px; cursor {session.Cursor}, expected {beforeZoom.Offset(1, 0)}");
+        var zoomDrag0 = session.Cursor;
+        session.PointerPressed(zoomDrag0);
+        session.PointerMoved(zoomDrag0.Offset(10, 8));
+        Require(session.IsDragging && session.DragRect.Width == 11 && session.DragRect.Height == 9,
+            $"zoom drag rect {session.DragRect}, expected 11x9 from {zoomDrag0}");
+        session.HandleEscapeClear(); // cancel the drag without finishing
+        session.ResetZoom();
+        Require(session.Zoom.IsIdentity, "ResetZoom left zoom active");
+        r["pick_zoom"] = "ok (4× unproject + drag in image px)";
 
         // ---- select 800x500 at the primary's centre
         var rect = new PxRect(primary.Bounds.X + (primary.Bounds.Width - 800) / 2, primary.Bounds.Y + (primary.Bounds.Height - 500) / 2, 800, 500);
