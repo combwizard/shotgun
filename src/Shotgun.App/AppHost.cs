@@ -684,7 +684,6 @@ internal sealed class AppHost : IDisposable
             Menu = menu,
             IsVisible = true,
         };
-        _tray.Clicked += (_, _) => _ = StartCaptureAsync("tray click", automated: false);
         TrayIcon.SetIcons(_app, [_tray]);
         TrayRegisteredTimestamp = Timing.Now;
         Log.Info($"tray icon registered: {Timing.SinceProcessStartMs(TrayRegisteredTimestamp):F1} ms after process start");
@@ -761,7 +760,7 @@ internal sealed class AppHost : IDisposable
     // ------------------------------------------------------------------ capture
 
     /// <summary>
-    /// Runs the pipeline once (hotkey, tray click, tray menu). Ignored while the overlay is up. With the editor open:
+    /// Runs the pipeline once (hotkey, tray menu). Ignored while the overlay is up. With the editor open:
     /// without edits it is closed and the capture starts; with annotations or a crop the capture does not start, the
     /// editor comes forward and asks inline ("Discard your edits?"), and a second trigger (or the Discard button)
     /// discards and starts the capture (V1.md 1.4). With "open editor after capture" off the selection goes straight to

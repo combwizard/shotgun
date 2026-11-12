@@ -145,8 +145,8 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
   will retry" opens the spool folder in Explorer).
 - **Opening**: the tray's Settings, a second launch, a toast action and `--open-settings` all call one method
   (`AppHost.ShowSettings`). The window is built then; asked for again while it is open, it comes forward (restored
-  if minimised, to normal or maximised as it was) and follows the link, if any. A left click on the tray icon still
-  starts a capture.
+  if minimised, to normal or maximised as it was) and follows the link, if any. A left click on the tray icon does
+  nothing.
 - **Coming forward, politely.** Windows' foreground lock keeps a background process's window behind. A second launch,
   which the person just started and so may take the foreground, first grants that right to the running instance
   (`AllowSetForegroundWindow` with the process id the instance publishes in a small named section), then signals it.

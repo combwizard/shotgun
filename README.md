@@ -35,7 +35,7 @@ after an intended rendering change with `SHOTGUN_UPDATE_GOLDEN=1` and review the
 
 Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears.
 
-- **Ctrl+PrtScn** (or the shortcut set in Settings), a left click on the tray icon, or the tray's **Capture region**
+- **Ctrl+PrtScn** (or the shortcut set in Settings) or the tray's **Capture region**
   starts a capture. If the shortcut is taken by another app (for example ShareX), a toast says so, the tray tooltip
   reads "hotkey unavailable" and Settings shows the conflict next to the shortcut. While the editor is open, a
   capture closes it first; if it has annotations or a crop, the capture does not start: the editor comes forward and
