@@ -28,3 +28,6 @@ screenshots/
 
 # Gate / measure output (timings and monitor layout only)
 artifacts/
+
+# Editor workspace settings (window colours and the like)
+.vscode/
