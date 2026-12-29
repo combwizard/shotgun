@@ -22,7 +22,7 @@ When you press the shortcut, the screens freeze exactly as in [Capture a region]
 
 - There is no grip and no zoom percentage: there is no window to move or zoom.
 - **Crop** is called **Region** here, with the same key, **C**.
-- **Copy** and **Save** close the frozen screen when they are done. Their tooltips say "Copy and close" and "Save and close" ("Copy, save and close" and "Save, copy and close" when they [do both](#finish)): the frozen screen cannot stay over your desktop.
+- **Copy** and **Save** close the frozen screen when they are done, because it cannot stay over your desktop. Their tooltips say "Copy and close" and "Save and close" ("Copy, save and close" and "Save, copy and close" when they [do both](#finish)).
 - **Copy**, **Save** and **Done** are dimmed until there is a region. Their keys still work; see [Finish](#finish).
 - **Close** is **Esc**, and a right-click does the same.
 
@@ -30,9 +30,9 @@ The toolbar never takes the keyboard focus. Typing, keys and the input method st
 
 ### Where it sits
 
-- It follows the pointer. Move the pointer to another monitor and the toolbar moves there, at the top of that monitor's work area, at that monitor's scaling. On a narrow monitor it uses two rows, as under the editor window.
-- It stays put while you drag. While a mouse button is held, for a region or an annotation, the toolbar stays on its monitor.
-- It gets out of the way. When the pointer comes close to the toolbar during a drag, or the region covers it, the toolbar moves to the bottom of the work area, if that spot is free. It goes back up only when the pointer or the region reaches it down there. It never moves back on its own, so it does not flicker.
+- Move the pointer to another monitor and the toolbar follows it, to the top of that monitor's work area, at that monitor's scaling. On a narrow monitor it uses two rows, as under the editor window.
+- While you hold a mouse button, for a region or an annotation, the toolbar stays on its monitor.
+- When the pointer comes close to the toolbar during a drag, or the region covers it, the toolbar gets out of the way: it moves to the bottom of the work area, if that spot is free. It goes back up only when the pointer or the region reaches it down there. It never moves back on its own, so it does not flicker.
 - Hovering over the toolbar without a button held never moves it, and neither does the window highlight while you pick a region.
 
 ## The Region tool

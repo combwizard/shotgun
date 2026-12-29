@@ -19,7 +19,7 @@ Every destination receives the same PNG bytes, so the file in the folder is byte
 
 ![The capture overlay over the frozen screen, dimmed outside the region being selected](images/overlay.png)
 
-When you press the shortcut, Shotgun copies the whole desktop, every monitor, before it shows anything. Only then do the overlays appear, one per monitor, each showing its part of that frozen picture, dimmed. What you select from is therefore exactly what was on screen at the moment you pressed the keys. Menus, tooltips and videos stay as they were, and the mouse pointer is not in the picture.
+When you press the shortcut, Shotgun copies the whole desktop, every monitor, before it shows anything. Only then do the overlays appear, one per monitor, each showing its part of that frozen picture, dimmed. So you select from exactly what was on screen at the moment you pressed the keys. Menus, tooltips and videos stay as they were, and the mouse pointer is not in the picture.
 
 The monitors are copied in parallel, one thread each, and a very large monitor is split in two. The overlay windows are made once at start-up and kept hidden off-screen, so a capture never waits for a window to be created. When you change the monitor layout, resolution or scaling, Shotgun reads the layout again and rebuilds the overlays in the background.
 
@@ -27,7 +27,7 @@ On the developer's machine the time from the shortcut to the overlay on screen i
 
 ## Physical pixels and mixed DPI
 
-Windows scales most programs on a monitor set to 150 %, so their idea of a pixel is not the screen's. Shotgun works in physical pixels throughout: the size shown while you select, the region, the editor and the saved file all count real screen pixels. A region may span two monitors with different scaling and still line up exactly.
+Windows scales most programs on a monitor set to 150 %, so a pixel to them is not the same as a pixel on the screen. Shotgun works in physical pixels throughout: the size shown while you select, the region, the editor and the saved file all count real screen pixels. A region may span two monitors with different scaling and still line up exactly.
 
 The editor shows the region at 100 %: one image pixel per screen pixel. If the region is larger than 80 % of the monitor's work area, the editor zooms the view out to fit. The image itself is never scaled.
 
@@ -50,7 +50,7 @@ The renderer redraws only the 256-pixel tiles an edit touches, so drawing stays 
 
 ## The clipboard thread
 
-Putting a large image on the clipboard is slow: Windows copies the whole block of memory, about 58 MB for a 4K image, on the thread that hands it over. Shotgun does that on a thread of its own with its own hidden window, so the rest of the app never waits. On the developer's machine the part the app's main thread pays is under 1 ms for a 4K image.
+Putting a large image on the clipboard is slow: Windows copies the whole block of memory, about 58 MB for a 4K image, on the thread that hands it over. Shotgun does that on a thread of its own with its own hidden window, so the rest of the app never waits. On the developer's machine the app's main thread spends under 1 ms on it for a 4K image.
 
 Encoding a 4K image as PNG takes about 160 ms, also off the main thread.
 
@@ -62,7 +62,7 @@ A background worker then moves the image: it copies it into the save folder unde
 
 If the move takes too long or fails, the image stays in the spool and is tried again later, and again at the next start. If an attempt may have reached the share even though it reported an error, the next one first looks for an identical file there, so a retry never makes a duplicate.
 
-Nothing on the main thread ever touches a network path, not even to check that a folder exists. Settings checks the folder in the background with a time limit, and the folder picker never starts in a share. A dead share can make an image wait, but it cannot freeze the app.
+Nothing on the main thread ever touches a network path, not even to check that a folder exists, so a dead share can make an image wait but cannot freeze the app. Settings checks the folder in the background with a time limit, and the folder picker never starts in a share.
 
 ## GDI, DXGI and HDR
 
@@ -96,6 +96,6 @@ A copy started with [`--profile-dir`](command-line.md#use-a-separate-profile) us
 
 ## What Shotgun leaves out
 
-Shotgun does one workflow: press a key, pick a region, mark it up, get it on the clipboard and into a folder. These are deliberately not part of it: uploaders, text recognition (OCR), scrolling capture, video and GIF recording, pinning images to the screen, a history browser, a colour picker tool, image effects, several shortcuts or workflows, an installer, automatic updates, and translations of the interface.
+Shotgun has one workflow: you press a key, pick a region, mark it up, and get it on the clipboard and into a folder. It deliberately leaves out uploaders, text recognition (OCR), scrolling capture, video and GIF recording, pinning images to the screen, a history browser, a colour picker tool, image effects, multiple shortcuts or workflows, an installer, automatic updates and translations of the interface.
 
-Keeping them out keeps the core fast. Start-up to the tray takes about a quarter of a second on the developer's machine, and Shotgun uses about 50 MB of memory while it waits in the tray.
+Leaving these out keeps the core fast. Start-up to the tray takes about a quarter of a second on the developer's machine, and Shotgun uses about 50 MB of memory while it waits in the tray.

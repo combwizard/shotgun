@@ -91,7 +91,7 @@ internal static class OutputSettingsPage
         OutputSettings.DefaultFileNamePattern)
     {
         EnabledWhen = Saving,
-        Validate = v => Core.Output.FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". Files keep the pattern in use until this one is valid.") : null,
+        Validate = v => Core.Output.FileNamePattern.Validate(v) is { IsValid: false } r ? new Validation(Severity.Error, r.Error + ". Files are still named with the pattern in use until this one is valid.") : null,
         Samples = ["walk {yyyy}-{MM}-{dd} {counter}"],
         Keywords = ["name", "pattern", "date", "counter", "template"],
     };

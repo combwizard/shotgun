@@ -77,9 +77,9 @@ In JSON, every `\` in a path is written twice, as above.
 
 `output.nextCounter` is state that Shotgun writes for itself: every save with `{counter}` in the pattern moves it on. Settings has no row for it, and Undo and reset leave it alone. Set it by hand to restart the numbering.
 
-`general.launchAtSignIn` only remembers the last state Shotgun saw. The registry is what counts: Settings reads it and brings this value in line.
+`general.launchAtSignIn` only remembers the last state Shotgun saw. Settings reads the registry, which is what counts, and brings this value in line.
 
-Shotgun is forgiving with a hand-edited file:
+This is how Shotgun reads a hand-edited file:
 
 - `//` and `/* */` comments and trailing commas are allowed. Comments are not kept when Shotgun rewrites the file.
 - A missing member or section gets its default.
@@ -95,7 +95,7 @@ Shotgun is forgiving with a hand-edited file:
 | --- | --- | --- |
 | Not valid JSON, not an object, or a value of the wrong kind (such as `"copyToClipboard": "yes"`) | Renames it to `settings.json.bad-<timestamp>`, for example `settings.json.bad-20261112-140322`, and starts with the defaults. Your next change writes a new `settings.json`. | **Settings were reset**: "settings.json could not be read and was renamed to settings.json.bad-20261112-140322." and "Shotgun is using the defaults." |
 | From a newer version of Shotgun | Reads what it understands, section by section and member by member, and never writes the file. Changes you make apply until you quit. | **Settings will not be saved**: "settings.json is from a newer version of Shotgun." |
-| A `version` that is not a whole number | Treated like a newer version. | **Settings will not be saved**: "settings.json says a version this Shotgun cannot read." |
+| A `version` that is not a whole number | Treated like a newer version. | **Settings will not be saved**: "This Shotgun cannot read the version in settings.json." |
 | Locked by another program, or access denied | Tries again for about a second, then uses the defaults and leaves the file alone, because saving would replace your settings with the defaults. | **Settings will not be saved**: "settings.json could not be read: another program has it open, or access is denied." |
 | From an older version | Copies the original to `settings.json.v1.bak`, then writes the file in the current form. | None |
 | Cannot be written | Changes still apply until you quit. The next change tries again. | **Settings could not be saved**, with **Open Status**. At most once every 10 minutes. |

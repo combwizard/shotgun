@@ -12,7 +12,7 @@ Any of these starts a capture:
 
 A left click on the tray icon does nothing, so you cannot start a capture by accident.
 
-The shortcut was chosen so it steals nothing. **Ctrl+Shift+S** would take Save As away from every program, and Windows 11 gives **PrtScn** to Snipping Tool. To change it, open **Capture** in [Settings](settings.md) and use **Record** next to **Capture shortcut**. It needs **Ctrl**, **Alt**, **Shift** or **Win**, except **PrtScn** and **F1** to **F24**, which work on their own.
+The default was chosen so that it does not take a shortcut away from anything else. **Ctrl+Shift+S** would take Save As away from every program, and Windows 11 gives **PrtScn** to Snipping Tool. To change it, open **Capture** in [Settings](settings.md) and use **Record** next to **Capture shortcut**. It needs **Ctrl**, **Alt**, **Shift** or **Win**, except **PrtScn** and **F1** to **F24**, which work on their own.
 
 While you are picking a region, the shortcut does nothing. If the [editor is still open](#when-the-editor-is-still-open), or you are [annotating on the screen](on-screen.md#a-new-capture-while-annotating), the shortcut may ask before it starts a new capture.
 

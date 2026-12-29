@@ -1,6 +1,6 @@
 # The editor
 
-After you pick a region, the editor opens with it, ready to mark up. It has eleven tools, eight colours and three stroke sizes, unlimited undo, zoom and crop. **Enter** finishes: the image goes to the clipboard and the folder. This page describes the editor window, the default. To draw on the frozen screen instead, see [Annotate on the screen](on-screen.md); the tools and keys are the same.
+After you pick a region, the editor opens with it, ready to mark up. It has eleven tools, eight colours and three stroke sizes, unlimited undo, zoom and crop. **Enter** finishes and sends the image to the clipboard and the folder. This page describes the editor window, the default. To draw on the frozen screen instead, see [Annotate on the screen](on-screen.md); the tools and keys are the same.
 
 ![The editor window with an annotated capture and the toolbar below it](images/editor-light.png#only-light)
 ![The editor window with an annotated capture and the toolbar below it](images/editor-dark.png#only-dark)

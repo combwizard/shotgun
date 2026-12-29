@@ -53,7 +53,7 @@ If another program already uses **Ctrl+PrtScn** (ShareX does, for example), a no
 
 ## Launch at sign-in
 
-Launch at sign-in is off until you turn it on. To have Shotgun start in the tray when you sign in to Windows:
+Launch at sign-in is off by default. To have Shotgun start in the tray when you sign in to Windows:
 
 1. Right-click the tray icon and choose **Settings**.
 2. Open **General** (or press **Alt+4**).

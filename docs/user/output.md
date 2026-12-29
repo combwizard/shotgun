@@ -80,7 +80,7 @@ When you work [on the screen](on-screen.md), **Ctrl+C** and **Ctrl+S** close the
 
 ## When the folder is slow or unreachable
 
-A network share can be asleep, offline or slow. None of that holds you up: the image is safe on this PC before the move to the share starts, and nothing in the app waits for the share.
+A network share can be asleep, offline or slow. The image is safe on this PC before the move to the share starts, and nothing in the app waits for the share, so you are not held up.
 
 ### The timeout
 

@@ -203,7 +203,7 @@ public sealed class SettingsCoverageTests
     {
         var v = OutputSettingsPage.FileNamePattern.Validate!(pattern);
         Assert.Equal(valid, v == null);
-        if (!valid) Assert.EndsWith("Files keep the pattern in use until this one is valid.", v!.Message, StringComparison.Ordinal);
+        if (!valid) Assert.EndsWith("Files are still named with the pattern in use until this one is valid.", v!.Message, StringComparison.Ordinal);
         // The same pattern stored (hand-edited): the row says it is the one in use, and how it is made safe.
         var stored = StoredPatternStatus.Describe(pattern);
         Assert.Equal(valid, stored == null);

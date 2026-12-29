@@ -15,7 +15,7 @@ Settings opens on the monitor under the mouse pointer, at the size it had when y
 
 Windows sometimes keeps another window in front. Then the Settings button on the taskbar flashes until you click it. See [Troubleshooting](troubleshooting.md#settings-does-not-come-to-the-front).
 
-Closing the window only closes Settings. Shotgun keeps running in the tray.
+Closing the window does not quit Shotgun. It keeps running in the tray.
 
 ## The window
 
@@ -60,7 +60,7 @@ The keyboard focus shows as an outline in the accent colour.
 
 ## Attention dots
 
-A dot on a rail button, and on the matching **On this page** entry, says something there needs you. Amber means it needs attention; red means it is not working. The tooltip and the row itself say what is wrong.
+A dot on a rail button, and on the matching **On this page** entry, points to a problem there. Amber means it needs attention; red means it is not working. The tooltip and the row itself say what is wrong.
 
 | Screen | Dot | When |
 | --- | --- | --- |

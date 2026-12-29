@@ -61,7 +61,7 @@ To see why they wait, read the **Waiting on this PC** row on **Settings > Output
 
 A toast titled **Settings were reset** says "settings.json could not be read and was renamed to settings.json.bad-*timestamp*." and "Shotgun is using the defaults."
 
-`settings.json` was not valid JSON, or held a value of the wrong kind, often after a hand edit. Shotgun kept every byte of it under the new name in `%APPDATA%\Shotgun` and started with the defaults. To get your settings back:
+`settings.json` was not valid JSON, or held a value of the wrong kind, often after a hand edit. Shotgun kept the file, unchanged, under the new name in `%APPDATA%\Shotgun` and started with the defaults. To get your settings back:
 
 1. Quit Shotgun from the tray.
 2. Open the `.bad-` file in a text editor and fix the mistake. Usual suspects are a missing comma or quote, a single `\` in a path (it must be `\\`), or quotes around `true`, `false` or a number.
@@ -76,7 +76,7 @@ A toast titled **Settings will not be saved** means Shotgun is running, but leav
 | Second line | Cause | Fix |
 | --- | --- | --- |
 | "settings.json is from a newer version of Shotgun." | A newer Shotgun wrote the file. This one reads what it understands and does not overwrite the rest. | Use the newer Shotgun, or quit, rename `settings.json` and start again with the defaults. |
-| "settings.json says a version this Shotgun cannot read." | The `version` member is not a whole number. | Quit, set `"version": 2` and start again. |
+| "This Shotgun cannot read the version in settings.json." | The `version` member is not a whole number. | Quit, set `"version": 2` and start again. |
 | "settings.json could not be read: another program has it open, or access is denied." | A sync tool, an editor or a virus scanner held the file for more than a second, or your account cannot read it. Shotgun is running on the defaults. | Quit, close the other program or fix the file's permissions, and start again. |
 
 ## Settings could not be saved
@@ -119,4 +119,4 @@ Report problems at [github.com/combwizard/shotgun/issues](https://github.com/com
 - The log from the day it happened. Click **Open logs folder** on **Settings > General**; the files are named like `shotgun-2026-11-12.log`. See [The log](files.md#the-log).
 - `settings.json`, if a setting may matter. It is in `%APPDATA%\Shotgun`.
 
-Read what you attach first. The log and `settings.json` contain folder paths and file names, and the log lists your monitors' positions and sizes. Anything you attach to an issue is public, and screenshots most of all: a capture of your desktop can show other windows, browser tabs, names and files. Crop it to what matters, or describe it instead.
+Read what you attach first. The log and `settings.json` contain folder paths and file names, and the log lists your monitors' positions and sizes. Anything you attach to an issue is public. Be most careful with screenshots: a capture of your desktop can show other windows, browser tabs, names and files. Crop it to what matters, or describe it instead.

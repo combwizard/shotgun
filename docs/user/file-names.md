@@ -87,9 +87,9 @@ The **File name** row refuses a pattern in these cases and shows why under the r
 
 | You type | Message |
 | --- | --- |
-| Nothing | "Enter a pattern, for example {yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}. Files keep the pattern in use until this one is valid." |
-| An unknown token, such as `{date}` or `{YYYY}` | "Unknown token {date}. Files keep the pattern in use until this one is valid." |
-| Only characters that are removed, such as `...` | "Nothing is left of this pattern after removing characters Windows does not allow. Files keep the pattern in use until this one is valid." |
+| Nothing | "Enter a pattern, for example {yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}. Files are still named with the pattern in use until this one is valid." |
+| An unknown token, such as `{date}` or `{YYYY}` | "Unknown token {date}. Files are still named with the pattern in use until this one is valid." |
+| Only characters that are removed, such as `...` | "Nothing is left of this pattern after removing characters Windows does not allow. Files are still named with the pattern in use until this one is valid." |
 
 A pattern written into `settings.json` by hand is used as it is, even one the row would refuse:
 
@@ -101,7 +101,7 @@ The row then says so, for example: "This saved pattern is the one in use: Shotgu
 
 ## Collisions
 
-If the save folder already holds a file with the same name, the new file gets `-1`, then `-2` and so on, before `.png`. Shotgun never overwrites a file, and it checks the name again at the moment of the rename, so two images saved at the same second both survive:
+If the save folder already holds a file with the same name, the new file gets `-1`, then `-2` and so on, before `.png`. Shotgun never overwrites a file, and it checks the name again at the moment of the rename, so two images saved at the same second are both kept:
 
 ```text
 2026-11-12_14-03-22.png

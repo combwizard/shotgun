@@ -560,7 +560,7 @@ internal sealed class AppHost : IDisposable
         else if (result.IsFromNewerVersion)
         {
             ShowStartupToast(new ToastContent(ToastKind.Warning, SettingsNotSavedToast,
-                result.UnreadableVersion != null ? "settings.json says a version this Shotgun cannot read." : "settings.json is from a newer version of Shotgun.",
+                result.UnreadableVersion != null ? "This Shotgun cannot read the version in settings.json." : "settings.json is from a newer version of Shotgun.",
                 "Shotgun uses what it understands and leaves the file as it is. Changes you make now last until you quit.", null, [], TimeSpan.FromSeconds(8), IsOutput: false));
         }
         else if (result.Status == SettingsLoadStatus.Unreadable)

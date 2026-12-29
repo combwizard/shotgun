@@ -27,7 +27,7 @@ nav:
       - shortcuts.md
       - files.md
       - troubleshooting.md
-  - Under the hood:
+  - Technical details:
       - how-it-works.md
       - command-line.md
       - building.md

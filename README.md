@@ -8,13 +8,18 @@ The user documentation is in [`docs/user/`](docs/user/index.md) and the landing 
 by `.github/workflows/pages.yml` (see [Build from source](docs/user/building.md) for previewing them). This README
 is for working on Shotgun itself.
 
-**Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** Working end to end: tray app, Ctrl+PrtScn, frozen
-multi-monitor capture, overlay with window snap, magnifier and keyboard precision, the annotation editor (eleven
-tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, in its
-own window after the selection or (optionally) right on the frozen screen like ShareX, the
-output pipeline (clipboard, then the folder through a local spool with background moves, timeouts and retries, then a
-toast), file name patterns, Settings (a main window with a rail of screens, undo and redo), launch at sign-in, logging, the permanent test harness, and
-two capture backends: GDI and DXGI Desktop Duplication, chosen per output, with HDR outputs tone-mapped to sRGB.
+**Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** These work end to end:
+
+- The tray app, Ctrl+PrtScn and frozen multi-monitor capture.
+- The overlay with window snap, magnifier and keyboard precision.
+- The annotation editor (eleven tools, palette, stroke sizes, unlimited undo, zoom, crop), with a single rendering
+  path for screen and export. It opens in its own window after the selection or (optionally) right on the frozen
+  screen, like ShareX.
+- The output pipeline: clipboard, then the folder through a local spool with background moves, timeouts and retries,
+  then a toast.
+- File name patterns, Settings (a main window with a rail of screens, undo and redo), launch at sign-in, logging and
+  the permanent test harness.
+- Two capture backends, GDI and DXGI Desktop Duplication, chosen per output, with HDR outputs tone-mapped to sRGB.
 
 ## Build
 
@@ -42,36 +47,36 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
 - **Ctrl+PrtScn** (or the shortcut set in Settings) or the tray's **Capture region**
   starts a capture. If the shortcut is taken by another app (for example ShareX), a toast says so, the tray tooltip
   reads "hotkey unavailable" and Settings shows the conflict next to the shortcut. While the editor is open, a
-  capture closes it first; if it has annotations or a crop, the capture does not start: the editor comes forward and
-  asks inline ("Discard your edits?"). The shortcut again (or **Discard**) discards them and captures, Esc discards
-  without capturing, any other key keeps editing.
+  capture closes it first. If the editor has annotations or a crop, though, the capture does not start. The editor
+  comes forward and asks inline ("Discard your edits?"). Press the shortcut again (or **Discard**) to discard them and
+  capture, or Esc to discard without capturing. Any other key keeps editing.
 - **Overlay:** drag to select, or hover to snap to a window (the desktop snaps to the monitor) and click. Type a size
   (`256x942`) for a fixed rectangle that follows the cursor; mouse wheel zooms the view 1/2/4/8× around the cursor for
   pixel-precise drags (Shift+wheel jumps to 8× or 1×; zoom ends once a region exists). Arrow keys move the cursor 1 px
-  (Shift: 10 px); Enter takes the hovered snap, the typed size or the drag; Esc clears typed size / a drag first, then
-  cancels; right-click cancels.
+  (Shift: 10 px). Enter takes the hovered snap, the typed size or the drag. Esc clears a typed size or a drag first,
+  then cancels. Right-click cancels.
 - **Annotate** (Settings, Capture): *In the editor window* (the default, below), *On the screen* (the next bullet) or
   *Off* (the selection goes straight to the outputs).
 - **On the screen** (V1.md 1.4.1): the editor's toolbar appears on the frozen screen with the overlay, at the top of
   the monitor the cursor is on, and follows the cursor from monitor to monitor. The first tool, **Region** (C, the
-  Crop button), selects as the overlay always does (drag, or hover and click a window); once there is a region its
+  Crop button), selects as the overlay always does (drag, or hover and click a window). Once there is a region, its
   handles resize it, a drag inside moves it, a drag outside draws a new one and a double-click inside removes it.
-  Every other tool works anywhere on the frozen screen, before or after the region exists; the region decides what is
-  saved, and once it exists everything outside it (annotations included) is dimmed; before that, drawing shows the
-  screen undimmed. While picking a region, typed size and wheel zoom work as on the plain overlay; after a region
+  Every other tool works anywhere on the frozen screen, before or after the region exists. The region decides what is
+  saved. Once it exists, everything outside it (annotations included) is dimmed, and before that, drawing shows the
+  screen undimmed. While picking a region, typed size and wheel zoom work as on the plain overlay. After a region
   exists the frozen screen stays 1:1. While you drag, the toolbar moves to the
   bottom of the monitor when the cursor or the region reaches it. Enter or Done copies and saves, Ctrl+C copies,
   Ctrl+S saves, and each of them closes the overlay (without a region they take the window under the cursor, or its
-  monitor). Esc or right-click closes; with annotations it first asks in the toolbar ("Discard your edits?", Esc
-  again discards). Same keys, colours, sizes, undo and text editing as the editor window.
+  monitor). Esc or right-click closes. With annotations it first asks in the toolbar ("Discard your edits?"), and Esc
+  again discards. Keys, colours, sizes, undo and text editing are the same as in the editor window.
 - **Editor** (with Annotate set to *In the editor window*):
   the selection 1:1 in physical pixels (fitted when larger than 80 % of the monitor's work area, and centred in it),
   with a floating toolbar (solid, in Shotgun's own palette and accent: `docs/SETTINGS.md` section 5)
   below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
   1366x768 laptop at 125 %) the palette and stroke sizes move to a second row. Enter / Done copies and saves, then
-  closes; Ctrl+C
-  copies and Ctrl+S saves, both staying open (*Copy also saves* and *Save also copies* in Settings make each do both,
-  here and on the screen); Esc closes, but with annotations or a crop it first asks once, inline
+  closes. Ctrl+C
+  copies and Ctrl+S saves, and the editor stays open for both (*Copy also saves* and *Save also copies* in Settings
+  make each do both, here and on the screen). Esc closes, but with annotations or a crop it first asks once, inline
   (a second Esc discards, any other key keeps editing).
 
   | Tool | Key | Use |
@@ -87,35 +92,38 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   | Crop | C | Drag the final image bounds (a drag back to where it started crops nothing), drag inside to move, handles to resize, double-click inside to reset. Applied on export. |
 
   Palette: eight swatches (the first is Shotgun's accent, `docs/SETTINGS.md` 5.1; also Shift+1 to Shift+8, and [ / ] step through them) and
-  three stroke sizes (also keys 1, 2, 3); a pick restyles the selected annotation, the text being typed or the shape
-  being drawn or dragged (one undo step with it), only in what that kind shows (a stroke size does nothing to a
-  highlighter, a colour nothing to pixelate, and records no undo step), and is remembered in settings.json. Newly
+  three stroke sizes (also keys 1, 2, 3). Picking one restyles the selected annotation, the text being typed or the
+  shape being drawn or dragged (as one undo step with it), and the pick is remembered in settings.json. It only changes
+  what that kind shows: a stroke size does nothing to a highlighter and a colour does nothing to pixelate, and neither
+  records an undo step. Newly
   drawn shapes are selected, so a colour picked right after drawing restyles them. Ctrl+Z undoes, Ctrl+Y and
   Ctrl+Shift+Z redo, without limit (while typing, Ctrl+Z discards the typing and Ctrl+Y does nothing). Ctrl+0 fits,
   Ctrl+1 shows 100 %, Ctrl+wheel zooms around the cursor, the wheel / Shift+wheel / middle-drag pan, and the toolbar's
   percentage toggles fit and 100 %. The Done tooltip says what Done does with the current output settings.
 - **Output** (Done, or a capture with the editor off): the image is encoded to PNG once. The clipboard gets PNG +
   CF_DIBV5 first, on a dedicated clipboard thread (handing a 4K image to Windows copies ~58 MB, which the UI thread
-  never waits for). Then the folder: the PNG is written to the local spool (`%LOCALAPPDATA%\Shotgun\spool`, temp file
-  + atomic rename, with a `.json` sidecar naming the target), and a background worker moves it to the save folder:
-  copied to a temp name there and renamed, so nobody reading the share ever sees half a file. A move that takes more
-  than 10 s, or fails, leaves the image in the spool ("Saved locally, will retry"); it is retried after 30 s, 2 min,
-  10 min and then every 10 min, at once when another image reaches that folder, at every start of Shotgun, and on
-  **Retry now** in Settings. Names come from the file name pattern and are sanitized (letters and digits of any
-  script, space, `-_.()`; reserved names like `CON` get a `_` prefix; 120 characters at most); collisions get `-1`,
-  `-2`, never overwriting.
+  never waits for). Then the folder. The PNG is written to the local spool (`%LOCALAPPDATA%\Shotgun\spool`, temp file
+  + atomic rename, with a `.json` sidecar naming the target), and a background worker moves it to the save folder. It
+  copies the file to a temp name there and renames it, so nobody reading the share ever sees half a file. A move that
+  takes more than 10 s, or fails, leaves the image in the spool ("Saved locally, will retry"). It is retried after
+  30 s, 2 min, 10 min and then every 10 min, at once when another image reaches that folder, at every start of
+  Shotgun, and on **Retry now** in Settings. Names come from the file name pattern and are sanitized (letters and
+  digits of any script, space, `-_.()`; reserved names like `CON` get a `_` prefix; 120 characters at most). A name
+  that is already taken gets `-1`, `-2`, so nothing is overwritten.
 - **Toast:** bottom right of the primary work area, with a thumbnail, the status and the path; it never takes focus,
   hides after 4 s (hovering keeps it), and a click opens Explorer with the file selected. "Saved locally" toasts have
   an **Open spool folder** button; images that reach the folder later get a "Saved" toast of their own.
-- **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (while images are waiting; the
-  tooltip shows how many, and when this copy was built), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
+- **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (only while images are waiting),
+  **Settings**, **Quit**. The tray tooltip shows how many images are waiting and when this copy was built. Launching
+  Shotgun again opens Settings in the running instance.
 - **Settings** (`docs/SETTINGS.md`): Shotgun's main window, opened by the tray's **Settings**, a second launch, a
-  toast's **Open Settings** or `--open-settings`, and built only then; asked for again while open, it comes forward.
+  toast's **Open Settings** or `--open-settings`. It is built only then, and asking for it again while it is open
+  brings it forward.
   A rail on the left (Alt+1 to Alt+5) holds *Capture*, *Output*, *Editor*, *General* and, at the bottom, *Status*;
   each settings page has an "On this page" list of its sections. Every change applies at once and is saved
   atomically; **Undo** and **Redo** in the top bar (Ctrl+Z, Ctrl+Y) take back the changes made while the window is
-  open, and a row that differs from its default has a reset button. Dark by default for a new profile; Light or
-  following the Windows theme live can be chosen, and a saved choice is kept.
+  open, and a row that differs from its default has a reset button. A new profile starts dark. You can choose Light,
+  or have it follow the Windows theme live, and a saved choice is kept.
   *Capture*: the shortcut field (click **Record** and press the new chord; a modifier is needed except for PrtScn
   and F1-F24; it registers before it is saved, so a conflict is shown under the row while the old shortcut stays;
   **Clear** goes back to Ctrl+PrtScn), where the tools are (in the editor window, on the screen, off; a
@@ -180,7 +188,7 @@ normal start ignores them): `SHOTGUN_CAPTURE_MODE=serial|single`, `SHOTGUN_CAPTU
 
 ## Testing (in-process only)
 
-Every GUI test drives the app's own handlers through flags: no synthetic input, ever. Pointer samples go to the
+Every GUI test drives the app's own handlers through flags and never sends synthetic input. Pointer samples go to the
 editor view's `HandlePointer` in DIPs (the same entry point real pointer events use, so zoom and DPI conversion are
 exercised), keys to the window's `HandleKey`, typed text to `HandleTextInput`, IME composition to the controller.
 Visible runs take the desktop lock and always run with an isolated profile and a hard timeout through
