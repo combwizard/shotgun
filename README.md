@@ -51,3 +51,7 @@ This runs the unit tests and publishes `publish\self-contained\Shotgun.exe`.
 - [Testing](docs/TESTING.md): the self-tests and their flags
 - [Measurements](docs/MEASUREMENTS.md): timings, memory and budgets
 - [Specification](docs/V1.md): what v1 does and how it is put together
+
+## Licence
+
+Shotgun is released under the [MIT License](LICENSE).
