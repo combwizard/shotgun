@@ -120,6 +120,10 @@ internal sealed class AppOptions
     /// --selftest-theme writes its accent sample sheets there (synthetic content).</summary>
     public string? ShotsDir { get; private set; }
 
+    /// <summary>--docs-shots DIR: the documentation pictures (Harness/DocsShots.cs), rendered from the app's own views over
+    /// a generated desktop, written to DIR.</summary>
+    public string? DocsShotsDir { get; private set; }
+
     // ---- internal, used by the --measure parent for its children
     public string? ChildResult { get; private set; }
 
@@ -131,7 +135,8 @@ internal sealed class AppOptions
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
     public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
-        || SelfTestFaults || SelfTestQuitFlush || SelfTestSessionEnd != null || SelfTestSettingsStartup || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+        || SelfTestFaults || SelfTestQuitFlush || SelfTestSessionEnd != null || SelfTestSettingsStartup || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null
+        || DocsShotsDir != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
@@ -150,7 +155,8 @@ internal sealed class AppOptions
         SelfTestQuitFlush ? "quit-flush" :
         SelfTestSessionEnd != null ? "session-end" :
         SelfTestSettingsStartup ? "settings-startup" :
-        BenchEditorOut != null ? "bench-editor" : "app";
+        BenchEditorOut != null ? "bench-editor" :
+        DocsShotsDir != null ? "docs-shots" : "app";
 
     /// <summary>Parses the command line; every malformed value (including numbers out of range) is a <see cref="FormatException"/>.</summary>
     public static AppOptions Parse(IReadOnlyList<string> args)
@@ -240,6 +246,7 @@ internal sealed class AppOptions
                     break;
                 case "--debug-log-titles": o.DebugLogTitles = true; break;
                 case "--shots-dir": o.ShotsDir = Next(); break;
+                case "--docs-shots": o.DocsShotsDir = Next(); break;
                 case "--child-result": o.ChildResult = Next(); break;
                 case "--idle-measure": o.IdleMeasureSeconds = Number(); break;
                 case "--post-wait": o.PostWaitSeconds = Number(); break;

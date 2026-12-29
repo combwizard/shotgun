@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shotgun - a minimal screenshot tool for Windows</title>
+<meta name="description" content="Press Ctrl+PrtScn, pick a region or click a window, annotate, and the image is on the clipboard and in your folder. A minimal screenshot tool for Windows 10 and 11.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="Shotgun - a minimal screenshot tool for Windows">
+<meta property="og:description" content="Press Ctrl+PrtScn, pick a region or click a window, annotate, and the image is on the clipboard and in your folder.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://combwizard.github.io/shotgun/">
+<meta property="og:image" content="https://combwizard.github.io/shotgun/images/editor-light.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Shotgun - a minimal screenshot tool for Windows">
+<meta name="twitter:description" content="Press Ctrl+PrtScn, pick a region or click a window, annotate, and the image is on the clipboard and in your folder.">
+<meta name="twitter:image" content="https://combwizard.github.io/shotgun/images/editor-light.png">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="styles.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="#"><img src="favicon.svg" alt="" width="30" height="30">Shotgun</a>
+    <nav class="nav" aria-label="Page">
+      <a href="#features">Features</a>
+      <a href="#details">Details</a>
+      <a href="#install">Install</a>
+      <a href="#faq">FAQ</a>
+      <a href="docs/">Docs</a>
+    </nav>
+    <a class="btn gh" href="https://github.com/combwizard/shotgun" aria-label="Shotgun on GitHub"><svg class="gh-mark" width="18" height="18" aria-hidden="true"><use href="#gh"/></svg><span class="gh-label">GitHub</span></a>
+    <a class="btn primary" href="https://github.com/combwizard/shotgun/releases/latest">Download</a>
+    <span class="progress" aria-hidden="true"></span>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero-wrap" id="hero">
+    <div class="hero-bg" aria-hidden="true">
+      <div class="layer" data-depth="0.3"><span class="orb orb-a"></span><span class="orb orb-b"></span></div>
+      <div class="layer" data-depth="0.15"><span class="hero-grid"></span></div>
+      <span class="hero-spot"></span>
+    </div>
+    <div class="hero">
+      <div class="hero-copy">
+        <p class="badge"><span class="badge-dot" aria-hidden="true"></span>Single exe · No install · No telemetry</p>
+        <h1>Shotgun</h1>
+        <p class="tagline">A minimal screenshot tool for Windows</p>
+        <p class="lede">Press <strong>Ctrl+PrtScn</strong>, pick a region or click a window, and annotate it. Press Enter and the image is on the clipboard and in your folder.</p>
+        <div class="btn-row">
+          <a class="btn primary big" href="https://github.com/combwizard/shotgun/releases/latest">Download <span class="ver" data-version hidden></span></a>
+          <a class="btn big gh" href="https://github.com/combwizard/shotgun"><svg class="gh-mark" width="20" height="20" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
+        </div>
+        <ul class="compat" aria-label="Requirements">
+          <li>Windows 10 and 11</li>
+          <li>64-bit</li>
+        </ul>
+      </div>
+      <div class="hero-art">
+        <figure class="shot shot-back" data-depth="0.12">
+          <a class="zoom" href="images/settings-capture-light.png" aria-label="Enlarge: The Shotgun Settings window on the Capture screen">
+            <picture>
+              <source srcset="images/settings-capture-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/settings-capture-light.png" alt="The Shotgun Settings window on the Capture screen" width="1180" height="840">
+            </picture>
+          </a>
+        </figure>
+        <figure class="shot shot-front" data-depth="-0.04">
+          <a class="zoom" href="images/editor-light.png" aria-label="Enlarge: The Shotgun editor with an annotated capture and its toolbar">
+            <picture>
+              <source srcset="images/editor-dark.png" media="(prefers-color-scheme: dark)">
+              <img src="images/editor-light.png" alt="The Shotgun editor with an annotated capture and its toolbar" width="1300" height="827">
+            </picture>
+          </a>
+        </figure>
+        <span class="chip chip-1" data-depth="-0.16" aria-hidden="true"><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5"/></svg></i>Window snap</span>
+        <span class="chip chip-2" data-depth="-0.24" aria-hidden="true"><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 12.5 3.5M7.5 3.5h5v5"/></svg></i>Annotate</span>
+        <span class="chip chip-3" data-depth="-0.1" aria-hidden="true"><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3.5" y="3" width="9" height="11" rx="1.5"/><path d="M6 2h4v2.2H6z"/></svg></i>Clipboard</span>
+        <span class="chip chip-4" data-depth="-0.2" aria-hidden="true"><i><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></i>Folder</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="strip">
+    <span class="strip-label">Tools</span>
+    <ul aria-label="Editor tools">
+      <li>Rectangle</li>
+      <li>Ellipse</li>
+      <li>Line</li>
+      <li>Arrow</li>
+      <li>Pen</li>
+      <li>Highlighter</li>
+      <li>Text</li>
+      <li>Step counter</li>
+      <li>Pixelate</li>
+      <li>Crop</li>
+    </ul>
+  </div>
+
+  <section class="section" id="features">
+    <header class="section-head">
+      <p class="eyebrow">Features</p>
+      <h2>What Shotgun does</h2>
+    </header>
+
+    <article class="feature">
+      <div class="feature-copy">
+        <p class="feature-num">01</p>
+        <h3>Picking a region</h3>
+        <p>Press Ctrl+PrtScn and every monitor freezes, dimmed, before anything can change. Drag to select, or hover a window and click to take it whole. A readout shows the size in physical pixels, and a magnifier shows the pixels under the cursor with the colour of the centre one.</p>
+        <p class="feature-sub">Type a size like <code>256x942</code> and a rectangle of exactly that size follows the cursor. The mouse wheel zooms the view to 2×, 4× or 8× so you can drag to the exact pixel, and the arrow keys move the cursor 1 px at a time.</p>
+      </div>
+      <figure class="feature-media">
+        <span class="glow" aria-hidden="true"></span>
+        <div class="tilt" data-depth="-0.05">
+          <div class="frame">
+            <a class="zoom" href="images/overlay.png" aria-label="Enlarge: The frozen, dimmed screen with a region being dragged, its size readout and the magnifier">
+              <img src="images/overlay.png" alt="The frozen, dimmed screen with a region being dragged, its size readout and the magnifier" width="1920" height="1080" loading="lazy">
+            </a>
+          </div>
+        </div>
+      </figure>
+    </article>
+
+    <article class="feature flip">
+      <div class="feature-copy">
+        <p class="feature-num">02</p>
+        <h3>The editor</h3>
+        <p>The region opens 1:1 in a small editor with its toolbar below it. The tools are rectangle, ellipse, line, arrow, pen, highlighter, text, numbered steps, pixelate and crop, plus Select to move and resize what you drew. Each tool has a single-letter key, and Ctrl+Z undoes without limit.</p>
+        <p class="feature-sub">The editor shows exactly the pixels the PNG gets. Pixelate keeps only block averages of the original pixels in the saved image.</p>
+      </div>
+      <figure class="feature-media">
+        <span class="glow" aria-hidden="true"></span>
+        <div class="tilt" data-depth="-0.05">
+          <div class="frame">
+            <a class="zoom" href="images/editor-light.png" aria-label="Enlarge: The editor window with an annotated capture and its toolbar">
+              <picture>
+                <source srcset="images/editor-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="images/editor-light.png" alt="The editor window with an annotated capture and its toolbar" width="1300" height="827" loading="lazy">
+              </picture>
+            </a>
+          </div>
+        </div>
+      </figure>
+    </article>
+
+    <article class="feature">
+      <div class="feature-copy">
+        <p class="feature-num">03</p>
+        <h3>Annotating on the screen</h3>
+        <p>Set <em>Where the tools are</em> to <em>On the screen</em> and the frozen screen becomes the editor, the way ShareX does it. The toolbar sits at the top of the monitor you are on and follows the cursor to the next one. Draw first or pick the region first: the region decides what is saved.</p>
+        <p class="feature-sub">Enter copies and saves, Ctrl+C only copies, Ctrl+S only saves. Settings can make either key do both. Esc asks before it throws away your edits.</p>
+      </div>
+      <figure class="feature-media">
+        <span class="glow" aria-hidden="true"></span>
+        <div class="tilt" data-depth="-0.05">
+          <div class="frame">
+            <a class="zoom" href="images/onscreen-light.png" aria-label="Enlarge: Annotating on the frozen screen, with the toolbar at the top of the monitor">
+              <picture>
+                <source srcset="images/onscreen-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="images/onscreen-light.png" alt="Annotating on the frozen screen, with the toolbar at the top of the monitor" width="1920" height="1080" loading="lazy">
+              </picture>
+            </a>
+          </div>
+        </div>
+      </figure>
+    </article>
+
+    <article class="feature flip">
+      <div class="feature-copy">
+        <p class="feature-num">04</p>
+        <h3>Saving to a slow or offline folder</h3>
+        <p>Done puts the image on the clipboard first, so you can paste it at once. Then it is written to a spool folder on your PC and moved to your save folder in the background. If the share is slow or offline, a move that takes over 10 s leaves the image in the spool, and Shotgun tries again after 30 s, 2 min and 10 min, then every 10 min.</p>
+        <p class="feature-sub">Files are never overwritten: a name that is taken gets <code>-1</code>, <code>-2</code>. Waiting images are also retried at every start, and <em>Retry now</em> in Settings tries at once.</p>
+      </div>
+      <figure class="feature-media">
+        <span class="glow" aria-hidden="true"></span>
+        <div class="tilt" data-depth="-0.05">
+          <div class="frame spool" role="img" aria-label="Three images for a network save folder. The oldest is saved. Two newer ones are saved locally and will be retried, in 2 minutes and in 30 seconds.">
+            <div class="spool-head"><b>Save folder</b><span>\\server\share\Screenshots</span></div>
+            <ol>
+              <li class="waiting"><span class="thumb"></span><span class="name">2026-11-12_14-06-02.png<span class="state">Saved locally, will retry</span></span><span class="next">next try in 30 s</span></li>
+              <li class="waiting"><span class="thumb"></span><span class="name">2026-11-12_14-04-41.png<span class="state">Saved locally, will retry</span></span><span class="next">next try in 2 min</span></li>
+              <li class="saved"><span class="thumb"></span><span class="name">2026-11-12_14-01-15.png<span class="state">Saved</span></span><span class="next">in the folder</span></li>
+            </ol>
+            <div class="schedule" aria-hidden="true">
+              <span>Clipboard <b>at once</b></span><span>retry <b>30 s</b></span><span><b>2 min</b></span><span><b>10 min</b></span><span>then every <b>10 min</b></span>
+              <span class="retry">Retry now</span>
+            </div>
+          </div>
+        </div>
+      </figure>
+    </article>
+
+    <article class="feature">
+      <div class="feature-copy">
+        <p class="feature-num">05</p>
+        <h3>Settings</h3>
+        <p>Settings is Shotgun's main window, with Capture, Output, Editor, General and Status screens. Every change applies at once, and Undo and Redo take back what you changed while the window is open. Set the shortcut by pressing it, pick the save folder, and build a file name from tokens like <code>{yyyy}</code> and <code>{counter}</code> with a live preview.</p>
+        <p class="feature-sub">Everything is also in one <code>settings.json</code> that you can edit by hand.</p>
+      </div>
+      <figure class="feature-media">
+        <span class="glow" aria-hidden="true"></span>
+        <div class="tilt" data-depth="-0.05">
+          <div class="frame">
+            <a class="zoom" href="images/settings-output-light.png" aria-label="Enlarge: The Settings window on the Output screen: clipboard, save folder and file name">
+              <picture>
+                <source srcset="images/settings-output-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="images/settings-output-light.png" alt="The Settings window on the Output screen: clipboard, save folder and file name" width="1180" height="840" loading="lazy">
+              </picture>
+            </a>
+          </div>
+        </div>
+      </figure>
+    </article>
+  </section>
+
+  <section class="section" id="details">
+    <header class="section-head">
+      <p class="eyebrow">Details</p>
+      <h2>How it behaves</h2>
+    </header>
+    <ul class="cards">
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.5" y="4" width="10" height="7.5" rx="1"/><rect x="13" y="5.5" width="5.5" height="5" rx="1"/><path d="M4.5 15h4M6.5 11.5V15M14.5 13.5h2.5M15.75 10.5v3"/></svg></span>Mixed DPI</h3>
+        <p>Each monitor keeps its own scaling. Selections, the size readout and the saved image are in physical pixels, also for a region that spans two monitors.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4M14.6 14.6 16 16M4 16l1.4-1.4M14.6 5.4 16 4"/></svg></span>HDR monitors</h3>
+        <p>HDR monitors are captured through DXGI Desktop Duplication and tone-mapped to sRGB. Ordinary SDR content on them keeps its colours.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2.5" width="16" height="15" rx="1.5"/><rect x="9" y="11" width="7" height="4.5" rx="1"/></svg></span>Toasts</h3>
+        <p>A small toast at the bottom right shows a thumbnail and where the file went. It never takes focus from the app you are in, and a click shows the file in Explorer.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6.2 5.2a6.5 6.5 0 1 0 7.6 0"/><path d="M10 2v7"/></svg></span>Launch at sign-in</h3>
+        <p>Off until you turn it on under Settings&nbsp;›&nbsp;General. It writes one value under your own user's Run key, nothing machine-wide.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 2.5h6.5L15.5 6.5v11H5z"/><path d="M11.5 2.5v4h4M8.5 10c-1 0-1 .5-1 1.25S7 12.5 6.5 12.5c.5 0 1 .5 1 1.25S7.5 15 8.5 15M12 10c1 0 1 .5 1 1.25s.5 1.25 1 1.25c-.5 0-1 .5-1 1.25S13 15 12 15"/></svg></span>Settings file</h3>
+        <p>Everything is in <code>settings.json</code> under <code>%APPDATA%\Shotgun</code>, and you can edit it by hand. A broken file is set aside, the defaults are used and a toast tells you.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M2.5 10h15M10 2.5c2 2.2 3 4.7 3 7.5s-1 5.3-3 7.5c-2-2.2-3-4.7-3-7.5s1-5.3 3-7.5M4 16 16 4"/></svg></span>Network use</h3>
+        <p>Shotgun has no telemetry, update check or uploads. The only network path it touches is a save folder you choose.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 2.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"/></svg></span>Light and dark</h3>
+        <p>Settings, the toolbar and toasts use Shotgun's own palette. Dark by default; choose Light or <em>Follow Windows</em> under General.</p>
+      </li>
+      <li>
+        <h3><span class="card-ico"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="3.5"/><path d="M6.5 6.5h2.5M6.5 6.5V9M13.5 6.5H11M13.5 6.5V9M6.5 13.5H9M6.5 13.5V11M13.5 13.5H11M13.5 13.5V11"/></svg></span>Single exe</h3>
+        <p><code>Shotgun.exe</code> is self-contained, so there is no installer and no .NET runtime to set up. Start it a second time and it opens Settings in the copy already running.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section class="section" id="install">
+    <header class="section-head">
+      <p class="eyebrow">Install</p>
+      <h2>Getting started</h2>
+    </header>
+    <ol class="steps">
+      <li>
+        <h3>Download and run Shotgun.exe</h3>
+        <p>Get <code>Shotgun.exe</code> from the <a href="https://github.com/combwizard/shotgun/releases/latest">latest release</a>, put it in a folder you keep and run it. It is one self-contained file, so there is no installer and no .NET runtime to set up. No window opens: Shotgun sits in the tray.</p>
+      </li>
+      <li>
+        <h3>Press Ctrl+PrtScn</h3>
+        <p>Drag a region or click a window, annotate it, and press Enter. The image is on the clipboard and in <code>Pictures\Shotgun</code>.</p>
+      </li>
+      <li>
+        <h3>Choose where images go</h3>
+        <p>Right-click the tray icon and pick <em>Settings</em>. Under Output, set the save folder (a network share works) and the file name. Under General, turn on <em>Launch at sign-in</em> if you want it.</p>
+      </li>
+    </ol>
+    <p class="note">To upgrade, quit Shotgun from the tray and replace <code>Shotgun.exe</code>. Your settings stay in <code>%APPDATA%\Shotgun</code>. Needs Windows 10 or 11, x64.</p>
+  </section>
+
+  <section class="section" id="faq">
+    <header class="section-head">
+      <p class="eyebrow">FAQ</p>
+      <h2>Common questions</h2>
+    </header>
+    <div class="faq-list">
+      <details class="faq-q" id="q-shortcut-taken">
+        <summary>ShareX or another tool already uses Ctrl+PrtScn. What happens?</summary>
+        <div class="faq-a">
+          <p>Only one app can have a shortcut. If Ctrl+PrtScn is taken, a <em>Shortcut unavailable</em> toast says so, the tray tooltip reads "hotkey unavailable" and Settings shows the conflict under <em>Capture shortcut</em>.</p>
+          <p>Pick another shortcut there: click <em>Record</em> and press it. Or free Ctrl+PrtScn in the other app. Until then, <em>Capture region</em> in the tray menu still works.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-skip-editor">
+        <summary>Can I skip the editor?</summary>
+        <div class="faq-a">
+          <p>Yes. Under Settings&nbsp;›&nbsp;Capture, set <em>Where the tools are</em> to <em>Off</em> and the region is copied and saved right away. <em>On the screen</em> puts the tools on the frozen screen instead of in a window.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-internet">
+        <summary>Does Shotgun connect to the internet?</summary>
+        <div class="faq-a">
+          <p>No. There is no telemetry, no update check and no uploading, and Shotgun opens no network connections of its own. The only network path it touches is a save folder you set, such as a share on your network, and it writes there like any other file copy.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-files">
+        <summary>Where are my settings and images stored?</summary>
+        <div class="faq-a">
+          <p>Settings are in <code>%APPDATA%\Shotgun\settings.json</code>. Images go to <code>Pictures\Shotgun</code> unless you set another folder under Settings&nbsp;›&nbsp;Output.</p>
+          <p>Images waiting for the save folder are in <code>%LOCALAPPDATA%\Shotgun\spool</code>. Logs are in <code>%LOCALAPPDATA%\Shotgun\logs</code>, kept for 7 days, and they never record window titles.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-network-folder">
+        <summary>What happens when my network folder is down?</summary>
+        <div class="faq-a">
+          <p>The clipboard copy is never held up. The image is written to the spool on your PC first. If the move to the share fails or takes longer than 10 s (<em>Give up after</em> under Output), the image stays in the spool and a toast says <em>Saved locally, will retry</em>.</p>
+          <p>Shotgun tries again after 30 s, 2 min and 10 min, then every 10 min, at every start, and at once when another image reaches that folder. The tray tooltip shows how many images are waiting, and <em>Retry now</em> in Settings tries straight away. Nothing is ever overwritten.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-monitors">
+        <summary>Does it work with HDR and several monitors?</summary>
+        <div class="faq-a">
+          <p>Yes. All monitors freeze together and every region is in physical pixels, so a mix of scalings (say 100 % and 150 %) gives an unscaled image, also for a region across two monitors.</p>
+          <p>HDR monitors are captured through DXGI Desktop Duplication and tone-mapped to sRGB; SDR content on them keeps its colours. Rarely, when nothing on an HDR monitor is changing, Windows' own SDR conversion is used for that monitor instead.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-smartscreen">
+        <summary>Windows says it "protected my PC". Is that expected?</summary>
+        <div class="faq-a">
+          <p>It can be. <code>Shotgun.exe</code> isn't code-signed, so SmartScreen may warn about it the first time it runs. Click <em>More info</em>, then <em>Run anyway</em>. You can also <a href="https://github.com/combwizard/shotgun#build">build it from the source</a> yourself.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-scope">
+        <summary>Why no uploads, OCR or screen recording?</summary>
+        <div class="faq-a">
+          <p>Shotgun covers one workflow: a region to the clipboard and a folder. Uploaders, OCR, scrolling capture, video and GIF, pin to screen and a history browser are left out on purpose.</p>
+        </div>
+      </details>
+      <details class="faq-q" id="q-uninstall">
+        <summary>How do I remove it?</summary>
+        <div class="faq-a">
+          <p>If you turned on <em>Launch at sign-in</em>, turn it off under Settings&nbsp;›&nbsp;General. Choose <em>Quit</em> in the tray menu and delete <code>Shotgun.exe</code>.</p>
+          <p>To remove settings, logs and the spool as well, delete <code>%APPDATA%\Shotgun</code> and <code>%LOCALAPPDATA%\Shotgun</code>. Check the spool for images still waiting first. Your saved images stay where they are.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="cta" aria-labelledby="cta-title">
+    <img src="favicon.svg" alt="" width="88" height="88">
+    <h2 id="cta-title">Download Shotgun</h2>
+    <p>A single exe for Windows 10 and 11, 64-bit.</p>
+    <div class="btn-row">
+      <a class="btn primary big" href="https://github.com/combwizard/shotgun/releases/latest">Download <span class="ver" data-version hidden></span></a>
+      <a class="btn big gh" href="https://github.com/combwizard/shotgun"><svg class="gh-mark" width="20" height="20" aria-hidden="true"><use href="#gh"/></svg>View on GitHub</a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span class="foot-brand"><img src="favicon.svg" alt="" width="24" height="24">Shotgun</span>
+  <p>A minimal screenshot tool for Windows. Made by combwizard.</p>
+  <nav class="foot-links" aria-label="Project links">
+    <a href="docs/">Docs</a>
+    <a href="https://github.com/combwizard/shotgun">GitHub</a>
+    <a href="https://github.com/combwizard/shotgun/releases">Releases</a>
+    <a href="https://github.com/combwizard/shotgun/issues">Issues</a>
+  </nav>
+</footer>
+<dialog class="lightbox" id="lightbox" aria-label="Enlarged screenshot">
+  <form method="dialog"><button class="lightbox-close" type="submit" aria-label="Close">×</button></form>
+  <img alt="">
+  <p class="lightbox-cap"></p>
+</dialog>
+</body>
+</html>

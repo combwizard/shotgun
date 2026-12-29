@@ -610,6 +610,30 @@ V1.md 1.3 gains a typed size (`256x942`: a fixed rectangle that follows the curs
 - **My-mistake count:** 1 (P14-6, tooling).
 - **Runtime fix rounds:** 0; every self-test and all three gate runs passed on their first run.
 
+## Docs shots: `--docs-shots` (2026-11-12)
+
+The pictures of the website and the user docs, rendered by the app from its own views over a generated desktop
+(`src/Shotgun.App/Harness/DocsShots.cs`). Stack unchanged. Every run went through `tools/with-lock.ps1` with an
+isolated profile; nothing is shown on the desktop (the Settings window and the toast are rendered off every monitor).
+
+### Runtime and design
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| DS-1 | MISSING-DOCS | **`RenderTargetBitmap.Render` at a DPI other than 96, of a control that is in no window, places its fills and images right but draws its text and pen strokes scaled twice** (Avalonia 12.1.6). The generated desktop rendered at 192 DPI had every window body in place and every title, text line, caption mark and bullet at twice its position and size; the overlay surface's readout pill was drawn but its text was not on it. The same call on a visual inside a window (the toolbar's content, the Settings window, the accent sample sheets) is right. Not in the docs; root cause not investigated. Worked around in `DocsRender.Rasterize`: controls that draw everything in their own `Render` (the desktop, the stage, the overlay surface) are rendered into a 96 DPI bitmap through `CreateDrawingContext` under an explicit `Matrix.CreateScale`. | 1 |
+| DS-2 | MY-MISTAKE | Constants named `Width` / `Height` in a static class, read from a nested `Control`: inside the control the names bind to `Layoutable.Width` / `Height` (CS0120). Renamed `ScreenWidth` / `ScreenHeight`. | 1 |
+| DS-3 | — | **Checked before use, no surprise:** `RadialGradientBrush` has `RadiusX` / `RadiusY` as `RelativeScalar` (there is no single `Radius`), and `RenderTargetBitmap.CreateDrawingContext()` is public. | 0 |
+| DS-4 | — | **Design.** What would name this machine is presented, not read, through `AppHost.Presented` (`Harness/PresentedState.cs`; null in every other run): the shortcut's registration (an automated run never registers the real one), the save folder check (a synthetic `\server\share` must never be touched), the settings file path (the isolated profile's path names the user), the capture backend line of Status (the real one says how this machine's outputs were read, HDR included) and the time of the file name preview. The overlay's snap candidates need no seam: `OverlaySession` takes them as a list. | — |
+| DS-5 | — | **Known compromise.** The pictures model a 1920 x 1080 monitor at 2x, which the app sees as a 3840 x 2160 monitor at 200 %: the overlay's readout shows physical pixels (the snapped task list, 460 x 560 DIP, reads `920 × 1120`), as it really does on such a monitor. | — |
+
+### Totals (docs shots)
+
+- **Compile-error rounds:** 2 (DS-2, then one ok).
+- **Stale-knowledge count:** 0.
+- **Missing-docs count:** 1 (DS-1).
+- **My-mistake count:** 1 (DS-2).
+- **Runtime fix rounds:** 1 (DS-1); then composition only (layout of the generated desktop, where the drag ends).
+
 ## Shotgun held up a Windows shutdown (2026-12-29)
 
 | # | Tag | What | Iterations |

@@ -263,7 +263,8 @@ internal sealed class ToastWindow : Window
         Presented?.Invoke(content);
     }
 
-    private void Fill(ToastContent content)
+    /// <summary>Lays out <paramref name="content"/> without presenting it (also --docs-shots, on a parked toast).</summary>
+    internal void Fill(ToastContent content)
     {
         _title.Text = content.Title;
         _body.Text = content.Body ?? "";

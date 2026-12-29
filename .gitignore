@@ -26,6 +26,12 @@ screenshots/
 # Golden images for rendering tests are synthetic (generated test cards, never the desktop): keep them
 !tests/Shotgun.Rendering.Tests/Golden/*.png
 
+# Pictures for the website and docs are made by --docs-shots from generated content (never the desktop): keep them
+!docs/user/images/*.png
+
+# Local preview of the website and docs (site/preview.ps1, mkdocs)
+site/.preview/
+
 # Gate / measure output (timings and monitor layout only)
 artifacts/
 

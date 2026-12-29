@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <!-- The Shotgun icon, drawn on the 32 x 32 grid of src/Shotgun.App/Shell/TrayIconRenderer.cs: a rounded square
+       (inset 1, radius 7) in the accent, four corner brackets of a capture frame and a crosshair in TextOnAccent. -->
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#f86b33"/>
+  <path fill="#141416" d="M8 8h6v2h-4v4h-2zM24 8h-6v2h4v4h2zM8 24h6v-2h-4v-4h-2zM24 24h-6v-2h4v-4h2zM15 12h2v3h3v2h-3v3h-2v-3h-3v-2h3z"/>
+</svg>

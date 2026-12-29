@@ -100,7 +100,10 @@ internal sealed class AppHost : IDisposable
     public long TrayRegisteredTimestamp { get; private set; }
 
     /// <summary>Result of registering the capture hotkey; null when not attempted (automated runs).</summary>
-    public HotkeyRegistration? HotkeyStatus => _captureHotkey?.Status;
+    public HotkeyRegistration? HotkeyStatus => Presented.HotkeyStatus ?? _captureHotkey?.Status;
+
+    /// <summary>--docs-shots only: the synthetic state the pictures present (empty in every other run).</summary>
+    public PresentedState Presented { get; } = new();
 
     /// <summary>The capture hotkey's registration, behind the <see cref="HotkeyGate"/> (docs/SETTINGS.md 3.3).</summary>
     public CaptureHotkey CaptureHotkey => _captureHotkey ?? throw new InvalidOperationException("not started");
@@ -318,6 +321,7 @@ internal sealed class AppHost : IDisposable
         else if (Options.SelfTestSessionEnd is { } state) _ = SessionEndCheck.RunAsync(this, state);
         else if (Options.SelfTestSettingsStartup) _ = SettingsStartupCheck.RunAsync(this);
         else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
+        else if (Options.DocsShotsDir != null) _ = DocsShots.RunAsync(this);
         else
         {
             if (Options.OpenSettings) ShowSettings(Options.OpenSettingsLink);
@@ -967,7 +971,7 @@ internal sealed class AppHost : IDisposable
 
     public string DefaultSaveFolder => Profile.DefaultSaveFolder;
 
-    public SanitizedName PreviewFileName(string pattern) => Folder.PreviewName(pattern, DateTimeOffset.Now, 1);
+    public SanitizedName PreviewFileName(string pattern) => Folder.PreviewName(pattern, Presented.Now ?? DateTimeOffset.Now, 1);
 
     public IReadOnlyList<SpoolItemInfo> PendingItems => Spool.Snapshot();
 
@@ -980,7 +984,7 @@ internal sealed class AppHost : IDisposable
     public async Task<FolderStatus> CheckFolderAsync(string folder)
     {
         if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder) || folder.IndexOfAny(Path.GetInvalidPathChars()) >= 0) return FolderStatus.Invalid;
-        var check = Task.Run(() =>
+        var check = Presented.FolderCheck is { } presented ? Task.FromResult(presented(folder)) : Task.Run(() =>
         {
             if (Directory.Exists(folder)) return FolderStatus.Reachable;
             var root = Path.GetPathRoot(folder);

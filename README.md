@@ -4,6 +4,10 @@ A minimal, fast screenshot tool for Windows 11, built to replace ShareX for one 
 region (or snap to a window), annotate, and get the image on the clipboard and into a folder. C# / .NET 10 +
 Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.md`](docs/V1.md).
 
+The user documentation is in [`docs/user/`](docs/user/index.md) and the landing page in `site/`; both are published
+by `.github/workflows/pages.yml` (see [Build from source](docs/user/building.md) for previewing them). This README
+is for working on Shotgun itself.
+
 **Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** Working end to end: tray app, Ctrl+PrtScn, frozen
 multi-monitor capture, overlay with window snap, magnifier and keyboard precision, the annotation editor (eleven
 tools, palette, stroke sizes, unlimited undo, zoom, crop) with a single rendering path for screen and export, in its
@@ -151,6 +155,7 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 | `--selftest-output` | The output pipeline checks (see Testing). `--real-unc` also tries one real, unresolvable share (`\\shotgun-test.invalid\share`) once. |
 | `--selftest-settings` | Settings (`docs/SETTINGS.md` 2, 4, 6) driven through its own handlers (see Testing). `--shots-dir DIR` writes every screen in both themes, rendered from the window itself (synthetic content and the test profile). |
 | `--selftest-theme` | The look of `docs/SETTINGS.md` section 5, in-process: Fluent switches, sliders, accent buttons and the focus ring use the Shotgun accent (not the Windows one) in both themes, the toolbar and toast are solid on the `Overlay` and `Line2` tokens, every text token reaches 4.5:1 for every accent candidate, toasts honour reduced motion. `--shots-dir DIR` writes the accent sample sheets (`accent_<name>_<theme>.png`, `contact_<theme>.png`): rendered off screen from generated content, no desktop. |
+| `--docs-shots DIR` | The pictures of the website and the user docs (`docs/user/images/`), written to `DIR`: the app's own views over a generated desktop, both themes, rendered off screen (see Testing). Exit 0 when every file was written. `tools\docs-shots.ps1` runs it. |
 | `--accent orange\|violet\|pink\|blue` | Another accent candidate, in-app, for automated runs only (sample runs; nothing is saved). |
 | `--fake-target ok\|slow\|unreachable\|failing` | The save folder behaves like a healthy, slow (3 s writes), hung or failing share; for trying the spool by hand. Needs `--profile-dir`. |
 | `--capture-backend gdi\|dxgi\|auto` | Capture backend (V1.md 2.4). `auto` (the default) uses DXGI Desktop Duplication for HDR outputs and the measured faster backend for SDR outputs; `gdi` and `dxgi` force one backend for every output (DXGI still falls back to GDI per output when duplication fails). |
@@ -201,6 +206,17 @@ one over by an atomic rename, so only one waiter wins; heartbeats during long ru
 `--exit-after`, adds and afterwards deletes an isolated
 `--profile-dir` under `.test-profiles\` unless you pass one, passes each argument verbatim, kills only the PID it
 started on timeout, and releases the lock in `finally`. Put the app's flags last and do not insert a bare `--`.
+
+`--docs-shots DIR` (`pwsh -NoProfile -File tools\docs-shots.ps1`: the published exe, the desktop lock, its own isolated
+profile, the pictures into `docs\user\images\`) renders the documentation pictures, every one from the app's own views,
+renderer and theme tokens over a generated 1920 x 1080 desktop at 2x (`Harness/DocsDesktop.cs`: a gradient, a taskbar,
+three invented windows), in the light and the dark theme: the editor with annotations drawn through the real tools and
+its toolbar, the toolbar alone, annotating on the screen, the overlay mid-drag and snapped to a window (synthetic snap
+candidates), the two output toasts and every Settings screen. Nothing appears on the desktop: the views render in no
+window, and the Settings window and the toast are placed off every monitor. What would show this machine is presented
+instead (`AppHost.Presented`): the shortcut as registered, `\\server\share\Screenshots` as reachable (never touched), a
+synthetic settings path, the capture backend line and the preview's time. Window pictures sit on a stage with the
+corners, border and shadow DWM would draw.
 
 `--selftest` checks, in order: checked `RegisterHotKey` (a probe chord registers, its duplicate is reported as a
 conflict); capture with frame-time stats over 300 ms of simulated hovering; the frozen frame is real desktop
@@ -553,7 +569,11 @@ tests/Shotgun.Tools.Tests/     the tools through the real controller and rendere
 tests/Shotgun.App.Tests/       App and Platform logic with no window: command line, Explorer reveal, snap filter, the
                                display-output cache, editor and Settings placement, the file name counter
 tools/                         build.ps1, with-lock.ps1 (+ test-with-lock.ps1), gate.ps1
-docs/                          V1.md (spec), budgets.json, FRICTION.md
+docs/                          V1.md (spec), SETTINGS.md, BACKLOG.md, budgets.json, FRICTION.md: for developers
+docs/user/                     the user documentation (MkDocs Material: mkdocs.yml, docs-theme/, requirements-docs.txt);
+                               its pictures in docs/user/images/ are generated (--docs-shots)
+site/                          the landing page (index.html, styles.css, site.js), stage.ps1 and preview.ps1
+.github/workflows/pages.yml    publishes site/ at the root and the docs under /docs/
 ```
 
 Dependency direction: Core has no dependencies; Rendering, Tools and Platform.Windows depend on Core only; App

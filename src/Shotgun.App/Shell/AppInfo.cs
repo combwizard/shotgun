@@ -19,6 +19,10 @@ internal static class AppInfo
     public static string Build => s_build ??= "Build " + (typeof(AppInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(a => a.Key == "BuildStamp")?.Value ?? "unknown");
 
+    /// <summary>--docs-shots only: the build as the pictures show it (the real one would date them). Set before the
+    /// main window is opened.</summary>
+    public static void PresentBuild(string build) => s_build = build;
+
     /// <summary>"Avalonia 12.1.6 · .NET 10.0.0".</summary>
     public static string StackVersions => s_stack ??= $"Avalonia {typeof(Window).Assembly.GetName().Version?.ToString(3) ?? "?"} · .NET {Environment.Version.ToString(3)}";
 }

@@ -1,0 +1,32 @@
+{#- Material's header, reshaped into the landing page's floating bar: icon and wordmark
+    (back to the landing page), a Docs link, search, and the GitHub and Download buttons.
+    The first include replaces Material's own palette script (system light or dark, no toggle). -#}
+{% include "partials/javascripts/palette.html" %}
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon sg-menu" for="__drawer">
+      {% set icon = config.theme.icon.menu or "material/menu" %}
+      {% include ".icons/" ~ icon ~ ".svg" %}
+    </label>
+    <a class="sg-brand" href="{{ config.extra.homepage }}" title="Shotgun home">
+      {% include "partials/logo.html" %}
+      <span class="sg-wordmark">Shotgun</span>
+    </a>
+    <a class="sg-docs" href="{{ nav.homepage.url | url }}">Docs</a>
+    <div class="sg-spacer"></div>
+    {% if "material/search" in config.plugins %}
+      {% set search = config.plugins["material/search"] | attr("config") %}
+      {% if search.enabled %}
+        <label class="md-header__button md-icon" for="__search">
+          {% set icon = config.theme.icon.search or "material/magnify" %}
+          {% include ".icons/" ~ icon ~ ".svg" %}
+        </label>
+        {% include "partials/search.html" %}
+      {% endif %}
+    {% endif %}
+    <a class="sg-btn sg-gh" href="{{ config.repo_url }}" aria-label="Shotgun on GitHub">
+      {% include ".icons/fontawesome/brands/github.svg" %}<span class="sg-gh-label">GitHub</span>
+    </a>
+    <a class="sg-btn sg-primary" href="{{ config.repo_url }}/releases/latest">Download</a>
+  </nav>
+</header>

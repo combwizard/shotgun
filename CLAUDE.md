@@ -43,6 +43,50 @@ Only one process may show windows or measure timing at a time.
 - Agents do not commit, branch, push or rewrite history. The orchestrator commits at phase
   boundaries after verifying.
 
+## Keep the user docs in step with the code
+`docs/user/` holds the user documentation (Markdown, MkDocs Material) and `site/` the landing page. A push
+to `main` that touches them publishes both (`.github/workflows/pages.yml`): the landing page at the root
+and the docs under `/docs/`, so they describe `main`, not the last release. `docs/*.md` (V1, SETTINGS,
+BACKLOG, FRICTION) are specs for developers and are not published.
+
+- **A change a user can see or do updates its docs page in the same commit**: settings, defaults, keys,
+  tools, toasts and other messages, tray menu items, file names and locations, flags, requirements. A new
+  feature is documented where a user would look for it; a removed one leaves every page that mentions it.
+- **Check the landing page (`site/index.html`) and `README.md`** when the change touches install,
+  requirements, first steps or the feature list.
+- **Pictures** in `docs/user/images/` are made only by `tools\docs-shots.ps1` (`--docs-shots`): the app
+  renders its own windows over a generated desktop, in a light and a dark version. Never put a grab of the
+  real desktop there. When a change alters something a picture shows, regenerate and look the pictures over.
+  Pages show both versions, one after the other, with `#only-light` and `#only-dark` on the file names.
+- **Build the docs** after editing them: `python -m mkdocs build --strict`
+  (`python -m pip install -r requirements-docs.txt` first). It fails on a broken link or anchor. Link
+  between pages with relative `.md` links. `site\preview.ps1` serves the landing page and docs together.
+- **Keep `site_dir` in `mkdocs.yml`.** MkDocs' default output folder is `site/`, which it empties first,
+  and `site/` is the landing page's source. Never pass `-d site`.
+
+| Code | Page in `docs/user/` |
+| --- | --- |
+| `Overlay/`, `Capture/`, window snap, typed size, pick-time zoom | `capture.md`, `shortcuts.md` |
+| `Editor/`, `Shotgun.Tools/`, the annotation model and renderer | `editor.md`, `shortcuts.md` |
+| `Editor/OnScreenEditor.cs` and the on-screen toolbar | `on-screen.md` |
+| `Output/`, the spool, clipboard, toasts, tray menu | `output.md`, `troubleshooting.md` |
+| File name pattern and sanitizing | `file-names.md` |
+| Settings pages, descriptors, the main window, the Status screen | `settings.md` |
+| `AppSettings`, the settings store and migrations, logs, the Run key | `files.md`, `install.md` |
+| `AppOptions.cs` (flags a user may pass) | `command-line.md` |
+| Capture backends, HDR, the pipeline, single instance | `how-it-works.md` |
+| `tools/`, the solution layout, `.github/workflows/` | `building.md` |
+| A new way for something to fail, or a log line worth reading | `troubleshooting.md` |
+
+Write like the existing pages: plain, short, concrete sentences, British spelling as in the UI (colour),
+UI labels and keys in **bold**, no em dashes, no marketing words. Headings name what the section holds
+("The editor", "Settings"), on the landing page too: no slogans ("One shortcut, one workflow", "An editor with
+eleven tools", "A slow share never holds you up"). Run the humanizer over text other people
+read (these pages, the landing page copy, the README) before handing it over; it changes wording only, never
+a fact, a quoted UI string or a heading other pages link to. The docs theme (`docs-theme/`,
+`docs/user/stylesheets/extra.css`) copies the landing page's tokens from `site/styles.css`; a change to
+one look may need the same change in the other. Both follow the system's light or dark mode.
+
 ## Engineering
 - Pin exact package versions in `Directory.Packages.props`. Warnings are errors.
 - Your memory of Avalonia 11 APIs is often stale for 12. Check XML docs or reflection first and

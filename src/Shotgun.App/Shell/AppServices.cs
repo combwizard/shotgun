@@ -42,7 +42,7 @@ internal sealed class AppServices
     /// <summary>Why the last write of settings.json failed, or null.</summary>
     public string? SettingsSaveError => _host.SettingsService.LastSaveError;
 
-    public string SettingsFile => _host.SettingsStore.Path;
+    public string SettingsFile => _host.Presented.SettingsFile ?? _host.SettingsStore.Path;
 
     /// <summary>The settings file's save state changed (raised on the UI thread).</summary>
     public event Action? SettingsSaveStatusChanged
@@ -64,7 +64,7 @@ internal sealed class AppServices
     /// The backend asked for and, when they differ, the one that read the last frame (the start-up warm-up counts):
     /// "GDI", "auto, the last capture used DXGI", "auto, nothing captured yet". A field read, no capture.
     /// </summary>
-    public string CaptureBackendDescription => DescribeBackend(_host.CaptureBackend.Name, _host.CaptureBackend.LastUsed);
+    public string CaptureBackendDescription => _host.Presented.CaptureBackend ?? DescribeBackend(_host.CaptureBackend.Name, _host.CaptureBackend.LastUsed);
 
     /// <summary><see cref="CaptureBackendDescription"/> for a requested backend and the one last used (pure, tested).</summary>
     public static string DescribeBackend(string requested, string? lastUsed)
