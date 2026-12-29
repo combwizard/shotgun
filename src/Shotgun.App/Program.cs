@@ -46,7 +46,7 @@ internal static class Program
         Log.SetSink(sink);
         Log.AllowWindowTitles = options.DebugLogTitles;
         if (options.IsAutomated) NativeCursor.DisableMovementForAutomation();
-        Log.Info($"start: process start -> Main {Timing.PreMainMs:F1} ms; args: {string.Join(' ', args)}; profile: {(profile.IsIsolated ? profile.IsolatedRoot : "user")}");
+        Log.Info($"start: Shotgun {Shell.AppInfo.Version}, {Shell.AppInfo.Build}; process start -> Main {Timing.PreMainMs:F1} ms; args: {string.Join(' ', args)}; profile: {(profile.IsIsolated ? profile.IsolatedRoot : "user")}");
 
         // Every run with an isolated profile uses the profile-file fake for "launch at sign-in"; nothing here may
         // write the real HKCU Run key (CLAUDE.md rule 5). Automated runs prove it: the value is read before and after.

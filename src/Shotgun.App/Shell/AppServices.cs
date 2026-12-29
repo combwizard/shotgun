@@ -25,6 +25,9 @@ internal sealed class AppServices
 #pragma warning disable CA1822 // a member of the façade, like the rest: screens read the app through it
     public string Version => AppInfo.Version;
 
+    /// <summary>"Build 2026-11-12 14:03" (<see cref="AppInfo.Build"/>).</summary>
+    public string Build => AppInfo.Build;
+
     /// <summary>"Avalonia 12.1.6 · .NET 10.0.0" (<see cref="AppInfo.StackVersions"/>).</summary>
     public string StackVersions => AppInfo.StackVersions;
 #pragma warning restore CA1822

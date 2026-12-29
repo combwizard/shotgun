@@ -218,7 +218,7 @@ internal sealed class StatusScreen : IScreen
         _retry.IsEnabled = !_retrying;
         _retry.Content = _retrying ? "Retrying..." : "Retry now";
 
-        _app!.Set($"Shotgun {s.Version}", $"Capture: {s.CaptureBackendDescription} · {s.StackVersions}", "TextSecondary");
+        _app!.Set($"Shotgun {s.Version}", $"Capture: {s.CaptureBackendDescription} · {s.Build} · {s.StackVersions}", "TextSecondary");
 
         if (s.SettingsSaveError is { } saveError) _settings!.Set("Not saved", $"The last change could not be written to {s.SettingsFile}: {saveError.TrimEnd('.')}. Changes still apply until you quit; the next one tries again.", "ErrorText");
         else if (s.SettingsSavingDisabledReason is { } reason) _settings!.Set("Not saved this session", $"{reason}. Shotgun leaves the file as it is; changes apply until you quit.", "WarningText");

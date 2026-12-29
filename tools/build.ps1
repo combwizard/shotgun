@@ -25,6 +25,8 @@ $ErrorActionPreference = 'Stop'
 $env:AVALONIA_TELEMETRY_OPTOUT = '1'   # belt and braces: Avalonia.BuildServices is excluded in the csproj
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
+# One stamp for everything this run builds; the app shows it as "Build ..." (Shotgun.App.csproj reads the variable).
+$env:ShotgunBuildStamp = (Get-Date).ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
 $repo = Split-Path $PSScriptRoot -Parent
 $sln = Join-Path $repo 'Shotgun.slnx'
 $app = Join-Path $repo 'src\Shotgun.App\Shotgun.App.csproj'
@@ -67,6 +69,7 @@ if ($unique.Count -gt 0) {
 
 Write-Host ''
 Write-Host "BUILD OK in $([int]$total.Elapsed.TotalSeconds) s: 0 warnings$(if (-not $SkipTests) { ', all tests passed' })" -ForegroundColor Green
+Write-Host "Build $env:ShotgunBuildStamp (shown in the tray tooltip and under Settings > General > About)"
 if (-not $SkipPublish) {
     $fdBytes = (Get-ChildItem $fd -Recurse -File | Measure-Object Length -Sum).Sum
     $scExe = Get-Item (Join-Path $sc 'Shotgun.exe')

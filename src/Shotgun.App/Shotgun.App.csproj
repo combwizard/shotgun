@@ -19,7 +19,15 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <!-- Run the trim analyzer on every build, not only at publish, so trim-unsafe code fails dotnet build. -->
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+
+    <!-- When this build was made (local time), shown by the app so that builds of one version can be told apart
+         (AppInfo.Build). tools/build.ps1 sets it once, as an environment variable, for everything it builds. -->
+    <ShotgunBuildStamp Condition="'$(ShotgunBuildStamp)' == ''">$([System.DateTime]::Now.ToString(`yyyy-MM-dd HH\:mm`))</ShotgunBuildStamp>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildStamp" Value="$(ShotgunBuildStamp)" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Avalonia" />

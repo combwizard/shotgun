@@ -693,14 +693,15 @@ internal sealed class AppHost : IDisposable
         Log.Info($"tray icon registered: {Timing.SinceProcessStartMs(TrayRegisteredTimestamp):F1} ms after process start");
     }
 
-    /// <summary>Tooltip: the hotkey (or "hotkey unavailable") and the number of images waiting in the spool.</summary>
+    /// <summary>Tooltip: the hotkey (or "hotkey unavailable"), the number of images waiting in the spool, and the build.</summary>
     private void UpdateTray()
     {
         if (_tray == null) return;
         int pending = Spool?.PendingCount ?? 0;
         var hk = HotkeyStatus;
         var head = hk == null ? "Shotgun" : hk.Success ? $"Shotgun ({hk.Chord})" : "Shotgun (hotkey unavailable)";
-        _tray.ToolTipText = pending == 0 ? head : $"{head}\n{pending} image{(pending == 1 ? "" : "s")} waiting to be saved";
+        var waiting = pending == 0 ? "" : $"\n{pending} image{(pending == 1 ? "" : "s")} waiting to be saved";
+        _tray.ToolTipText = $"{head}{waiting}\n{AppInfo.Build}";
         if (_openSpoolItem != null) _openSpoolItem.IsVisible = pending > 0;
         // Attention (docs/SETTINGS.md 2.5): a shortcut that could not be registered is broken; images waiting in the
         // spool after a failed move need attention.

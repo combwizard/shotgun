@@ -107,7 +107,7 @@ internal sealed record ScreenContext(SettingsService Settings, SettingsHistory H
 - A settings page is an `IScreen` implemented once (`SettingsPageScreen`) over a `SettingsPage` descriptor.
 - The **Status** screen is a hand-built screen: cards for the capture shortcut (registered, or why not), the
   save folder (reachable, will be created, unreachable), the spool (pending count, last error, **Retry now**,
-  **Open spool folder**), the app (version, the capture backend asked for and the one that read the last frame,
+  **Open spool folder**), the app (version, build time, the capture backend asked for and the one that read the last frame,
   **Open logs folder**) and the settings file (saved; not saved, with the last write's error; not saved this
   session, with why). Two columns: the shortcut and the save folder, then the spool across both (the longest text and
   the actions), then the app and the settings file; the cards of a row share its height. The spool's two buttons are
@@ -418,7 +418,7 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
 | Editor | Defaults | Colour (`PaletteField`); Stroke (segments) |
 | General | Theme | App theme (choice cards: Dark, Light, Follow Windows) |
 | | Start-up | Launch at sign-in (toggle, Run key source) |
-| | About | Version, **Open logs folder** |
+| | About | Version, build time, **Open logs folder** |
 
 "Give up after" is `Output.FolderTimeoutSeconds`, which has no control today.
 

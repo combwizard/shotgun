@@ -55,7 +55,7 @@ internal static class GeneralSettingsPage
                 ]),
                 new SettingsSection("about", "About", null,
                 [
-                    new InfoRow("about.version", $"Shotgun {AppInfo.Version}", AppInfo.StackVersions, OpenLogsButton),
+                    new InfoRow("about.version", $"Shotgun {AppInfo.Version}", $"{AppInfo.Build} · {AppInfo.StackVersions}", OpenLogsButton),
                 ]),
             ]);
     }

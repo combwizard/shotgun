@@ -104,7 +104,7 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   hides after 4 s (hovering keeps it), and a click opens Explorer with the file selected. "Saved locally" toasts have
   an **Open spool folder** button; images that reach the folder later get a "Saved" toast of their own.
 - **Tray menu:** **Capture region**, **Open save folder**, **Open spool folder** (while images are waiting; the
-  tooltip shows how many), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
+  tooltip shows how many, and when this copy was built), **Settings**, **Quit**. Launching Shotgun again opens Settings in the running instance.
 - **Settings** (`docs/SETTINGS.md`): Shotgun's main window, opened by the tray's **Settings**, a second launch, a
   toast's **Open Settings** or `--open-settings`, and built only then; asked for again while open, it comes forward.
   A rail on the left (Alt+1 to Alt+5) holds *Capture*, *Output*, *Editor*, *General* and, at the bottom, *Status*;

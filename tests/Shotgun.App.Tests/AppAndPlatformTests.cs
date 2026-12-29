@@ -39,6 +39,13 @@ public sealed class CommandLineTests
     }
 }
 
+public sealed class BuildStampTests
+{
+    [Fact]
+    public void Every_build_carries_the_time_it_was_made() =>
+        Assert.Matches(@"^Build \d{4}-\d{2}-\d{2} \d{2}:\d{2}$", Shell.AppInfo.Build);
+}
+
 public sealed class ExplorerRevealTests
 {
     [Fact]

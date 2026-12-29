@@ -671,7 +671,7 @@ internal static class SettingsSelfTest
             $"probe not registered live: {host.HotkeyStatus?.Describe()}, settings {host.Settings.Capture.Hotkey}, message '{row.MessageText}', field '{field.Text}'");
         RequireNoPause("after the probe");
         Require((await PersistedAsync(host)).Capture.Hotkey == Probe, "probe chord not persisted");
-        Require(host.TrayToolTip.StartsWith("Shotgun (Ctrl+Alt+Shift+F23)", StringComparison.Ordinal), $"tray tooltip '{host.TrayToolTip}'");
+        Require(host.TrayToolTip.StartsWith("Shotgun (Ctrl+Alt+Shift+F23)", StringComparison.Ordinal) && host.TrayToolTip.EndsWith("\n" + AppInfo.Build, StringComparison.Ordinal), $"tray tooltip '{host.TrayToolTip}'");
         Require(w.History.UndoCount == 1 && field.ClearButton.IsEnabled, $"{w.History.UndoCount} undo entries after the probe");
         checks.Add($"shortcut field: Record shows '{HotkeyField.PromptText}' and '{HotkeyField.ListeningText}', the hotkey paused; held modifiers live (Ctrl, Ctrl+Shift); 'A' alone refused under the row while recording goes on; {Probe} registered live through the gate, persisted, in the tray tooltip, the pause ended");
 
@@ -1219,7 +1219,7 @@ internal static class SettingsSelfTest
         Require(status.FolderCard.Value is "Reachable" or "Will be created" && status.FolderCard.Detail.Contains(host.SaveFolder, StringComparison.Ordinal), $"folder card {status.FolderCard}");
         // The backend in use, not only the setting's name ("auto, the last capture used GDI"; the warm-up counts).
         string backend = AppServices.DescribeBackend(host.CaptureBackend.Name, host.CaptureBackend.LastUsed);
-        Require(status.AppCard.Value == $"Shotgun {new AppServices(host).Version}" && status.AppCard.Detail.StartsWith("Capture: " + backend + " ·", StringComparison.Ordinal), $"app card {status.AppCard}, expected the backend '{backend}'");
+        Require(status.AppCard.Value == $"Shotgun {new AppServices(host).Version}" && status.AppCard.Detail.StartsWith($"Capture: {backend} · {AppInfo.Build} ·", StringComparison.Ordinal), $"app card {status.AppCard}, expected the backend '{backend}'");
         // Nothing waiting: Retry now and Open spool folder are not shown at all (not shown disabled).
         Require(status.SpoolCard.Value == "0 waiting" && !status.RetryEnabled && !status.SpoolButtonsShown, $"spool card {status.SpoolCard}, retry {status.RetryEnabled}, buttons {status.SpoolButtonsShown}");
         StatusLayout(w, status, "default size");
