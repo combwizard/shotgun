@@ -6,7 +6,7 @@ using Shotgun.Platform.Windows;
 
 namespace Shotgun.App.Output;
 
-/// <summary>Destination ids used by editor commands (Ctrl+C = clipboard, Ctrl+S = folder).</summary>
+/// <summary>Destination ids used by editor commands (Ctrl+C = clipboard, Ctrl+S = folder; <see cref="Editor.EditorOutputs"/>).</summary>
 internal static class OutputIds
 {
     public const string Clipboard = "clipboard";

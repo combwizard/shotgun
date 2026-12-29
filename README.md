@@ -66,7 +66,8 @@ Start `publish\self-contained\Shotgun.exe`. No window opens; a tray icon appears
   below it (drag its grip to move the editor). On a work area narrower than the one-row toolbar (~1120 DIP, e.g. a
   1366x768 laptop at 125 %) the palette and stroke sizes move to a second row. Enter / Done copies and saves, then
   closes; Ctrl+C
-  copies and Ctrl+S saves, both staying open; Esc closes, but with annotations or a crop it first asks once, inline
+  copies and Ctrl+S saves, both staying open (*Copy also saves* and *Save also copies* in Settings make each do both,
+  here and on the screen); Esc closes, but with annotations or a crop it first asks once, inline
   (a second Esc discards, any other key keeps editing).
 
   | Tool | Key | Use |

@@ -30,7 +30,7 @@ public sealed class SettingsCoverageTests
     private static readonly AppSettings Sample = new()
     {
         Capture = new CaptureSettings { Annotate = AnnotateMode.OnScreen, Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x53) },
-        Output = new OutputSettings { CopyToClipboard = false, SaveFolder = @"\\nas\shots", FolderTimeoutSeconds = 30, FileNamePattern = "{counter}" },
+        Output = new OutputSettings { CopyToClipboard = false, SaveAlsoCopies = true, CopyAlsoSaves = true, SaveFolder = @"\\nas\shots", FolderTimeoutSeconds = 30, FileNamePattern = "{counter}" },
         Editor = new EditorSettings { DefaultColor = "#E53935", DefaultStroke = StrokeSize.Large },
         General = new GeneralSettings { Theme = ThemePreference.Light, LaunchAtSignIn = true },
     };
@@ -168,9 +168,13 @@ public sealed class SettingsCoverageTests
         {
             Assert.True(d.EnabledWhen!(on), d.Key.Path);
             Assert.False(d.EnabledWhen!(off), d.Key.Path);
+            // Copy also saves writes there too, so the folder can be set up with Save to a folder off.
+            Assert.True(d.EnabledWhen!(off with { Output = off.Output with { CopyAlsoSaves = true } }), d.Key.Path);
         }
         Assert.Null(OutputSettingsPage.SaveToFolder.EnabledWhen);
         Assert.Null(OutputSettingsPage.CopyToClipboard.EnabledWhen);
+        Assert.Null(OutputSettingsPage.SaveAlsoCopies.EnabledWhen);
+        Assert.Null(OutputSettingsPage.CopyAlsoSaves.EnabledWhen);
         var folder = OutputSettingsPage.Build().Sections.Single(s => s.Id == "folder");
         Assert.Contains(folder.Rows, r => r is InfoRow { Id: OutputSettingsPage.SpoolRowId });
         Assert.Empty(folder.Validate!(on));

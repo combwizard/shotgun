@@ -454,11 +454,11 @@ internal sealed class AppHost : IDisposable
 
         Editor = new EditorHost(() => CurrentMonitors, renderer, encoder, tools, text, () => Accent,
             () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle, Options.IsAutomated,
-            () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder));
+            () => EditorOutputs.From(Settings.Output));
         Editor.CommandFailed += (command, ex) => ShowErrorToast(command == EditorCommand.Copy ? "Could not copy" : "Could not save", ex.Message);
         OnScreen = new OnScreenEditor(Overlays, () => Editor.Window, tools, text, () => Accent,
             () => (Settings.Editor.DefaultColor, Settings.Editor.DefaultStroke), SaveEditorStyle,
-            () => (Settings.Output.CopyToClipboard, Settings.Output.SaveToFolder), holdEscape);
+            () => EditorOutputs.From(Settings.Output), holdEscape);
         Pipeline = new CapturePipeline(CaptureSource, renderer, encoder, outputs, Editor);
         Pipeline.SessionStarted += s => s.Delivered += (selection, report) => OnDelivered(s, selection, report);
 
@@ -477,14 +477,14 @@ internal sealed class AppHost : IDisposable
         // Rail order: Capture, Output, Editor, General, and Status at the bottom (AppScreens).
         AppScreens.RegisterAll(Screens, Attention);
 
-        // Reactor: the save folder's attention follows Save to a folder and the folder while the window is open (none
-        // while saving is off); with the window closed nothing checks, and the next open checks again.
+        // Reactor: the save folder's attention follows Save to a folder, Copy also saves and the folder while the window is
+        // open (none while both are off); with the window closed nothing checks, and the next open checks again.
         SettingsService.Changed += c =>
         {
-            if (c.Before.Output.SaveToFolder == c.After.Output.SaveToFolder && c.Before.Output.SaveFolder == c.After.Output.SaveFolder) return;
+            if (c.Before.Output.FolderInUse() == c.After.Output.FolderInUse() && c.Before.Output.SaveFolder == c.After.Output.SaveFolder) return;
             Dispatcher.UIThread.Post(() =>
             {
-                if (!Settings.Output.SaveToFolder) Attention.Set(FolderAttentionKey, Shell.Attention.None);
+                if (!Settings.Output.FolderInUse()) Attention.Set(FolderAttentionKey, Shell.Attention.None);
                 else if (_mainWindow != null) _ = CheckSaveFolderAttentionAsync();
             });
         };
@@ -994,11 +994,11 @@ internal sealed class AppHost : IDisposable
         {
             status = FolderStatus.Unreachable;
         }
-        // The current save folder's reachability is attention for Output (docs/SETTINGS.md 2.5), but not while saving to a
-        // folder is off: nothing waits for it then.
+        // The current save folder's reachability is attention for Output (docs/SETTINGS.md 2.5), but not while nothing
+        // saves there on its own (Save to a folder and Copy also saves both off): nothing waits for it then.
         if (string.Equals(folder, SaveFolder, StringComparison.OrdinalIgnoreCase))
         {
-            Attention.Set(FolderAttentionKey, Settings.Output.SaveToFolder && status == FolderStatus.Unreachable
+            Attention.Set(FolderAttentionKey, Settings.Output.FolderInUse() && status == FolderStatus.Unreachable
                 ? Shell.Attention.Warning(FolderReachability.UnreachableReason) : Shell.Attention.None);
         }
         return status;
@@ -1007,10 +1007,10 @@ internal sealed class AppHost : IDisposable
     /// <summary>The hub's key for the save folder's reachability.</summary>
     public const string FolderAttentionKey = "output#folder";
 
-    /// <summary>The save folder's attention, checked again (bounded, on a worker); none while saving to a folder is off.</summary>
+    /// <summary>The save folder's attention, checked again (bounded, on a worker); none while the folder is not in use.</summary>
     private async Task CheckSaveFolderAttentionAsync()
     {
-        if (!Settings.Output.SaveToFolder)
+        if (!Settings.Output.FolderInUse())
         {
             Attention.Set(FolderAttentionKey, Shell.Attention.None);
             return;

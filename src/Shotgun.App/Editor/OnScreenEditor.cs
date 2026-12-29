@@ -38,7 +38,7 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
     private readonly Func<Color> _accent;
     private readonly Func<(string Color, StrokeSize Stroke)> _loadStyle;
     private readonly Action<string, StrokeSize> _saveStyle;
-    private readonly Func<(bool Copy, bool Save)> _outputs;
+    private readonly Func<EditorOutputs> _outputs;
     private readonly Action<bool>? _holdEscape;
     private readonly DispatcherTimer _caretTimer;
     private bool _toolbarWired;
@@ -62,7 +62,7 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
     /// <param name="holdEscape">Interactive sessions hold the temporary global Esc hotkey while the overlay is up (as the
     /// overlay does while selecting), except while text is typed, so Esc reaches the IME and the text tool.</param>
     public OnScreenEditor(OverlayManager overlays, Func<EditorWindow> editorWindow, EditorToolRegistry tools, ITextMeasurer text, Func<Color> accent,
-        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, Func<(bool Copy, bool Save)> outputs, Action<bool>? holdEscape)
+        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, Func<EditorOutputs> outputs, Action<bool>? holdEscape)
     {
         _overlays = overlays;
         _editorWindow = editorWindow;
@@ -433,8 +433,7 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
         if (_controller is not { } c) return;
         var tb = Toolbar;
         tb.Refresh(c, 1, _accent());
-        var (copy, save) = _outputs();
-        tb.SetDoneOutputs(copy, save);
+        tb.SetOutputs(_outputs());
         tb.SetOutputsEnabled(HasRegion);
     }
 
@@ -579,7 +578,7 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
     // ------------------------------------------------------------------ commands
 
     /// <summary>
-    /// Done, Copy, Save (each closes the overlay; the pipeline then delivers, Copy / Save to that destination only) or
+    /// Done, Copy, Save (each closes the overlay; the pipeline then delivers, Copy / Save to the destinations of <see cref="EditorOutputs"/>) or
     /// Close (asks first with annotations). Without a region, the region is what a click would take now: the window
     /// under the cursor, or its monitor (the overlay's Enter, V1.md 1.3). Also the harness entry point.
     /// </summary>
@@ -603,12 +602,7 @@ internal sealed class OnScreenEditor : IEditorHost, IEditorKeyHost
             if (monitors[i].DeviceName == mon.DeviceName) index = i + 1;
         }
         session.Context = new CaptureContext(session.Capture.CapturedAt, region, mon, index, session.Capture.SourceId);
-        session.FinalOutputs = command switch
-        {
-            EditorCommand.Copy => OutputSelection.Only(OutputIds.Clipboard),
-            EditorCommand.Save => OutputSelection.Only(OutputIds.Folder),
-            _ => OutputSelection.AllEnabled,
-        };
+        session.FinalOutputs = _outputs().SelectionFor(command);
         Log.Info($"on-screen editor {command}: region {region} on {mon.ShortName}, {c.Document.Annotations.Count} annotations, delivering to {session.FinalOutputs}");
         EndSession(EditorOutcome.Done);
         return Task.FromResult<OutputReport?>(null);

@@ -150,7 +150,7 @@ internal static class FaultSelfTest
         r["encode_failure"] = "ok: failed report, error toast, next copy fine";
     }
 
-    /// <summary>Accessibility and keyboard colour (V1.md 1.4), and the Done tooltip following the output settings.</summary>
+    /// <summary>Accessibility and keyboard colour (V1.md 1.4), and the Done, Copy and Save tooltips following the output settings.</summary>
     private static void ToolbarChecks(AppHost host, EditorWindow editor, EditorDriver d, HarnessResult r)
     {
         var unnamed = editor.Toolbar.IconOnlyControls().Where(c => string.IsNullOrWhiteSpace(AutomationProperties.GetName(c))).ToList();
@@ -162,9 +162,15 @@ internal static class FaultSelfTest
         host.UpdateSettings(s => s with { Output = s.Output with { SaveToFolder = false } }, "harness: save off");
         d.Tool('V');
         Require(editor.Toolbar.DoneTip == "copy to the clipboard, then close", $"Done tooltip with saving off: '{editor.Toolbar.DoneTip}'");
-        host.UpdateSettings(s => s with { Output = s.Output with { SaveToFolder = true } }, "harness: save on");
+        host.UpdateSettings(s => s with { Output = s.Output with { SaveToFolder = true, CopyAlsoSaves = true, SaveAlsoCopies = true } }, "harness: save on, copy and save do both");
         d.Tool('R');
-        r["toolbar_accessibility"] = $"ok: {editor.Toolbar.IconOnlyControls().Count()} icon-only controls named; Shift+3, ], [ pick colours; Done tooltip follows settings";
+        Require(editor.Toolbar.CopyTip == "Copy to clipboard and save to folder" && editor.Toolbar.SaveTip == "Save to folder and copy to clipboard",
+            $"tooltips with copy and save doing both: '{editor.Toolbar.CopyTip}', '{editor.Toolbar.SaveTip}'");
+        host.UpdateSettings(s => s with { Output = s.Output with { CopyAlsoSaves = false, SaveAlsoCopies = false } }, "harness: copy and save on their own");
+        d.Tool('V');
+        d.Tool('R');
+        Require(editor.Toolbar.CopyTip == "Copy to clipboard" && editor.Toolbar.SaveTip == "Save to folder", $"tooltips: '{editor.Toolbar.CopyTip}', '{editor.Toolbar.SaveTip}'");
+        r["toolbar_accessibility"] = $"ok: {editor.Toolbar.IconOnlyControls().Count()} icon-only controls named; Shift+3, ], [ pick colours; Done, Copy and Save tooltips follow settings";
     }
 
     private static async Task CaptureWithEditsAsync(AppHost host, HarnessResult r)

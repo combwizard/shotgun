@@ -141,6 +141,12 @@ public sealed record OutputSettings
 
     public bool SaveToFolder { get; set; } = true;
 
+    /// <summary>The editors' Save (Ctrl+S) also puts the image on the clipboard, whatever <see cref="CopyToClipboard"/> says.</summary>
+    public bool SaveAlsoCopies { get; set; }
+
+    /// <summary>The editors' Copy (Ctrl+C) also saves the image to the folder, whatever <see cref="SaveToFolder"/> says.</summary>
+    public bool CopyAlsoSaves { get; set; }
+
     /// <summary>Target folder; null means the default (<c>Pictures\Shotgun</c>, or the profile's when isolated).</summary>
     public string? SaveFolder { get; set; }
 
@@ -156,6 +162,9 @@ public sealed record OutputSettings
 
     [JsonExtensionData]
     public UnknownJsonMembers? Unknown { get; set; }
+
+    /// <summary>Something other than an explicit Save writes to the folder: its rows and its reachability matter.</summary>
+    public bool FolderInUse() => SaveToFolder || CopyAlsoSaves;
 
     public OutputSettings Normalize(ICollection<string> issues)
     {

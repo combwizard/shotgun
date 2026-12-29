@@ -27,6 +27,8 @@ public sealed class SettingsStoreTests
         Assert.Equal(AnnotateMode.Window, r.Settings.Capture.Annotate);
         Assert.True(r.Settings.Output.CopyToClipboard);
         Assert.True(r.Settings.Output.SaveToFolder);
+        Assert.False(r.Settings.Output.SaveAlsoCopies);
+        Assert.False(r.Settings.Output.CopyAlsoSaves);
         Assert.False(r.Settings.General.LaunchAtSignIn);
         Assert.Equal(ThemePreference.Dark, r.Settings.General.Theme); // dark by default for a new profile (docs/SETTINGS.md 5)
     }
@@ -55,7 +57,7 @@ public sealed class SettingsStoreTests
         var custom = new AppSettings
         {
             Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 'X'), Annotate = AnnotateMode.OnScreen },
-            Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = true, SaveFolder = @"\\nas\shots", FileNamePattern = "{yyyy}{MM}{dd}-{counter}", FolderTimeoutSeconds = 20 },
+            Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = true, SaveAlsoCopies = true, CopyAlsoSaves = true, SaveFolder = @"\\nas\shots", FileNamePattern = "{yyyy}{MM}{dd}-{counter}", FolderTimeoutSeconds = 20 },
             Editor = new EditorSettings { DefaultColor = "#FF0000", DefaultStroke = StrokeSize.Large },
             General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.Light },
         };

@@ -62,8 +62,7 @@ public sealed partial class EditorToolbar : Window
         AutomationProperties.SetName(UndoButton, "Undo");
         AutomationProperties.SetName(RedoButton, "Redo");
         AutomationProperties.SetName(ZoomButton, "Zoom: fit or 100 percent");
-        AutomationProperties.SetName(CopyButton, "Copy to clipboard");
-        AutomationProperties.SetName(SaveButton, "Save to folder");
+        UpdateCopyAndSaveTips();
         AutomationProperties.SetName(DoneButton, "Done");
         AutomationProperties.SetName(CloseButton, "Close");
 
@@ -143,10 +142,7 @@ public sealed partial class EditorToolbar : Window
             ToolTip.SetTip(b, Tip("Region", _regionTool.Shortcut.ToString(), "Drag, or click a window, to choose what is captured. Then drag inside to move it, handles to resize, double-click inside to start over"));
             AutomationProperties.SetName(b, "Region tool");
         }
-        ToolTip.SetTip(CopyButton, onScreen ? Tip("Copy and close", "Ctrl+C", "The overlay cannot stay over the desktop, so it closes") : "Copy to clipboard (Ctrl+C)");
-        ToolTip.SetTip(SaveButton, onScreen ? Tip("Save and close", "Ctrl+S", "The overlay cannot stay over the desktop, so it closes") : "Save to folder (Ctrl+S)");
-        AutomationProperties.SetName(CopyButton, onScreen ? "Copy to clipboard and close" : "Copy to clipboard");
-        AutomationProperties.SetName(SaveButton, onScreen ? "Save to folder and close" : "Save to folder");
+        UpdateCopyAndSaveTips();
         ToolTip.SetTip(CloseButton, onScreen ? Tip("Close", "Esc", "Right-click does the same") : "Close (Esc)");
         HidePrompt();
     }
@@ -375,7 +371,38 @@ public sealed partial class EditorToolbar : Window
     /// <summary>The Done tooltip says what Done will do with the current output settings.</summary>
     internal string DoneTip { get; private set; } = "";
 
-    internal void SetDoneOutputs(bool copy, bool save)
+    /// <summary>What the Copy and Save buttons do with the current output settings (their tooltips and accessible names).</summary>
+    internal string CopyTip { get; private set; } = "";
+
+    internal string SaveTip { get; private set; } = "";
+
+    private EditorOutputs _outputs = new(Copy: true, Save: true);
+
+    /// <summary>The output settings the Done, Copy and Save tooltips follow.</summary>
+    internal void SetOutputs(EditorOutputs outputs)
+    {
+        ArgumentNullException.ThrowIfNull(outputs);
+        if (outputs != _outputs)
+        {
+            _outputs = outputs;
+            UpdateCopyAndSaveTips();
+        }
+        SetDoneTip(outputs.Copy, outputs.Save);
+    }
+
+    private void UpdateCopyAndSaveTips()
+    {
+        const string closes = "The overlay cannot stay over the desktop, so it closes";
+        bool copySaves = _outputs.CopyAlsoSaves, saveCopies = _outputs.SaveAlsoCopies;
+        CopyTip = copySaves ? "Copy to clipboard and save to folder" : "Copy to clipboard";
+        SaveTip = saveCopies ? "Save to folder and copy to clipboard" : "Save to folder";
+        ToolTip.SetTip(CopyButton, IsOnScreen ? Tip(copySaves ? "Copy, save and close" : "Copy and close", "Ctrl+C", closes) : CopyTip + " (Ctrl+C)");
+        ToolTip.SetTip(SaveButton, IsOnScreen ? Tip(saveCopies ? "Save, copy and close" : "Save and close", "Ctrl+S", closes) : SaveTip + " (Ctrl+S)");
+        AutomationProperties.SetName(CopyButton, IsOnScreen ? CopyTip + " and close" : CopyTip);
+        AutomationProperties.SetName(SaveButton, IsOnScreen ? SaveTip + " and close" : SaveTip);
+    }
+
+    private void SetDoneTip(bool copy, bool save)
     {
         string what = (copy, save) switch
         {
@@ -516,10 +543,10 @@ internal enum EditorCommand
     /// <summary>Run the output pipeline (every enabled destination) and close. Enter.</summary>
     Done,
 
-    /// <summary>Clipboard only; stay open. Ctrl+C.</summary>
+    /// <summary>The clipboard, and the folder with Copy also saves; stay open. Ctrl+C.</summary>
     Copy,
 
-    /// <summary>Folder only; stay open. Ctrl+S.</summary>
+    /// <summary>The folder, and the clipboard with Save also copies; stay open. Ctrl+S.</summary>
     Save,
 
     /// <summary>Close (asks first when there are edits). Esc.</summary>

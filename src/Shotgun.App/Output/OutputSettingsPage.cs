@@ -19,7 +19,7 @@ namespace Shotgun.App.Output;
 /// <summary>
 /// The Output page (docs/SETTINGS.md 4.3): the clipboard, and the folder with its file name, how long a move may take
 /// and the images waiting on this PC. Its descriptors are declared once here. The folder, file name and give-up rows
-/// are disabled while Save to a folder is off.
+/// are disabled while both Save to a folder and Copy also saves are off.
 /// </summary>
 internal static class OutputSettingsPage
 {
@@ -28,7 +28,7 @@ internal static class OutputSettingsPage
     /// <summary>The spool row's id; the hub's <c>output#spool</c> key puts its dot on the Folder entry.</summary>
     public const string SpoolRowId = "spool";
 
-    private static bool Saving(AppSettings s) => s.Output.SaveToFolder;
+    private static bool Saving(AppSettings s) => s.Output.FolderInUse();
 
     public static readonly SettingDescriptor<bool> CopyToClipboard = new(
         new("output.copyToClipboard"), "Copy to the clipboard",
@@ -40,6 +40,16 @@ internal static class OutputSettingsPage
         Keywords = ["clipboard", "copy", "paste"],
     };
 
+    public static readonly SettingDescriptor<bool> SaveAlsoCopies = new(
+        new("output.saveAlsoCopies"), "Save also copies",
+        "Ctrl+S and the Save button in the editor also put the image on the clipboard.",
+        EditorHint.Toggle,
+        new(s => s.Output.SaveAlsoCopies, (s, v) => s with { Output = s.Output with { SaveAlsoCopies = v } }),
+        false)
+    {
+        Keywords = ["clipboard", "copy", "save", "ctrl+s", "both"],
+    };
+
     public static readonly SettingDescriptor<bool> SaveToFolder = new(
         new("output.saveToFolder"), "Save to a folder",
         "Every capture is also saved as a PNG file. It is written on this PC first and moved in the background, so a slow or offline share never holds you up.",
@@ -48,6 +58,16 @@ internal static class OutputSettingsPage
         true)
     {
         Keywords = ["save", "file", "disk", "png"],
+    };
+
+    public static readonly SettingDescriptor<bool> CopyAlsoSaves = new(
+        new("output.copyAlsoSaves"), "Copy also saves",
+        "Ctrl+C and the Copy button in the editor also save the image to the folder, as a new file each time.",
+        EditorHint.Toggle,
+        new(s => s.Output.CopyAlsoSaves, (s, v) => s with { Output = s.Output with { CopyAlsoSaves = v } }),
+        false)
+    {
+        Keywords = ["save", "file", "disk", "copy", "ctrl+c", "both"],
     };
 
     public static readonly SettingDescriptor<string?> SaveFolder = new(
@@ -92,10 +112,11 @@ internal static class OutputSettingsPage
         "Where a capture goes when you are done with it. Every change applies at once; Undo takes it back while this window is open.",
         "", // Save
         [
-            new SettingsSection("clipboard", "Clipboard", null, [new SettingRow(CopyToClipboard)]),
+            new SettingsSection("clipboard", "Clipboard", null, [new SettingRow(CopyToClipboard), new SettingRow(SaveAlsoCopies)]),
             new SettingsSection("folder", "Folder", "Saved on this PC first, then moved",
             [
                 new SettingRow(SaveToFolder),
+                new SettingRow(CopyAlsoSaves),
                 new SettingRow(SaveFolder,
                     CustomEditor: ctx => new FolderField(ctx.Binding<string?>(), ctx.Services),
                     Status: ctx => new FolderReachability(ctx.Binding<string?>(), ctx.Services)),

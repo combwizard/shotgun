@@ -24,13 +24,13 @@ internal sealed class EditorHost : IEditorHost
     private readonly Func<(string, StrokeSize)> _loadStyle;
     private readonly Action<string, StrokeSize> _saveStyle;
     private readonly bool _automated;
-    private readonly Func<(bool Copy, bool Save)> _outputs;
+    private readonly Func<EditorOutputs> _outputs;
     private EditorWindow? _window;
 
     /// <param name="automated">Harness process: the editor is created topmost (see <see cref="EditorWindow"/>).</param>
     public EditorHost(Func<IReadOnlyList<MonitorInfo>> monitors, IImageRenderer renderer, IImageEncoder encoder, EditorToolRegistry tools,
         ITextMeasurer text, Func<Avalonia.Media.Color> accent, Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, bool automated,
-        Func<(bool Copy, bool Save)> outputs)
+        Func<EditorOutputs> outputs)
     {
         _outputs = outputs;
         _monitors = monitors;

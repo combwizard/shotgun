@@ -268,7 +268,7 @@ public sealed class SettingsMigrationTests
         var full = new AppSettings
         {
             Capture = new CaptureSettings { Hotkey = new HotkeyChord(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x53), Annotate = AnnotateMode.OnScreen },
-            Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = false, SaveFolder = @"D:\Shots", FileNamePattern = "{counter}", NextCounter = 7, FolderTimeoutSeconds = 30 },
+            Output = new OutputSettings { CopyToClipboard = false, SaveToFolder = false, SaveAlsoCopies = true, CopyAlsoSaves = true, SaveFolder = @"D:\Shots", FileNamePattern = "{counter}", NextCounter = 7, FolderTimeoutSeconds = 30 },
             Editor = new EditorSettings { DefaultColor = "#E53935", DefaultStroke = StrokeSize.Small },
             General = new GeneralSettings { LaunchAtSignIn = true, Theme = ThemePreference.System },
         };

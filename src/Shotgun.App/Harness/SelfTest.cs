@@ -248,6 +248,20 @@ internal static class SelfTest
         }
         Log.Info($"selftest: saved PNG == clipboard PNG == frozen-frame crop ({rect.Size}, {fileBytes.Length} bytes)");
 
+        // ---- Copy also saves, Save also copies: each command delivers to both, and to its own only when they are off
+        Require(copy.Results.Count == 1 && save.Results.Count == 1, $"copy delivered {copy.Results.Count}, save {save.Results.Count}; expected 1 each");
+        host.UpdateSettings(s => s with { Output = s.Output with { CopyAlsoSaves = true, SaveAlsoCopies = true } }, "selftest: copy and save do both");
+        foreach (var command in new[] { EditorCommand.Copy, EditorCommand.Save })
+        {
+            var both = await WithTimeout(editor.ExecuteAsync(command), 15000, $"{command} doing both") ?? throw new HarnessException($"{command} returned no report");
+            var file = both.For(OutputIds.Folder);
+            Require(both.Results.Count == 2 && both.For(OutputIds.Clipboard) is { Success: true } && file is { Success: true, Location: not null }, $"{command} doing both: {EditorOutputs.Note(both)}");
+            RequireInsideProfile(host, file!.Location!);
+            Require(file.Location != path && (await File.ReadAllBytesAsync(file.Location!)).AsSpan().SequenceEqual(fileBytes), $"{command} doing both saved other bytes, or over the first file");
+        }
+        host.UpdateSettings(s => s with { Output = s.Output with { CopyAlsoSaves = false, SaveAlsoCopies = false } }, "selftest: copy and save on their own");
+        r["copy_and_save_do_both"] = "ok";
+
         // ---- phase 2: one of every tool, undo / redo, restyle, move, resize, text edit, crop, zoom, copy + save
         await AnnotationTourAsync(host, r, editor, rect);
 

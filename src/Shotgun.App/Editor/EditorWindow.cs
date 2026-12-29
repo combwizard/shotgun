@@ -38,7 +38,7 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
     private readonly Border _banner;
     private readonly TextBlock _bannerHint;
     private Action? _proceedAfterDiscard;
-    private readonly Func<(bool Copy, bool Save)> _outputs;
+    private readonly Func<EditorOutputs> _outputs;
     private readonly Func<IReadOnlyList<MonitorInfo>> _monitors;
     private readonly EditorToolRegistry _tools;
     private readonly ITextMeasurer _text;
@@ -61,9 +61,9 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
     /// <param name="topmost">Harness processes only: they never activate windows (no focus stealing), and Windows
     /// does not let a non-activated window rise above the user's foreground window, so the editor would open behind it
     /// and screen read-back checks would see the other window. Set once here, never toggled.</param>
-    /// <param name="outputs">What Done delivers with the current settings (the Done tooltip says so).</param>
+    /// <param name="outputs">Where Done, Copy and Save deliver with the current settings (their tooltips say so).</param>
     public EditorWindow(Func<IReadOnlyList<MonitorInfo>> monitors, EditorToolRegistry tools, ITextMeasurer text, Func<Color> accent,
-        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, Func<(bool Copy, bool Save)> outputs, bool topmost = false)
+        Func<(string, StrokeSize)> loadStyle, Action<string, StrokeSize> saveStyle, Func<EditorOutputs> outputs, bool topmost = false)
     {
         ArgumentNullException.ThrowIfNull(tools);
         _monitors = monitors;
@@ -96,7 +96,7 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
         _view = new EditorView { Accent = accent };
         _view.FirstFramePresented += OnViewFirstFrame;
         _view.ZoomChanged += _ => RefreshToolbar();
-        _toastText = new TextBlock { Foreground = Brushes.White, FontSize = 12, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI") };
+        _toastText = new TextBlock { Foreground = Brushes.White, FontSize = 12, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
         _toast = new Border
         {
             Background = new ImmutableSolidColorBrush(Color.FromArgb(230, 32, 32, 32)),
@@ -104,7 +104,7 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 5),
-            Margin = new Thickness(0, 0, 0, 12),
+            Margin = new Thickness(8, 0, 8, 12),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
             IsHitTestVisible = false,
@@ -283,8 +283,7 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
     private void RefreshToolbar()
     {
         _toolbar.Refresh(_controller, _view.DevicePixelsPerImagePixel, _accent());
-        var (copy, save) = _outputs();
-        _toolbar.SetDoneOutputs(copy, save);
+        _toolbar.SetOutputs(_outputs());
     }
 
     private void OnViewFirstFrame(long renderedTs)
@@ -377,11 +376,11 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
 
         // The image is exported as committed: a half-typed text is committed first, a drag is cancelled.
         _controller?.EndInteraction();
-        string id = command == EditorCommand.Copy ? OutputIds.Clipboard : OutputIds.Folder;
+        var ids = _outputs().IdsFor(command);
         OutputReport report;
         try
         {
-            var task = session.DeliverAsync(OutputSelection.Only(id), CancellationToken.None);
+            var task = session.DeliverAsync(OutputSelection.Only(ids), CancellationToken.None);
             // Pending = until the image is encoded and handed over (for a save: safe in the local spool). The move to the
             // target that follows is not waited for by the pipeline: closing the editor never waits for a slow share.
             _pending.Add(task);
@@ -394,25 +393,20 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
             {
                 _pending.Remove(task);
             }
-            var final = new List<OutputResult>(accepted.Results.Count);
-            foreach (var x in accepted.Results) final.Add(await x.FinalAsync());
-            report = new OutputReport(final);
+            var final = Task.WhenAll(accepted.Results.Select(x => x.FinalAsync()));
+            // Copied and saved: a slow share must not hold back the news that the image can be pasted already.
+            if (ids.Length > 1 && !final.IsCompleted && await Task.WhenAny(final, Task.Delay(400)) != final && _session == session)
+                ShowToast(EditorOutputs.Note(accepted));
+            report = new OutputReport(await final);
         }
         catch (Exception ex)
         {
             // The toolbar and the keys start commands fire-and-forget: a failure must be reported here, not lost.
             Log.Error($"editor {command} failed", ex);
-            report = new OutputReport([OutputResult.Failed(id, ex.GetBaseException().Message)]);
+            report = new OutputReport([.. ids.Select(id => OutputResult.Failed(id, ex.GetBaseException().Message))]);
             CommandFailed?.Invoke(command, ex);
         }
-        var r = report.For(id);
-        if (_session == session)
-        {
-            ShowToast(command == EditorCommand.Copy ? (r is { Success: true } ? "Copied to clipboard" : "Copy failed")
-                : r is { Success: true } ? "Saved " + Path.GetFileName(r.Location)
-                : r is { IsDeferred: true } ? "Saved locally, will retry"
-                : "Save failed");
-        }
+        if (_session == session) ShowToast(EditorOutputs.Note(report));
         return report;
     }
 

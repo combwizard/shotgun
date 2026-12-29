@@ -164,7 +164,7 @@ by colour alone: the tooltip and the row itself say what is wrong, and the rail 
 help text carries the reason ("Needs attention: ...", "Not working: ...").
 
 First build: the capture shortcut could not be registered (Capture, red); the save folder is unreachable while Save to
-a folder is on, or images are waiting in the spool after a failed move (Output, amber); launch at sign-in is
+a folder or Copy also saves is on, or images are waiting in the spool after a failed move (Output, amber); launch at sign-in is
 registered for another copy or turned off in Task Manager (General, amber); settings.json could not be written
 (Status, red) or is not saved this session because it is from a newer version or could not be read (Status, amber).
 The Status screen shows the same states.
@@ -178,8 +178,8 @@ tray while the window is closed. The hub costs nothing until something pushes.
 - **What lives outside the window is checked when it opens**, once, off the UI thread and bounded (never before the
   window opens, never on the UI thread): the save folder's reachability and the launch-at-sign-in registration, so
   the rail shows their dots before their pages are visited. While the window is open the existing mechanisms keep them
-  current: the folder row and the Status screen check after a change, a reactor checks again when Save to a folder or
-  the folder changes (and clears the folder's attention while saving is off), and every read of the registration by
+  current: the folder row and the Status screen check after a change, a reactor checks again when Save to a folder, Copy also
+  saves or the folder changes (and clears the folder's attention while both are off), and every read of the registration by
   the row's source updates the hub. Nothing checks while the window is closed; the next opening corrects a stale dot.
 
 ## 3. Settings model and service
@@ -413,14 +413,17 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
 |---|---|---|
 | Capture | Shortcut | Capture shortcut (`HotkeyField`) |
 | | Annotate | Where the tools are (choice cards: In the editor window, On the screen, Off) |
-| Output | Clipboard | Copy to the clipboard (toggle) |
-| | Folder | Save to a folder (toggle); Folder (`FolderField`); File name (`PatternField`); Give up after (number, 1 to 120 s); a spool status row with **Retry now** |
+| Output | Clipboard | Copy to the clipboard (toggle); Save also copies (toggle, off) |
+| | Folder | Save to a folder (toggle); Copy also saves (toggle, off); Folder (`FolderField`); File name (`PatternField`); Give up after (number, 1 to 120 s); a spool status row with **Retry now** |
 | Editor | Defaults | Colour (`PaletteField`); Stroke (segments) |
 | General | Theme | App theme (choice cards: Dark, Light, Follow Windows) |
 | | Start-up | Launch at sign-in (toggle, Run key source) |
 | | About | Version, **Open logs folder** |
 
 "Give up after" is `Output.FolderTimeoutSeconds`, which has no control today.
+
+Folder, File name and Give up after are enabled, and the folder's reachability is attention, while Save to a folder or
+Copy also saves is on (`OutputSettings.FolderInUse`).
 
 ### 4.4 Undo and redo
 
