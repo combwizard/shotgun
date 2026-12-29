@@ -47,7 +47,8 @@ Only one process may show windows or measure timing at a time.
 `docs/user/` holds the user documentation (Markdown, MkDocs Material) and `site/` the landing page. A push
 to `main` that touches them publishes both (`.github/workflows/pages.yml`): the landing page at the root
 and the docs under `/docs/`, so they describe `main`, not the last release. `docs/*.md` (V1, SETTINGS,
-BACKLOG, FRICTION) are specs for developers and are not published.
+BACKLOG, FRICTION, ARCHITECTURE, TESTING, MEASUREMENTS) are for developers and are not published. The README is
+a short front page: developer detail goes into those files, user detail into `docs/user/`.
 
 - **A change a user can see or do updates its docs page in the same commit**: settings, defaults, keys,
   tools, toasts and other messages, tray menu items, file names and locations, flags, requirements. A new

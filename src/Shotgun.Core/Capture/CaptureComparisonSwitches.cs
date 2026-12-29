@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Shotgun.Core.Capture;
 
 /// <summary>
-/// Environment switches for backend comparisons (README, "Comparison switches"): GDI threading mode and bands, the
+/// Environment switches for backend comparisons (docs/TESTING.md, "Comparison switches"): GDI threading mode and bands, the
 /// backend <c>auto</c> uses for SDR outputs, what DXGI keeps between captures and its first-frame budget. They change
 /// how the shipped exe captures, so they are honoured only in automated runs (<c>--selftest*</c>, <c>--measure</c> and
 /// its children); a user's process ignores whatever happens to be in its environment.

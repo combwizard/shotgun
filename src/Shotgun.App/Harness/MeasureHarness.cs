@@ -114,7 +114,7 @@ internal static class MeasureHarness
         json["idle_private_working_set_mb"] = Round(idle?["idle_private_working_set_mb"]?.GetValue<double>());
 
         // Report only: the gate pins GDI for every budgeted run (with an HDR output, `auto` captures it through DXGI,
-        // which waits for a frame on a still desktop and falls back: README, Known gaps). So that path stays in view,
+        // which waits for a frame on a still desktop and falls back: docs/ARCHITECTURE.md, Known gaps). So that path stays in view,
         // an HDR output gets a few `auto` runs of its own, outside every budget.
         if (o.CaptureBackendGiven && o.CaptureBackend == CaptureBackendRequest.Gdi && HdrOutputCount() is > 0 and var hdr)
             json["auto_pass"] = AutoPass(self, root, Math.Min(o.Runs, 3), hdr);

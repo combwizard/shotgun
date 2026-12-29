@@ -6,7 +6,7 @@
 .DESCRIPTION
   Runs the published app once through tools\with-lock.ps1 (the shared desktop lock, a process timeout, --exit-after)
   with an isolated profile of its own, which it deletes afterwards. The app renders every picture itself from its own
-  views over a generated desktop (README, Testing): nothing of the real desktop, profile or monitor layout is in them.
+  views over a generated desktop (docs/TESTING.md): nothing of the real desktop, profile or monitor layout is in them.
   The pictures are written to a temporary folder first and copied to -OutDir only when the run succeeded, so a failed
   run never leaves a half-updated set.
 

@@ -40,9 +40,9 @@ They use xUnit v3 on Microsoft.Testing.Platform and need no desktop: the spool r
 
 ## GUI tests
 
-Every test that shows a window runs inside the app, through command-line flags that call the app's own handlers. No test sends keystrokes or mouse input to the desktop. A visible run takes the desktop lock first (`tools\with-lock.ps1`, so only one runs at a time), uses an isolated profile in a temporary folder, and has a hard timeout. The flags and the commands are in the [Testing section of the README](https://github.com/combwizard/shotgun#testing-in-process-only).
+Every test that shows a window runs inside the app, through command-line flags that call the app's own handlers. No test sends keystrokes or mouse input to the desktop. A visible run takes the desktop lock first (`tools\with-lock.ps1`, so only one runs at a time), uses an isolated profile in a temporary folder, and has a hard timeout. The flags and the commands are in [TESTING.md](https://github.com/combwizard/shotgun/blob/main/docs/TESTING.md#running-the-self-tests).
 
-`tools\gate.ps1` runs the measurement harness under the lock and compares the medians with the budgets in `docs\budgets.json`: time from the shortcut to the overlay, time to open the editor and Settings, start-up time, memory, file size and how long the UI thread may be blocked. A budget that is exceeded, or whose measurement is missing, fails the gate.
+`tools\gate.ps1` runs the measurement harness under the lock and compares the medians with the budgets in `docs\budgets.json`: time from the shortcut to the overlay, time to open the editor and Settings, start-up time, memory, file size and how long the UI thread may be blocked. A budget that is exceeded, or whose measurement is missing, fails the gate. Measured figures are in [MEASUREMENTS.md](https://github.com/combwizard/shotgun/blob/main/docs/MEASUREMENTS.md).
 
 The rules for coding agents working in this repository are in `CLAUDE.md` at the root. Its rules for testing on a live desktop apply to people too.
 
@@ -57,9 +57,9 @@ The rules for coding agents working in this repository are in `CLAUDE.md` at the
 | `src\Shotgun.App` | `Shotgun.exe`: the tray, overlay, editor, Settings, toasts, the composition root and the test harness. |
 | `tests\` | One test project per source project except Platform.Windows, whose logic is tested in `Shotgun.App.Tests`. |
 | `tools\` | `build.ps1`, `with-lock.ps1`, `test-with-lock.ps1`, `gate.ps1`, `docs-shots.ps1`. |
-| `docs\` | The specs (`V1.md`, `SETTINGS.md`), `budgets.json`, `FRICTION.md`, and these pages in `docs\user\`. |
+| `docs\` | Developer notes (the specs `V1.md` and `SETTINGS.md`, `ARCHITECTURE.md`, `TESTING.md`, `MEASUREMENTS.md`, `BACKLOG.md`, `FRICTION.md`), `budgets.json`, and these pages in `docs\user\`. |
 
-Core depends on nothing; Rendering, Tools and Platform.Windows depend on Core only; App puts them together. The specification is `docs\V1.md`, and the Settings window's is `docs\SETTINGS.md`.
+Core depends on nothing; Rendering, Tools and Platform.Windows depend on Core only; App puts them together. The specification is `docs\V1.md`, and the Settings window's is `docs\SETTINGS.md`. To add a tool or a kind of annotation, follow [Adding a tool](https://github.com/combwizard/shotgun/blob/main/docs/ARCHITECTURE.md#adding-a-tool--annotation-kind).
 
 ## Working on these docs
 

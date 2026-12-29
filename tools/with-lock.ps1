@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Runs one visible or timed Shotgun invocation under the shared desktop lock (see README, Testing).
+  Runs one visible or timed Shotgun invocation under the shared desktop lock (see docs/TESTING.md).
 
 .DESCRIPTION
   - Takes D:\Projects\Shotgun\.desktop.lock atomically (CreateNew). If it is held, waits 5-10 s and retries; a lock

@@ -124,4 +124,4 @@ Quits Shotgun after `N` seconds, as **Quit** in the tray menu would. `N` is 0 to
 
 ## Flags for automated tests
 
-The other flags (`--selftest` and its variants, `--measure`, `--synthetic-frame`, `--fake-target`, `--bench-editor` and a few more) are for Shotgun's in-process self-tests and measurements. The self-tests and measurements refuse to start without `--profile-dir`, never take your real shortcut and never write the registry. These flags are described in the [README on GitHub](https://github.com/combwizard/shotgun#command-line-flags).
+The other flags (`--selftest` and its variants, `--measure`, `--synthetic-frame`, `--fake-target`, `--bench-editor` and a few more) are for Shotgun's in-process self-tests and measurements. The self-tests and measurements refuse to start without `--profile-dir`, never take your real shortcut and never write the registry. These flags are described in [TESTING.md on GitHub](https://github.com/combwizard/shotgun/blob/main/docs/TESTING.md#command-line-flags).

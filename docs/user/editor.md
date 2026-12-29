@@ -93,7 +93,7 @@ A colour or size you pick applies to:
 - the text you are typing,
 - a shape you are drawing right now (pick with the keyboard while you drag).
 
-It changes only what that kind of annotation shows: a stroke size does nothing to a highlighter, and a colour does nothing to a pixelate area. Restyling an annotation is one undo step.
+It changes only what that kind of annotation shows: a stroke size does nothing to a highlighter, and a colour does nothing to a pixelate area, and neither adds an undo step. Restyling an annotation is one undo step. A pick made while you drag belongs to the same step as the drag.
 
 A new box, ellipse, line, arrow, pen stroke, highlighter or pixelate area stays selected after you draw it, so a colour you pick right away restyles it.
 
@@ -107,7 +107,7 @@ With **Select** (**V**):
 
 - Click an annotation to select it. Where annotations overlap, the topmost wins. Boxes and ellipses are picked by their outline, so what lies inside them stays clickable; once one is selected, you can grab it anywhere inside.
 - Drag a selected annotation to move it. Hold **Shift** to move along one axis only.
-- Drag a handle to resize. A click on a handle without moving changes nothing.
+- Drag a handle to resize. The handle keeps its distance from the pointer, so grabbing it slightly off centre does not make the shape jump. A click on a handle without moving changes nothing.
 - **Delete** or **Backspace** removes the selected annotation.
 - **Arrow keys** move it by 1 pixel, with **Shift** by 10.
 - Double-click a text to edit it, even when a box or a highlighter lies over it.

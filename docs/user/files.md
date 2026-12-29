@@ -97,7 +97,7 @@ This is how Shotgun reads a hand-edited file:
 | From a newer version of Shotgun | Reads what it understands, section by section and member by member, and never writes the file. Changes you make apply until you quit. | **Settings will not be saved**: "settings.json is from a newer version of Shotgun." |
 | A `version` that is not a whole number | Treated like a newer version. | **Settings will not be saved**: "This Shotgun cannot read the version in settings.json." |
 | Locked by another program, or access denied | Tries again for about a second, then uses the defaults and leaves the file alone, because saving would replace your settings with the defaults. | **Settings will not be saved**: "settings.json could not be read: another program has it open, or access is denied." |
-| From an older version | Copies the original to `settings.json.v1.bak`, then writes the file in the current form. | None |
+| From an older version | Copies the original to `settings.json.v1.bak`, then writes the file in the current form. Your choices carry over, including whether the editor opens (now **Where the tools are**). | None |
 | Cannot be written | Changes still apply until you quit. The next change tries again. | **Settings could not be saved**, with **Open Status**. At most once every 10 minutes. |
 
 While saving is off or failing, **Settings > Status** shows it on the **Settings file** card and with a dot on the rail. See [Troubleshooting](troubleshooting.md#settings-were-reset).

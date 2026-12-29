@@ -14,7 +14,7 @@
   budget file's "optional" array, which makes it N/A.
 
   Every budgeted run uses --capture-backend gdi: with an HDR output, `auto` captures it through DXGI, whose wait for a
-  frame on a desktop where nothing moves (README, Known gaps) makes the hotkey path depend on the desktop. When an HDR
+  frame on a desktop where nothing moves (docs/ARCHITECTURE.md, Known gaps) makes the hotkey path depend on the desktop. When an HDR
   output exists, --measure also records a few `auto` runs under "auto_pass"; the gate prints them as report only and
   never fails on them.
 

@@ -29,12 +29,12 @@ public sealed record OutputCaptureCaps(string DeviceName, bool IsHdr, bool DxgiA
 /// <summary>
 /// The backend decision rule (V1.md 2.4), pure so it is unit-tested: <c>gdi</c> forces GDI, <c>dxgi</c> forces DXGI
 /// wherever it is available, <c>auto</c> uses DXGI for every HDR output (GDI cannot see HDR) and, for SDR outputs,
-/// <paramref name="sdrPreference"/>: the backend that measured faster and pixel-identical (README, "Capture
-/// backend"). An output DXGI cannot duplicate always falls back to GDI.
+/// <paramref name="sdrPreference"/>: the backend that measured faster and pixel-identical (docs/MEASUREMENTS.md, "GDI against
+/// DXGI Desktop Duplication"). An output DXGI cannot duplicate always falls back to GDI.
 /// </summary>
 public static class CaptureBackendSelection
 {
-    /// <summary>The measured default for SDR outputs (see the README's capture-backend measurements).</summary>
+    /// <summary>The measured default for SDR outputs (see docs/MEASUREMENTS.md).</summary>
     public const CaptureMethod DefaultSdrPreference = CaptureMethod.Gdi;
 
     public static CaptureMethod Choose(CaptureBackendRequest request, OutputCaptureCaps output, CaptureMethod sdrPreference = DefaultSdrPreference)

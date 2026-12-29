@@ -518,7 +518,7 @@ with the first Settings window.
   toolbar tool (10 % over `Overlay`). `TextFaint` is for marks, and for the text of a disabled button on a card
   (`Bg3`), which must reach 3:1 (WCAG asks nothing of inactive controls, but it must stay readable). `--selftest-theme`
   checks every accent candidate and reports which fail; the accent in use must pass.
-- Windows high contrast is not handled, as before (README, known limits).
+- Windows high contrast is not handled, as before (`docs/ARCHITECTURE.md`, Known gaps).
 
 ### 5.2 Type
 
