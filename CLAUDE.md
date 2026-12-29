@@ -16,9 +16,14 @@ The user is usually at this machine while you work. Every GUI test runs on their
    flag? Add one.
 3. **Messages only to your own windows.** Any posted window message needs an HWND that is non-null
    and owned (`GetWindowThreadProcessId`) by a PID you started. Check both or abort.
-4. **Kill by PID only**, and only PIDs you started. Never by name. Never touch the user's
+4. **Kill by PID only**, and only PIDs you started (exception below). Never by name. Never touch the user's
    editors, IDEs, language servers (including a `dotnet.exe` hosting one), browsers, terminals or
    Explorer. `dotnet build-server shutdown` is fine.
+   **One exception: the user's own running Shotgun.** While working on Shotgun you may close and
+   restart it when the work needs it (a locked exe, a new build to try), without asking. Find its
+   PID and check that the process path is a `Shotgun.exe`; still never kill by name. Start it again
+   afterwards, normally and with the user's real profile, and say that you did. Rules 6 and 7 are
+   for test runs and do not apply to that start.
 5. **No system-wide setting changes**: no theme registry, no DPI, no Run key, no default apps.
    Use in-app overrides (`--force-theme`, isolated profiles, fakes).
 6. **Every visible run** has a hard `--exit-after N` and a process timeout, and takes the
