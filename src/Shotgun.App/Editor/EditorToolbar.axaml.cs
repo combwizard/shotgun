@@ -476,7 +476,8 @@ public sealed partial class EditorToolbar : Window
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!AllowClose)
+        // Never cancelled when the app or Windows shuts down: that would hold up the shutdown (AppHost.OnSessionEnding).
+        if (!AllowClose && e.CloseReason is not (WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown))
         {
             // Re-used window. Alt+F4 on the toolbar closes the editor session (deferred, not re-entrant).
             e.Cancel = true;

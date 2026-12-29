@@ -63,6 +63,10 @@ internal sealed class AppOptions
     /// <summary>--selftest-quit-flush: child of --selftest-faults; changes a setting with slow writes and quits at once.</summary>
     public bool SelfTestQuitFlush { get; private set; }
 
+    /// <summary>--selftest-session-end parked|overlay|editor: child of --selftest-faults; asks its own windows whether
+    /// Windows may shut down, in that state. All must agree and the app must exit.</summary>
+    public string? SelfTestSessionEnd { get; private set; }
+
     /// <summary>--selftest-settings-startup: child of --selftest-faults; started on a settings.json the parent seeded (corrupt, newer,
     /// unreadable), it checks the start-up toast and what is saved.</summary>
     public bool SelfTestSettingsStartup { get; private set; }
@@ -127,7 +131,7 @@ internal sealed class AppOptions
 
     /// <summary>Any mode driven by the in-process harness: no focus stealing, no global hotkey, no cursor movement.</summary>
     public bool IsAutomated => SelfTest || SelfTestDpi || SelfTestWysiwyg || SelfTestOnScreen || SelfTestOutput || SelfTestSettings || MeasureSettings || SelfTestTheme || SelfTestSpoolRecovery || SelfTestCapture
-        || SelfTestFaults || SelfTestQuitFlush || SelfTestSettingsStartup || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
+        || SelfTestFaults || SelfTestQuitFlush || SelfTestSessionEnd != null || SelfTestSettingsStartup || BenchEditorOut != null || MeasureOut != null || IdleMeasureSeconds != null || ChildResult != null;
 
     public string Role =>
         MeasureOut != null ? "measure" :
@@ -144,6 +148,7 @@ internal sealed class AppOptions
         SelfTestSpoolRecovery ? "spool-recovery" :
         SelfTestFaults ? "faults-test" :
         SelfTestQuitFlush ? "quit-flush" :
+        SelfTestSessionEnd != null ? "session-end" :
         SelfTestSettingsStartup ? "settings-startup" :
         BenchEditorOut != null ? "bench-editor" : "app";
 
@@ -187,6 +192,13 @@ internal sealed class AppOptions
                 case "--selftest-spool-recovery": o.SelfTestSpoolRecovery = true; break;
                 case "--selftest-faults": o.SelfTestFaults = true; break;
                 case "--selftest-quit-flush": o.SelfTestQuitFlush = true; break;
+                case "--selftest-session-end":
+                    o.SelfTestSessionEnd = Next() switch
+                    {
+                        var v and ("parked" or "overlay" or "editor") => v,
+                        var v => throw new FormatException($"--selftest-session-end expects parked|overlay|editor, got '{v}'"),
+                    };
+                    break;
                 case "--selftest-settings-startup": o.SelfTestSettingsStartup = true; break;
                 case "--real-unc": o.RealUnc = true; break;
                 case "--fake-target":

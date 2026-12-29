@@ -609,3 +609,11 @@ V1.md 1.3 gains a typed size (`256x942`: a fixed rectangle that follows the curs
 - **Missing-docs count:** 0.
 - **My-mistake count:** 1 (P14-6, tooling).
 - **Runtime fix rounds:** 0; every self-test and all three gate runs passed on their first run.
+
+## Shotgun held up a Windows shutdown (2026-12-29)
+
+| # | Tag | What | Iterations |
+| --- | --- | --- | --- |
+| SE-1 | MISSING-DOCS | **A window that cancels its `Closing` refuses the Windows shutdown, even when it is parked and invisible.** Avalonia 12.1.6 answers WM_QUERYENDSESSION from its message window by raising `ShutdownRequested` and closing every window of the desktop lifetime; if one is left, the answer is 0 and Windows waits for the app. The overlays, the editor and its toolbar cancel every close so they can be re-used, so Shotgun refused every time, idle or not. The refused attempt also ended the editor session and really closed the toast window. Now `AppHost.OnSessionEnding` tears down as Quit does and waits for the last settings write in a nested `DispatcherFrame`, and those windows no longer cancel for the close reasons `ApplicationShutdown` and `OSShutdown`. A new re-used window must follow the same rule. | 1 |
+| SE-2 | MISSING-DOCS | `WindowCloseReason.OSShutdown` is only used when the message's lParam is 0 (shutdown, restart). Signing out and an installer's close request arrive as `ApplicationShutdown`: check for both. | 0 |
+| SE-3 | — | **Known consequence.** Avalonia ends the main loop on the question (WM_QUERYENDSESSION), not on WM_ENDSESSION, so Shotgun is gone even if another app then stops the shutdown. Its public API has no way to agree and stay. | — |

@@ -227,7 +227,8 @@ internal sealed class OverlayWindow : Window
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!_allowClose)
+        // Never cancelled when the app or Windows shuts down: that would hold up the shutdown (AppHost.OnSessionEnding).
+        if (!_allowClose && e.CloseReason is not (WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown))
         {
             // Alt+F4 on an overlay = cancel the capture (on-screen editor: Esc, which asks first when there are edits);
             // keep the window for re-use.

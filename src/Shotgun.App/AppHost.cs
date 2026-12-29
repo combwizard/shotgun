@@ -58,6 +58,8 @@ internal sealed class AppHost : IDisposable
     private MainWindow? _mainWindow;
     private AppServices? _appServices;
     private bool _quitting;
+    private bool _sessionEnding;
+    private Task _teardown = Task.CompletedTask;
     private bool _warm;
     private CaptureHotkey? _captureHotkey;
     private readonly List<string> _warmupFailures = [];
@@ -200,6 +202,7 @@ internal sealed class AppHost : IDisposable
     {
         Log.Info($"Avalonia up at +{Timing.SinceMainMs:F1} ms since Main");
         InstallCrashHandlers();
+        _lifetime.ShutdownRequested += OnSessionEnding;
         if (Options.SelfTestFaults) Faults = new FaultPlan();
         ApplyForcedTheme();
         ApplyAccentOption();
@@ -312,6 +315,7 @@ internal sealed class AppHost : IDisposable
         else if (Options.SelfTestSpoolRecovery) _ = SpoolRecoveryCheck.RunAsync(this);
         else if (Options.SelfTestFaults) _ = FaultSelfTest.RunAsync(this);
         else if (Options.SelfTestQuitFlush) QuitFlushCheck.Run(this);
+        else if (Options.SelfTestSessionEnd is { } state) _ = SessionEndCheck.RunAsync(this, state);
         else if (Options.SelfTestSettingsStartup) _ = SettingsStartupCheck.RunAsync(this);
         else if (Options.BenchEditorOut != null) _ = EditorBench.RunAsync(this);
         else
@@ -1194,9 +1198,41 @@ internal sealed class AppHost : IDisposable
     public void Quit(int exitCode)
     {
         if (_quitting) return;
-        _quitting = true;
         Program.ExitCode = exitCode;
-        Log.Info($"quit requested (exit code {exitCode}); {Spool?.PendingCount ?? 0} images left in the spool");
+        BeginTeardown($"quit requested (exit code {exitCode})");
+        _ = FinishQuitAsync(exitCode);
+    }
+
+    /// <summary>
+    /// Windows is shutting down, restarting or signing out, or an installer asks the app to close: Avalonia raises this
+    /// inside WM_QUERYENDSESSION, then closes every window, and one that cancels its close makes the answer "no", which
+    /// holds up the shutdown. Our re-used windows (overlays, editor, toolbar) cancel every ordinary close, so they are
+    /// closed for real here, as by Quit; edits in an open editor are discarded. The process may be ended as soon as the
+    /// answer is given, so the last settings write is waited for here (the dispatcher keeps running), at most
+    /// <see cref="SettingsFlushOnQuit"/>: well within the 5 s Windows allows. Avalonia then ends the main loop.
+    /// </summary>
+    private void OnSessionEnding(object? sender, ShutdownRequestedEventArgs e)
+    {
+        _sessionEnding = true;
+        try
+        {
+            if (!_quitting) BeginTeardown("Windows asks to end the session");
+            if (_teardown.IsCompleted) return;
+            var frame = new DispatcherFrame();
+            _ = _teardown.ContinueWith(_ => Dispatcher.UIThread.Post(() => frame.Continue = false), TaskScheduler.Default);
+            Dispatcher.UIThread.PushFrame(frame);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("error while the session ends", ex); // never a reason to hold up the shutdown
+        }
+    }
+
+    /// <summary>Closes every window for real, then flushes the settings and disposes (<see cref="_teardown"/>).</summary>
+    private void BeginTeardown(string why)
+    {
+        _quitting = true;
+        Log.Info($"{why}; {Spool?.PendingCount ?? 0} images left in the spool");
         try
         {
             Overlays.Active?.Cancel();
@@ -1210,7 +1246,7 @@ internal sealed class AppHost : IDisposable
         {
             Log.Error("error during quit", ex);
         }
-        _ = FinishQuitAsync(exitCode);
+        _teardown = FlushAndDisposeAsync();
     }
 
     /// <summary>
@@ -1220,7 +1256,7 @@ internal sealed class AppHost : IDisposable
     /// process. The UI thread waits for both without blocking, at most <see cref="SettingsFlushOnQuit"/> in all, then
     /// the app ends. With nothing pending this all happens at once, inside <see cref="Quit"/>.
     /// </summary>
-    private async Task FinishQuitAsync(int exitCode)
+    private async Task FlushAndDisposeAsync()
     {
         try
         {
@@ -1238,6 +1274,12 @@ internal sealed class AppHost : IDisposable
         {
             Log.Error("error during quit", ex);
         }
+    }
+
+    private async Task FinishQuitAsync(int exitCode)
+    {
+        await _teardown;
+        if (_sessionEnding) return; // Windows asked while Quit was waiting: Avalonia ends the main loop itself
         if (_lifetime is ClassicDesktopStyleApplicationLifetime cd) cd.Shutdown(exitCode);
         else _lifetime.TryShutdown(exitCode);
     }

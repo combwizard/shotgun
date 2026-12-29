@@ -595,7 +595,8 @@ internal sealed class EditorWindow : Window, IEditorKeyHost
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!_allowClose)
+        // Never cancelled when the app or Windows shuts down: that would hold up the shutdown (AppHost.OnSessionEnding).
+        if (!_allowClose && e.CloseReason is not (WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown))
         {
             e.Cancel = true;
             if (e.CloseReason == WindowCloseReason.WindowClosing) Dispatcher.UIThread.Post(RequestClose);

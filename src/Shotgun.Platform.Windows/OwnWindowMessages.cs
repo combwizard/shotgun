@@ -11,6 +11,9 @@ public static unsafe class OwnWindowMessages
 {
     public const uint WmSettingChange = 0x001A;
 
+    /// <summary>Windows asks every top-level window whether the session may end; 0 as the answer holds up the shutdown.</summary>
+    public const uint WmQueryEndSession = 0x0011;
+
     /// <summary>SPI_SETWORKAREA, the wParam of the WM_SETTINGCHANGE broadcast when the work area changes.</summary>
     public const uint SpiSetWorkArea = 0x002F;
 
@@ -30,6 +33,27 @@ public static unsafe class OwnWindowMessages
     {
         RequireOwn(hwnd);
         return PInvoke.SendMessage((HWND)hwnd, msg, new WPARAM(wParam), new LPARAM(lParam)).Value;
+    }
+
+    /// <summary>The top-level windows of the calling thread, visible or not: the ones a broadcast reaches.</summary>
+    public static IReadOnlyList<nint> TopLevelOfThisThread()
+    {
+        var result = new List<nint>();
+        uint thread = PInvoke.GetCurrentThreadId();
+        PInvoke.EnumWindows((hwnd, _) =>
+        {
+            uint pid;
+            if (PInvoke.GetWindowThreadProcessId(hwnd, &pid) == thread && pid == (uint)Environment.ProcessId) result.Add((nint)hwnd.Value);
+            return true;
+        }, default);
+        return result;
+    }
+
+    /// <summary>Whether <paramref name="hwnd"/> still exists and is one of ours.</summary>
+    public static bool IsOwn(nint hwnd)
+    {
+        uint pid;
+        return hwnd != 0 && PInvoke.GetWindowThreadProcessId((HWND)hwnd, &pid) != 0 && pid == (uint)Environment.ProcessId;
     }
 
     private static void RequireOwn(nint hwnd)

@@ -30,6 +30,8 @@ namespace Shotgun.App.Harness;
 /// <item>A setting change broadcast to our own watcher window re-reads the monitor layout and re-warms the overlays.</item>
 /// <item>A changed move timeout reaches the spool at once; a setting changed just before Quit is on disk after it
 /// (a child process, slow settings writes).</item>
+/// <item>Windows shutting down: with the windows parked, a capture overlay up, or the editor open with edits, a child
+/// lets the session end, exits, and keeps the setting changed just before (<see cref="SessionEndCheck"/>).</item>
 /// <item>A child started on a corrupt, a newer-version and an unreadable settings.json gets the start-up toast that fits,
 /// and only the corrupt one is ever written (<see cref="SettingsStartupCheck"/>).</item>
 /// </list>
@@ -50,6 +52,7 @@ internal static class FaultSelfTest
             await CancelBeforeCaptureStartsAsync(host, r);
             await LayoutRefreshAsync(host, r);
             await SettingsAsync(host, r);
+            await SessionEndAsync(host, r);
             await SettingsStartupAsync(host, r);
             r["ok"] = true;
             exit = Program.ExitOk;
@@ -122,7 +125,7 @@ internal static class FaultSelfTest
         r["capture_failure"] = "ok: Failed, error toast, overlays gone, next capture fine";
     }
 
-    private static async Task<(StartedCapture Cap, EditorWindow Editor)> OpenEditorAsync(AppHost host, string trigger)
+    internal static async Task<(StartedCapture Cap, EditorWindow Editor)> OpenEditorAsync(AppHost host, string trigger)
     {
         var cap = await BeginCaptureAsync(host, trigger);
         var primary = MonitorLayout.Primary(cap.Session.Monitors);
@@ -271,22 +274,36 @@ internal static class FaultSelfTest
         Require(host.Spool.Options.MoveTimeout == TimeSpan.FromSeconds(before + 7), $"spool timeout {host.Spool.Options.MoveTimeout}, settings {before + 7} s");
         host.UpdateSettings(s => s with { Output = s.Output with { FolderTimeoutSeconds = before } }, "harness: timeout back");
 
-        // A child with its own profile (inside ours) changes a setting with slow writes and quits at once.
-        var childProfile = Path.Combine(host.Profile.IsolatedRoot!, "quit-flush-child");
+        int pid = await RunFlushingChildAsync(host, "quit-flush", "--selftest-quit-flush");
+        r["settings"] = $"ok: move timeout reaches the spool at once; a change made just before Quit is on disk (child PID {pid})";
+    }
+
+    private static async Task SessionEndAsync(AppHost host, HarnessResult r)
+    {
+        foreach (var state in new[] { "parked", "overlay", "editor" })
+            await RunFlushingChildAsync(host, $"session-end-{state}", "--selftest-session-end", state);
+        r["session_end"] = "ok: parked windows, a capture overlay and an editor with edits all let Windows shut down; the app exits and its last setting is on disk";
+    }
+
+    /// <summary>A child with its own profile (inside ours) changes a setting with slow writes and ends at once: it must
+    /// exit 0 with the setting on disk.</summary>
+    private static async Task<int> RunFlushingChildAsync(AppHost host, string name, params string[] mode)
+    {
+        var childProfile = Path.Combine(host.Profile.IsolatedRoot!, name + "-child");
         Directory.CreateDirectory(childProfile);
         var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
-        foreach (var a in new[] { "--selftest-quit-flush", "--profile-dir", childProfile, "--exit-after", "30" }) psi.ArgumentList.Add(a);
-        using var child = System.Diagnostics.Process.Start(psi) ?? throw new HarnessException("could not start the quit-flush child");
+        foreach (var a in (string[])[.. mode, "--profile-dir", childProfile, "--exit-after", "30"]) psi.ArgumentList.Add(a);
+        using var child = System.Diagnostics.Process.Start(psi) ?? throw new HarnessException($"could not start the {name} child");
         if (!await Task.Run(() => child.WaitForExit(40000)))
         {
             child.Kill(entireProcessTree: true);
-            throw new HarnessException("quit-flush child did not exit");
+            throw new HarnessException($"{name} child did not exit");
         }
-        Require(child.ExitCode == Program.ExitOk, $"quit-flush child exited {child.ExitCode}");
+        Require(child.ExitCode == Program.ExitOk, $"{name} child exited {child.ExitCode}");
         var path = Core.Profiles.ProfilePaths.Isolated(childProfile).SettingsFile;
         var loaded = new SettingsStore(path, Core.IO.PhysicalFileSystem.Instance, Core.Time.SystemClock.Instance).Load();
-        Require(loaded.Settings.Output.NextCounter == QuitFlushCheck.Marker, $"the setting changed just before Quit was lost: counter {loaded.Settings.Output.NextCounter}, expected {QuitFlushCheck.Marker} ({loaded.Status})");
-        r["settings"] = $"ok: move timeout reaches the spool at once; a change made just before Quit is on disk (child PID {child.Id})";
+        Require(loaded.Settings.Output.NextCounter == QuitFlushCheck.Marker, $"{name}: the setting changed just before the end was lost: counter {loaded.Settings.Output.NextCounter}, expected {QuitFlushCheck.Marker} ({loaded.Status})");
+        return child.Id;
     }
 
     /// <summary>
@@ -424,8 +441,56 @@ internal static class QuitFlushCheck
 
     public static void Run(AppHost host)
     {
+        ChangeSettingSlowly(host);
+        host.Quit(Program.ExitOk);
+    }
+
+    public static void ChangeSettingSlowly(AppHost host)
+    {
         host.InjectedSettingsWriteDelay = TimeSpan.FromMilliseconds(600);
         host.UpdateSettings(s => s with { Output = s.Output with { NextCounter = Marker } }, "quit-flush: counter");
-        host.Quit(Program.ExitOk);
+    }
+}
+
+/// <summary>
+/// --selftest-session-end (child of --selftest-faults): what Windows does at shutdown, to this process's own windows
+/// only. Every top-level window is sent WM_QUERYENDSESSION and must agree, and the app must then exit by itself
+/// (otherwise --exit-after ends the run as a failure).
+/// </summary>
+internal static class SessionEndCheck
+{
+    public static async Task RunAsync(AppHost host, string state)
+    {
+        try
+        {
+            if (state == "overlay")
+            {
+                await BeginCaptureAsync(host, "session end: overlay");
+            }
+            else if (state == "editor")
+            {
+                var (_, editor) = await FaultSelfTest.OpenEditorAsync(host, "session end: editor");
+                var d = new EditorDriver(editor);
+                d.Tool('R');
+                d.Drag(40, 40, 200, 140);
+            }
+            QuitFlushCheck.ChangeSettingSlowly(host);
+            var windows = OwnWindowMessages.TopLevelOfThisThread();
+            int asked = 0, refused = 0;
+            foreach (var hwnd in windows)
+            {
+                if (!OwnWindowMessages.IsOwn(hwnd)) continue; // closed by an earlier window's answer
+                asked++;
+                if (OwnWindowMessages.Send(hwnd, OwnWindowMessages.WmQueryEndSession, 0, 0) == 0) refused++;
+            }
+            Log.Info($"session end ({state}): {windows.Count} top-level windows, {asked} asked, {refused} refused");
+            Require(asked > 0 && refused == 0, $"{refused} of {asked} windows refused to let Windows shut down");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SESSION END CHECK FAILED", ex);
+            Program.ExitCode = Program.ExitFailure;
+            host.Quit(Program.ExitFailure);
+        }
     }
 }

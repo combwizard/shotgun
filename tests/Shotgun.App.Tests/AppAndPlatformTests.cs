@@ -34,6 +34,8 @@ public sealed class CommandLineTests
         Assert.Equal(90, o.ExitAfterSeconds);
         Assert.Equal(3, o.Runs);
         Assert.True(AppOptions.Parse(["--selftest-faults", "--profile-dir", @"C:\t"]).IsAutomated);
+        Assert.True(AppOptions.Parse(["--selftest-session-end", "overlay", "--profile-dir", @"C:\t"]).IsAutomated);
+        Assert.Throws<FormatException>(() => AppOptions.Parse(["--selftest-session-end", "other", "--profile-dir", @"C:\t"]));
     }
 }
 

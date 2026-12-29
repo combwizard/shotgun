@@ -160,6 +160,7 @@ missing or corrupt goes to the current save folder; a corrupt sidecar is kept as
 
 Internal flags used by `--measure`, `--selftest-output` and `--selftest-faults` for their children: `--child-result
 FILE`, `--post-wait S`, `--idle-measure S`, `--measure-note TEXT`, `--selftest-spool-recovery`, `--selftest-quit-flush`,
+`--selftest-session-end parked|overlay|editor` (Windows shutting down, asked of its own windows only),
 `--selftest-settings-startup` (started on a seeded settings.json: the start-up toast and what is saved),
 `--measure-settings` (the main window's `settings_open_ms`, `settings_reopen_ms`, `settings_slowest_first_visit_ms` and
 `settings_retained_private_ws_mb` / `_bytes_mb`, run by `--measure` after the self-test runs). With
@@ -303,7 +304,9 @@ without a capture, a second trigger or **Discard** captures; without edits it ca
 before its capture task starts leaves no overlay shown; every icon-only toolbar control has an accessible name,
 Shift+3, ] and [ pick colours, the Done tooltip follows the output settings; a WM_SETTINGCHANGE posted to our own
 watcher window re-reads the monitor layout and re-warms the overlays; a changed move timeout reaches the spool at once;
-and a child process with slow settings writes changes a setting and quits at once: it is on disk afterwards.
+and a child process with slow settings writes changes a setting and quits at once: it is on disk afterwards. Three more children send WM_QUERYENDSESSION, as Windows
+does at shutdown, to their own windows (parked, with a capture overlay up, with an editor holding edits): every window
+agrees, the app exits and the setting changed just before is on disk.
 
 Unit tests (578): Core (pipeline, settings, geometry, IO, file name patterns and sanitizing with hostile input,
 collision naming, the spool with an in-memory file system and a fake clock: success, temp-then-rename order, the 10 s
