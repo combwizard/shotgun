@@ -224,6 +224,7 @@ The switch writes the `Shotgun` value under your user's `Run` registry key (see 
 | Row | What it shows |
 | --- | --- |
 | **Shotgun** and the version | When this copy was built, such as "Build 2026-11-12 14:03", the versions of Avalonia and .NET, and **Open logs folder**, which opens the folder with the [log files](files.md#the-log). |
+| **Licences** | **Open licences** opens a text file with the MIT License, which Shotgun is under, and the licences of the software inside `Shotgun.exe`, such as .NET, Avalonia and Skia. |
 
 ## Status
 

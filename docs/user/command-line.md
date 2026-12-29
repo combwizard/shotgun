@@ -31,10 +31,10 @@ Opens Settings once Shotgun has started. Without a value it opens the screen you
 | `capture` | `shortcut`, `annotate`, `capture.hotkey`, `capture.annotate` |
 | `output` | `clipboard`, `folder`, `output.copyToClipboard`, `output.saveToFolder`, `output.saveFolder`, `output.fileNamePattern`, `output.folderTimeoutSeconds`, `spool` |
 | `editor` | `defaults`, `editor.defaultColor`, `editor.defaultStroke` |
-| `general` | `theme`, `startup`, `about`, `general.theme`, `general.launchAtSignIn`, `about.version` |
+| `general` | `theme`, `startup`, `about`, `general.theme`, `general.launchAtSignIn`, `about.version`, `about.licences` |
 | `status` | None |
 
-Keys without a dot are sections, except `spool`, which is the row for waiting images. Keys with a dot are settings, with the same names as in [`settings.json`](files.md#editing-settingsjson-by-hand), except `about.version`, which is the version row. Screens and keys are written in lower case as shown. Examples:
+Keys without a dot are sections, except `spool`, which is the row for waiting images. Keys with a dot are settings, with the same names as in [`settings.json`](files.md#editing-settingsjson-by-hand), except `about.version` and `about.licences`, which are the version and licence rows. Screens and keys are written in lower case as shown. Examples:
 
 ```text
 --open-settings general

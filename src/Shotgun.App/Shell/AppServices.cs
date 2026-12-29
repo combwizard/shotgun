@@ -127,6 +127,9 @@ internal sealed class AppServices
 
     public void OpenLogsFolder() => _host.OpenLogsFolder();
 
+    /// <summary>Writes the licence texts to the profile and opens the file in the app for text files.</summary>
+    public void OpenLicences() => _host.OpenLicences();
+
     // ---- launch at sign-in
 
     /// <summary>The HKCU Run key, or the profile-file fake in any isolated profile (CLAUDE.md rule 5).</summary>

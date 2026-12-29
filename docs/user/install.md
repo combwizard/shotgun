@@ -46,6 +46,7 @@ Shotgun creates its files as it needs them:
 | Saved images | `Pictures\Shotgun`, or the folder you choose | At the first save, or when you choose **Open save folder** in the tray menu. |
 | Spool | `%LOCALAPPDATA%\Shotgun\spool` | At the first save. Images wait here until they reach the save folder. |
 | Window state | `%LOCALAPPDATA%\Shotgun\state.json` | When you close the Settings window. It remembers the last screen and the window size. |
+| Licences | `%LOCALAPPDATA%\Shotgun\licences.txt` | When you choose **Open licences** in [Settings](settings.md#about). |
 
 See [Files and logs](files.md) for what each file holds.
 
@@ -88,7 +89,7 @@ Your settings are kept: they live in `%APPDATA%\Shotgun`, not next to the exe. I
 
 If **Launch at sign-in** was on and the exe stayed in the same place, it keeps working. If you put the new exe somewhere else, the row says "Registered for another copy of Shotgun; turn on to use this one": turn it on again.
 
-Shotgun does not check for updates, and it has no code that connects to the internet. Watch the [releases page](https://github.com/combwizard/shotgun/releases) to hear about new versions. The version you run is shown in the Settings window's top bar and under **General**, **About**, for example "Shotgun 0.1.0". Two copies can have the same version. The build time below it, such as "Build 2026-11-12 14:03", tells them apart, and it is also in the tray tooltip.
+Shotgun does not check for updates, and it has no code that connects to the internet. Watch the [releases page](https://github.com/combwizard/shotgun/releases) to hear about new versions. The version you run is shown in the Settings window's top bar and under **General**, **About**, for example "Shotgun 0.1.1". Two copies can have the same version. The build time below it, such as "Build 2026-11-12 14:03", tells them apart, and it is also in the tray tooltip.
 
 ## Uninstall
 
@@ -104,6 +105,7 @@ That removes the program. Shotgun leaves these behind, and each is safe to delet
 | Settings | `%APPDATA%\Shotgun` (`settings.json`, plus `settings.json.bad-<timestamp>` or `settings.json.v1.bak` if a file was ever repaired or upgraded) | Once a setting was saved |
 | Window state | `%LOCALAPPDATA%\Shotgun\state.json` | Once the Settings window was closed |
 | Logs | `%LOCALAPPDATA%\Shotgun\logs` | Always |
+| Licences | `%LOCALAPPDATA%\Shotgun\licences.txt` | Once you opened the licences from Settings |
 | Spool | `%LOCALAPPDATA%\Shotgun\spool` | Once an image was saved. Usually empty, unless images were still waiting (step 2). |
 | Launch at sign-in | `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value `Shotgun` | Only if you left **Launch at sign-in** on |
 | Your images | `Pictures\Shotgun`, or the folder you chose | These are your screenshots. Keep them or delete them as you like. |

@@ -15,6 +15,9 @@ public sealed record ProfilePaths(string SettingsFile, string LogsDirectory, str
     /// <c>DIR\local\Shotgun\state.json</c> in an isolated profile; next to the logs folder in both.</summary>
     public string StateFile => Path.Combine(Path.GetDirectoryName(LogsDirectory) ?? LogsDirectory, "state.json");
 
+    /// <summary>The licence texts, written when About opens them; next to <see cref="StateFile"/>.</summary>
+    public string LicencesFile => Path.Combine(Path.GetDirectoryName(LogsDirectory) ?? LogsDirectory, "licences.txt");
+
     public static ProfilePaths ForUser(string roamingAppData, string localAppData, string pictures) => new(
         Path.Combine(roamingAppData, AppFolderName, "settings.json"),
         Path.Combine(localAppData, AppFolderName, "logs"),

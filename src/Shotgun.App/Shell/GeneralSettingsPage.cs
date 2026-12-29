@@ -56,6 +56,7 @@ internal static class GeneralSettingsPage
                 new SettingsSection("about", "About", null,
                 [
                     new InfoRow("about.version", $"Shotgun {AppInfo.Version}", $"{AppInfo.Build} · {AppInfo.StackVersions}", OpenLogsButton),
+                    new InfoRow("about.licences", "Licences", "Shotgun is free software under the MIT License. The software it includes has its own licences.", OpenLicencesButton),
                 ]),
             ]);
     }
@@ -65,6 +66,14 @@ internal static class GeneralSettingsPage
         var b = new Button { Content = "Open logs folder", Classes = { "text" }, VerticalAlignment = VerticalAlignment.Center };
         ToolTip.SetTip(b, "The log files are useful when something went wrong");
         b.Click += (_, _) => context.Services.OpenLogsFolder();
+        return b;
+    }
+
+    private static Button OpenLicencesButton(ScreenContext context)
+    {
+        var b = new Button { Content = "Open licences", Classes = { "text" }, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(b, "Opens a text file with every licence");
+        b.Click += (_, _) => context.Services.OpenLicences();
         return b;
     }
 

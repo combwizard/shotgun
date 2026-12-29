@@ -11,8 +11,8 @@ internal static class AppInfo
     private static string? s_build;
     private static string? s_stack;
 
-    /// <summary>"0.1.0".</summary>
-    public static string Version => s_version ??= typeof(AppInfo).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    /// <summary>"0.1.1".</summary>
+    public static string Version => s_version ??= typeof(AppInfo).Assembly.GetName().Version?.ToString(3) ?? "?";
 
     /// <summary>"Build 2026-11-12 14:03": when this exe was built (local time of the build machine), to tell builds of one
     /// version apart. Stamped by Shotgun.App.csproj.</summary>

@@ -1181,6 +1181,24 @@ internal sealed class AppHost : IDisposable
 
     public void OpenLogsFolder() => OpenInExplorer(Profile.LogsDirectory, null);
 
+    /// <summary>The licence texts are inside the exe: written to a local file, then opened with the app for text files.</summary>
+    public void OpenLicences()
+    {
+        var file = Profile.LicencesFile;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                Licences.WriteTo(PhysicalFileSystem.Instance, file);
+                ShellLauncher.OpenFile(file);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"could not open {file}", ex);
+            }
+        });
+    }
+
     private static void OpenInExplorer(string folder, string? select)
     {
         _ = Task.Run(() =>

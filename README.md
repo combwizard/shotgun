@@ -54,4 +54,4 @@ This runs the unit tests and publishes `publish\self-contained\Shotgun.exe`.
 
 ## Licence
 
-Shotgun is released under the [MIT License](LICENSE).
+Shotgun is released under the [MIT License](LICENSE). The software inside `Shotgun.exe` has its own licences: see **Open licences** under **Settings > General**, or `THIRD-PARTY-NOTICES.txt` in the [latest release](https://github.com/combwizard/shotgun/releases/latest).

@@ -418,7 +418,7 @@ internal sealed record InfoRow(...) : PageRow;            // text and buttons th
 | Editor | Defaults | Colour (`PaletteField`); Stroke (segments) |
 | General | Theme | App theme (choice cards: Dark, Light, Follow Windows) |
 | | Start-up | Launch at sign-in (toggle, Run key source) |
-| | About | Version, build time, **Open logs folder** |
+| | About | Version, build time, **Open logs folder**; Licences, **Open licences** |
 
 "Give up after" is `Output.FolderTimeoutSeconds`, which has no control today.
 

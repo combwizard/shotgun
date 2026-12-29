@@ -6,7 +6,7 @@ using Windows.Win32.UI.Shell.Common;
 
 namespace Shotgun.Platform.Windows;
 
-/// <summary>Opens Explorer. Never through a shell string: a folder by <see cref="ProcessStartInfo.ArgumentList"/>, a file
+/// <summary>Opens Explorer, or a file in its own app. Never through a shell string: a folder by <see cref="ProcessStartInfo.ArgumentList"/>, a file
 /// to select through the shell API.</summary>
 public static class ShellLauncher
 {
@@ -20,6 +20,13 @@ public static class ShellLauncher
         var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
         psi.ArgumentList.Add(folder);
         using var _ = Process.Start(psi);
+    }
+
+    /// <summary>Opens a local file of the app's own with the app registered for its type.</summary>
+    public static void OpenFile(string file)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(file);
+        using var _ = Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
     }
 
     /// <summary>

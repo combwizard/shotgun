@@ -11,6 +11,7 @@
   Output:
     publish\framework-dependent\Shotgun.exe   (+ managed dlls and native Skia/HarfBuzz/ANGLE; needs the .NET 10 runtime)
     publish\self-contained\Shotgun.exe        (single file: trimmed + ReadyToRun; what users run)
+    Both folders also get LICENSE and THIRD-PARTY-NOTICES.txt (src\Shotgun.App\Notices.targets).
 
 .EXAMPLE
   pwsh -NoProfile -File tools\build.ps1
@@ -75,6 +76,6 @@ if (-not $SkipPublish) {
     $scExe = Get-Item (Join-Path $sc 'Shotgun.exe')
     '{0,-36} {1,14:N0} bytes ({2:F1} MiB)' -f 'framework-dependent (folder)', $fdBytes, ($fdBytes / 1MB)
     '{0,-36} {1,14:N0} bytes ({2:F1} MiB)' -f 'self-contained single file', $scExe.Length, ($scExe.Length / 1MB)
-    $extra = Get-ChildItem $sc -File | Where-Object Name -ne 'Shotgun.exe'
+    $extra = Get-ChildItem $sc -File | Where-Object Name -notin 'Shotgun.exe', 'LICENSE', 'THIRD-PARTY-NOTICES.txt'
     if ($extra) { Write-Host "note: self-contained folder also has: $($extra.Name -join ', ')" -ForegroundColor Yellow }
 }

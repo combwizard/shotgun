@@ -1,0 +1,79 @@
+<Project>
+  <!--
+    THIRD-PARTY-NOTICES.txt: the licences of everything inside Shotgun.exe, put together from the files in the restored
+    packages (so they always match the versions built with) and from licenses/ for packages that carry no text.
+    It is embedded with LICENSE (Shell/Licences.cs, Settings > General > About) and published next to the exe.
+    A shipped package that is not listed here fails a build for a runtime identifier, so a new dependency cannot be
+    released without its licence.
+  -->
+  <ItemGroup>
+    <KnownLicence Include="Avalonia;Avalonia.HarfBuzz;Avalonia.Remote.Protocol;Avalonia.Skia;Avalonia.Themes.Fluent;Avalonia.Win32" />
+    <KnownLicence Include="Avalonia.Angle.Windows.Natives;MicroCom.Runtime" />
+    <KnownLicence Include="SkiaSharp;SkiaSharp.NativeAssets.Win32;HarfBuzzSharp;HarfBuzzSharp.NativeAssets.Win32" />
+  </ItemGroup>
+
+  <Target Name="ComposeThirdPartyNotices" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets;ResolveFrameworkReferences">
+    <ItemGroup>
+      <_ShippedAsset Include="@(RuntimeCopyLocalItems);@(NativeCopyLocalItems);@(RuntimeTargetsCopyLocalItems)" />
+      <_ShippedPackage Include="@(_ShippedAsset->'%(NuGetPackageId)')" Version="%(_ShippedAsset.NuGetPackageVersion)" />
+      <_UnknownLicence Include="@(_ShippedPackage)" Exclude="@(KnownLicence)" />
+    </ItemGroup>
+    <RemoveDuplicates Inputs="@(_UnknownLicence)">
+      <Output TaskParameter="Filtered" ItemName="_UnknownLicenceOnce" />
+    </RemoveDuplicates>
+    <Error Condition="'$(RuntimeIdentifier)' != '' and '@(_UnknownLicenceOnce)' != ''"
+           Text="No licence text for: @(_UnknownLicenceOnce, ', '). Add it to src/Shotgun.App/Notices.targets." />
+
+    <PropertyGroup>
+      <_AvaloniaVersion Condition="'%(_ShippedPackage.Identity)' == 'Avalonia'">%(_ShippedPackage.Version)</_AvaloniaVersion>
+      <_AngleVersion Condition="'%(_ShippedPackage.Identity)' == 'Avalonia.Angle.Windows.Natives'">%(_ShippedPackage.Version)</_AngleVersion>
+      <_MicroComVersion Condition="'%(_ShippedPackage.Identity)' == 'MicroCom.Runtime'">%(_ShippedPackage.Version)</_MicroComVersion>
+      <_SkiaVersion Condition="'%(_ShippedPackage.Identity)' == 'SkiaSharp.NativeAssets.Win32'">%(_ShippedPackage.Version)</_SkiaVersion>
+      <_HarfBuzzVersion Condition="'%(_ShippedPackage.Identity)' == 'HarfBuzzSharp.NativeAssets.Win32'">%(_ShippedPackage.Version)</_HarfBuzzVersion>
+      <!-- Only a self-contained publish carries .NET. -->
+      <_DotNetPack Condition="'$(SelfContained)' == 'true' and '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'">%(ResolvedRuntimePack.PackageDirectory)</_DotNetPack>
+      <_DotNetVersion Condition="'$(SelfContained)' == 'true' and '%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'">%(ResolvedRuntimePack.NuGetPackageVersion)</_DotNetVersion>
+      <_LicenceDir>$(MSBuildThisFileDirectory)..\..\licenses\</_LicenceDir>
+      <_AnglePackage>$(NuGetPackageRoot)avalonia.angle.windows.natives\$(_AngleVersion)\</_AnglePackage>
+      <_SkiaPackage>$(NuGetPackageRoot)skiasharp.nativeassets.win32\$(_SkiaVersion)\</_SkiaPackage>
+      <_HarfBuzzPackage>$(NuGetPackageRoot)harfbuzzsharp.nativeassets.win32\$(_HarfBuzzVersion)\</_HarfBuzzPackage>
+      <_SkiaNotices>$([System.IO.File]::ReadAllText('$(_SkiaPackage)THIRD-PARTY-NOTICES.txt'))</_SkiaNotices>
+      <_HarfBuzzNotices>$([System.IO.File]::ReadAllText('$(_HarfBuzzPackage)THIRD-PARTY-NOTICES.txt'))</_HarfBuzzNotices>
+      <_Rule>================================================================================</_Rule>
+      <NoticesFile>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)THIRD-PARTY-NOTICES.txt</NoticesFile>
+    </PropertyGroup>
+    <Error Condition="'$(SelfContained)' == 'true' and '$(_DotNetPack)' == ''" Text="No .NET runtime pack resolved: its licence would be missing from THIRD-PARTY-NOTICES.txt." />
+
+    <ItemGroup>
+      <_Notice Include="Avalonia $(_AvaloniaVersion)" File="$(_LicenceDir)avalonia.txt" />
+      <_Notice Include="Software Avalonia includes" File="$(_LicenceDir)avalonia-notices.txt" />
+      <_Notice Include="MicroCom.Runtime $(_MicroComVersion)" File="$(_LicenceDir)microcom.txt" />
+      <_Notice Include="ANGLE (Avalonia.Angle.Windows.Natives $(_AngleVersion))" File="$(_AnglePackage)LICENSE" />
+      <_Notice Include="Software ANGLE includes" File="$(_LicenceDir)angle-notices.txt" />
+      <_Notice Include="SkiaSharp $(_SkiaVersion)" File="$(_SkiaPackage)LICENSE.txt" />
+      <_Notice Include="HarfBuzzSharp $(_HarfBuzzVersion)" File="$(_HarfBuzzPackage)LICENSE.txt" />
+      <_Notice Include="Software SkiaSharp and HarfBuzzSharp include (Skia, HarfBuzz and others)" File="$(_SkiaPackage)THIRD-PARTY-NOTICES.txt" />
+      <!-- The two packages ship the same file today; both are listed if that changes. -->
+      <_Notice Condition="'$(_SkiaNotices)' != '$(_HarfBuzzNotices)'" Include="Software HarfBuzzSharp includes" File="$(_HarfBuzzPackage)THIRD-PARTY-NOTICES.txt" />
+      <_Notice Condition="'$(_DotNetPack)' != ''" Include=".NET $(_DotNetVersion)" File="$(_DotNetPack)\LICENSE.TXT" />
+      <_Notice Condition="'$(_DotNetPack)' != ''" Include="Software .NET includes" File="$(_DotNetPack)\THIRD-PARTY-NOTICES.TXT" />
+      <_NoticeLine Include="Shotgun contains the software listed below, under these licences." />
+      <_NoticeLine Include="%0D%0A$(_Rule)%0D%0A%(_Notice.Identity)%0D%0A$(_Rule)%0D%0A%0D%0A$([MSBuild]::Escape($([System.IO.File]::ReadAllText('%(_Notice.File)'))))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(NoticesFile)" Lines="@(_NoticeLine)" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+
+    <ItemGroup>
+      <EmbeddedResource Include="$(NoticesFile)" LogicalName="THIRD-PARTY-NOTICES.txt" WithCulture="false" />
+      <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\LICENSE" LogicalName="LICENSE" WithCulture="false" />
+      <FileWrites Include="$(NoticesFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Next to the exe, never inside the single file: they are attached to the release. -->
+  <Target Name="PublishNotices" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="ComposeThirdPartyNotices">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(NoticesFile)" RelativePath="THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Include="$(MSBuildThisFileDirectory)..\..\LICENSE" RelativePath="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+</Project>

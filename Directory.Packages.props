@@ -7,7 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- UI: Win32 backend + Skia + HarfBuzz directly (Avalonia.Desktop would add the X11 and macOS backends). -->
+    <!-- UI: Win32 backend + Skia + HarfBuzz directly (Avalonia.Desktop would add the X11 and macOS backends).
+         An update may change the licence texts in licenses/ (see its README). -->
     <PackageVersion Include="Avalonia" Version="[12.1.6]" />
     <PackageVersion Include="Avalonia.Win32" Version="[12.1.6]" />
     <PackageVersion Include="Avalonia.Skia" Version="[12.1.6]" />

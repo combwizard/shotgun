@@ -24,6 +24,8 @@ Warnings are errors: the build fails on any compiler, analyzer or NuGet warning.
 | `publish\self-contained\Shotgun.exe` | One file, trimmed and precompiled, with the .NET runtime inside (about 64 MiB). This is what users run. |
 | `publish\framework-dependent\` | `Shotgun.exe` and its libraries (about 27 MiB). Needs the .NET 10 Desktop Runtime. |
 
+Both folders also get `LICENSE` and `THIRD-PARTY-NOTICES.txt`, which holds the licences of the packages in the build. The exe contains both texts too. If you add a package, the publish fails until you list its licence in `src\Shotgun.App\Notices.targets`.
+
 Quit a running Shotgun from the tray before you try a new build: while one is running, starting another only opens Settings in the running copy. The build also cannot replace `publish\self-contained\Shotgun.exe` while that copy runs.
 
 Every build is stamped with the time it was made. The script prints it at the end ("Build 2026-11-12 14:03"), and the app shows the same text in the tray tooltip, under **Settings > General > About**, on the **App** card of **Settings > Status** and in the first line of the log.
@@ -57,6 +59,7 @@ The rules for coding agents working in this repository are in `CLAUDE.md` at the
 | `src\Shotgun.App` | `Shotgun.exe`: the tray, overlay, editor, Settings, toasts, the composition root and the test harness. |
 | `tests\` | One test project per source project except Platform.Windows, whose logic is tested in `Shotgun.App.Tests`. |
 | `tools\` | `build.ps1`, `with-lock.ps1`, `test-with-lock.ps1`, `gate.ps1`, `docs-shots.ps1`. |
+| `licenses\` | Licence texts that the packages do not contain. |
 | `docs\` | Developer notes (the specs `V1.md` and `SETTINGS.md`, `ARCHITECTURE.md`, `TESTING.md`, `MEASUREMENTS.md`, `BACKLOG.md`, `FRICTION.md`), `budgets.json`, and these pages in `docs\user\`. |
 
 Core depends on nothing; Rendering, Tools and Platform.Windows depend on Core only; App puts them together. The specification is `docs\V1.md`, and the Settings window's is `docs\SETTINGS.md`. To add a tool or a kind of annotation, follow [Adding a tool](https://github.com/combwizard/shotgun/blob/main/docs/ARCHITECTURE.md#adding-a-tool--annotation-kind).

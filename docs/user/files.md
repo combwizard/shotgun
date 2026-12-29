@@ -10,6 +10,7 @@ Shotgun keeps its settings in one JSON file, writes a log, keeps a spool folder 
 | `%APPDATA%\Shotgun\settings.json.bad-<timestamp>` | A `settings.json` that could not be read, renamed out of the way. See [When settings.json has a problem](#when-settingsjson-has-a-problem). |
 | `%APPDATA%\Shotgun\settings.json.v1.bak` | The original of a file from an older version, kept before it was updated. |
 | `%LOCALAPPDATA%\Shotgun\state.json` | The Settings window's size and the last screen it showed. Not a setting. |
+| `%LOCALAPPDATA%\Shotgun\licences.txt` | The licences of Shotgun and of the software it includes, written each time you choose **Open licences** on **Settings > General**. |
 | `%LOCALAPPDATA%\Shotgun\logs\shotgun-<date>.log` | One log file per day. See [The log](#the-log). |
 | `%LOCALAPPDATA%\Shotgun\spool\` | Images on their way to the save folder. See [The spool folder](#the-spool-folder). |
 | `Pictures\Shotgun\` | Your images, unless you chose another folder in **Settings > Output**. |
