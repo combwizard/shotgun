@@ -55,7 +55,8 @@ internal static class CaptureSettingsPage
         ArgumentNullException.ThrowIfNull(registration);
         ArgumentNullException.ThrowIfNull(openSettings);
         return new ToastContent(ToastKind.Warning, "Shortcut unavailable",
-            $"{registration.Describe()}, so Shotgun could not register it.",
+            // Only the conflict sentence needs a conclusion; the other one already says it could not be registered.
+            registration.Describe() + (registration.IsConflict ? ", so Shotgun could not register it." : "."),
             "Use Capture region in the tray menu, or pick another shortcut in Settings.", null,
             [new ToastAction("Open Settings", () => openSettings(ShortcutLink))], TimeSpan.FromSeconds(8), IsOutput: false);
     }

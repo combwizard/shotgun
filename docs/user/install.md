@@ -7,7 +7,7 @@ Shotgun has no installer. It is one file, `Shotgun.exe`, that you put in a folde
 - Windows 10 or Windows 11.
 - A 64-bit PC. The release is built for `win-x64` only.
 
-`Shotgun.exe` is self-contained: it carries its own copy of .NET, so you do not need to install a runtime. It is about 60 MB.
+`Shotgun.exe` is self-contained: it carries its own copy of .NET, so you do not need to install a runtime. It is about 64 MB.
 
 You do not need administrator rights. Shotgun writes only to your own profile, to the folder you save images in, and to the current-user part of the registry when you turn on [launch at sign-in](#launch-at-sign-in).
 

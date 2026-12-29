@@ -21,8 +21,8 @@ Warnings are errors: the build fails on any compiler, analyzer or NuGet warning.
 
 | Output | What it is |
 | --- | --- |
-| `publish\self-contained\Shotgun.exe` | One file, trimmed and precompiled, with the .NET runtime inside (about 60 MiB). This is what users run. |
-| `publish\framework-dependent\` | `Shotgun.exe` and its libraries (about 26 MiB). Needs the .NET 10 Desktop Runtime. |
+| `publish\self-contained\Shotgun.exe` | One file, trimmed and precompiled, with the .NET runtime inside (about 64 MiB). This is what users run. |
+| `publish\framework-dependent\` | `Shotgun.exe` and its libraries (about 27 MiB). Needs the .NET 10 Desktop Runtime. |
 
 Quit a running Shotgun from the tray before you try a new build: while one is running, starting another only opens Settings in the running copy. The build also cannot replace `publish\self-contained\Shotgun.exe` while that copy runs.
 
@@ -56,7 +56,7 @@ The rules for coding agents working in this repository are in `CLAUDE.md` at the
 | `src\Shotgun.Platform.Windows` | Everything Win32: monitors and DPI, GDI and DXGI capture, HDR detection, window snap, the hotkey, the clipboard, single instance, the Run key, the log. |
 | `src\Shotgun.App` | `Shotgun.exe`: the tray, overlay, editor, Settings, toasts, the composition root and the test harness. |
 | `tests\` | One test project per source project except Platform.Windows, whose logic is tested in `Shotgun.App.Tests`. |
-| `tools\` | `build.ps1`, `with-lock.ps1`, `test-with-lock.ps1`, `gate.ps1`. |
+| `tools\` | `build.ps1`, `with-lock.ps1`, `test-with-lock.ps1`, `gate.ps1`, `docs-shots.ps1`. |
 | `docs\` | The specs (`V1.md`, `SETTINGS.md`), `budgets.json`, `FRICTION.md`, and these pages in `docs\user\`. |
 
 Core depends on nothing; Rendering, Tools and Platform.Windows depend on Core only; App puts them together. The specification is `docs\V1.md`, and the Settings window's is `docs\SETTINGS.md`.

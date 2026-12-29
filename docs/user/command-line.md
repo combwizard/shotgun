@@ -34,7 +34,7 @@ Opens Settings once Shotgun has started. Without a value it opens the screen you
 | `general` | `theme`, `startup`, `about`, `general.theme`, `general.launchAtSignIn`, `about.version` |
 | `status` | None |
 
-Keys without a dot are sections and the spool and version rows; keys with a dot are settings, the same names as in [`settings.json`](files.md#editing-settingsjson-by-hand). Screens and keys are written in lower case as shown. Examples:
+Keys without a dot are sections, except `spool`, which is the row for waiting images. Keys with a dot are settings, with the same names as in [`settings.json`](files.md#editing-settingsjson-by-hand), except `about.version`, which is the version row. Screens and keys are written in lower case as shown. Examples:
 
 ```text
 --open-settings general

@@ -13,7 +13,7 @@ Any of these opens the window:
 
 Settings opens on the monitor under the mouse pointer, at the size it had when you last closed it, on the screen you last used. Asked for again while it is open, it comes to the front, restored if it was minimised.
 
-Windows sometimes keeps another window in front. Then the Settings button on the taskbar flashes until you click it. See [Troubleshooting](troubleshooting.md#settings-does-not-come-to-the-front).
+Windows sometimes keeps another window in front. Then the Shotgun button on the taskbar flashes until you click it. See [Troubleshooting](troubleshooting.md#settings-does-not-come-to-the-front).
 
 Closing the window does not quit Shotgun. It keeps running in the tray.
 

@@ -612,6 +612,16 @@ public sealed class OpenSettingsTests
         Assert.Throws<ArgumentException>(() => SettingsLink.To(""));
     }
 
+    [Theory]
+    [InlineData(HotkeyRegistration.ErrorHotkeyAlreadyRegistered,
+        "Ctrl+PrtScn is already used by another application (for example ShareX), so Shotgun could not register it.")]
+    [InlineData(5, "Ctrl+PrtScn could not be registered (Win32 error 5).")]
+    public void Shortcut_unavailable_says_why_once(int error, string body)
+    {
+        var failed = new HotkeyRegistration(HotkeyChord.Default, false, error);
+        Assert.Equal(body, CaptureSettingsPage.ShortcutUnavailableToast(failed, _ => { }).Body);
+    }
+
     [Fact]
     public void Shortcut_unavailable_opens_Settings_at_the_shortcut_row()
     {

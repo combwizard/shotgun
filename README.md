@@ -1,6 +1,6 @@
 # Shotgun
 
-A minimal, fast screenshot tool for Windows 11, built to replace ShareX for one workflow: press a hotkey, select a
+A minimal, fast screenshot tool for Windows 10 and 11, built to replace ShareX for one workflow: press a hotkey, select a
 region (or snap to a window), annotate, and get the image on the clipboard and into a folder. C# / .NET 10 +
 Avalonia 12 (Win32 backend, Skia), Win32 through CsWin32. The spec is [`docs/V1.md`](docs/V1.md).
 
@@ -8,7 +8,7 @@ The user documentation is in [`docs/user/`](docs/user/index.md) and the landing 
 by `.github/workflows/pages.yml` (see [Build from source](docs/user/building.md) for previewing them). This README
 is for working on Shotgun itself.
 
-**Status: v1 phase 4 (capture backends: DXGI Desktop Duplication and HDR).** These work end to end:
+**Status: v1.** These work end to end:
 
 - The tray app, Ctrl+PrtScn and frozen multi-monitor capture.
 - The overlay with window snap, magnifier and keyboard precision.
@@ -33,8 +33,8 @@ pwsh -NoProfile -File tools\build.ps1
 
 | Output | What |
 | --- | --- |
-| `publish\self-contained\Shotgun.exe` | Single file, trimmed + ReadyToRun, no runtime needed (~59.7 MiB). What users run. |
-| `publish\framework-dependent\` | `Shotgun.exe` + dlls (~26 MiB), needs the .NET 10 desktop runtime. |
+| `publish\self-contained\Shotgun.exe` | Single file, trimmed + ReadyToRun, no runtime needed (~64 MiB). What users run. |
+| `publish\framework-dependent\` | `Shotgun.exe` + dlls (~27 MiB), needs the .NET 10 desktop runtime. |
 
 Unit tests alone: `dotnet test --solution Shotgun.slnx -c Release` (xUnit v3 on Microsoft.Testing.Platform;
 `global.json` opts `dotnet test` into MTP mode). Golden images for rendering tests are synthetic; regenerate them
